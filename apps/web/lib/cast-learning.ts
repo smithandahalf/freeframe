@@ -180,8 +180,10 @@ export async function refreshMatches(connection:StudioConnection,plan:Plan,signa
   if(!start.ok)throw Error('Studio unavailable')
   try{
     const until=Date.now()+30000
+    let delay=400
     while(Date.now()<until){
-      await new Promise(resolve=>setTimeout(resolve,800))
+      await new Promise(resolve=>setTimeout(resolve,delay))
+      delay=800
       signal.throwIfAborted()
       const reply=await post('poll')
       if(reply.status===200){

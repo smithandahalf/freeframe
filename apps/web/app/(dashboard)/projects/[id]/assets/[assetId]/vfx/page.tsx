@@ -17,6 +17,7 @@ import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import { WorkspaceLoading } from '@/components/editorial/workspace-loading'
 import * as React from 'react'
+import { useToolValue } from '@/hooks/use-tool-value'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import { useWorkspacePref } from '@/hooks/use-workspace-pref'
@@ -37,6 +38,7 @@ import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { shotStartup, type ShotStartup } from '@/lib/shot-startup'
+import { TrackerRows } from '@/components/editorial/tracker-rows'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { frameToSeconds, recordClock, recordFrameAt, timecode, reelTimecode } from '@/lib/cue-sheet'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
@@ -139,7 +141,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   const [preview, setPreview] = React.useState<number | null>(null)
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
   // A row picked by clicking it (outside its fields). Space controls the monitor.
-  const [picked, setPicked] = React.useState<string | null>(null)
+  const [picked, setPicked] = useToolValue<string | null>(mediaVersion ? 'picked:'+ mediaVersion : null, null)
   // The picture's own start timecode, as the viewer uses it (fork).
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, list?.import ?? null)
   // Merely following a shot, including a link from Review, never starts it.
@@ -831,7 +833,13 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                 </tr>
               </thead>
               <tbody>
-                {shots.map((s, i) => (
+                <TrackerRows rows={shots} list={playListRef} selector="tr[data-shot-row]" estimate={72}
+                  pinned={(s, i) => s.key === picked || i === preview || playLiveKeys.has(s.key) || playSelector === `[data-shot-row="${i}"]`}
+                  anchor={(s, i, height) => (
+                    <tr key={s.key} data-shot-row={i} data-collab-row={s.key} aria-hidden="true"
+                      style={{ height: rowH.get(s.key) ?? height }}><td className="p-0" /></tr>
+                  )}>
+                  {(s, i) => (
                   <ContextMenuArea key={s.key} items={rowMenu(s, i)}>
                   <tr
                     // Right-click in a field keeps the browser's own menu (copy, paste).
@@ -888,7 +896,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                     </RowHeight.Provider>
                   </tr>
                   </ContextMenuArea>
-                ))}
+                  )}
+                </TrackerRows>
               </tbody>
             </table>
             <BackToPlayhead listRef={playListRef} selector={playSelector} />

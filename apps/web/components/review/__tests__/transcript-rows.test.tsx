@@ -71,3 +71,12 @@ it('renders all lines if the browser cannot observe visibility', () => {
   const { container } = render(<List lines={rows.slice(0, 80)} />)
   expect(container.querySelectorAll('button')).toHaveLength(80)
 })
+
+it('prints every filtered line and restores the small window afterwards',()=>{
+  observers()
+  const {container}=render(<List lines={rows.slice(0,120)}/>)
+  act(()=>{window.dispatchEvent(new Event('beforeprint'))})
+  expect(container.querySelectorAll('button')).toHaveLength(120)
+  act(()=>{window.dispatchEvent(new Event('afterprint'))})
+  expect(container.querySelectorAll('button')).toHaveLength(32)
+})

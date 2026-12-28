@@ -9,6 +9,7 @@
 import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import * as React from 'react'
+import { useToolValue } from '@/hooks/use-tool-value'
 import { useReviewStore } from '@/stores/review-store'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -42,10 +43,11 @@ export function ScriptMapView({ projectId, assetId, versionId, scriptIds, close 
   const key = versionId ? `/assets/${assetId}/versions/${versionId}/transcript/script-map` : null
   const { data: ai } = useAiStatus()
   const { data, mutate } = useSWR<MapState>(key, (k: string) => api.get<MapState>(k), {
+    dedupingInterval: 2800,
     refreshInterval: (latest) => (latest?.status === 'running' ? 3000 : 0),
   })
   const [error, setError] = React.useState<string | null>(null)
-  const [filter, setFilter] = React.useState<'all' | 'cut' | 'missing'>('all')
+  const [filter, setFilter] = useToolValue<'all' | 'cut' | 'missing'>(key,'all')
   const viewerHref = `/projects/${projectId}/assets/${assetId}`
 
   const back = viewerHref + '?panel=transcript' + (versionId ? '&version=' + encodeURIComponent(versionId) : '')
@@ -166,7 +168,7 @@ export function ScriptMapView({ projectId, assetId, versionId, scriptIds, close 
           <p className="mt-1 text-sm text-text-tertiary">{data.completed} of {data.total} scenes are saved. Resume to do only the rest.</p>
         )}
         {data?.status === 'running' && (
-          <div className="mt-6 text-sm text-text-tertiary" role="status">
+          <div data-workspace-job="Script Map" className="mt-6 text-sm text-text-tertiary" role="status">
             Mapping scenes… {data.total ? `${data.completed ?? 0} of ${data.total} answered` : ''}
             {data.step ? `, ${stepText(data.step)}` : ''}
             {!!data.total && (

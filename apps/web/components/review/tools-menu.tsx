@@ -38,7 +38,7 @@ export function useToolLists(projectId: string | undefined, assetId: string | un
   const { data: continuity } = useSWR<{ current: string | null; history: { id: string; version_number: number | null }[] }>(
     video && assetId ? `/assets/${assetId}/continuity/versions` : null,
     (k: string) => api.get(k),
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, dedupingInterval: 5000 },
   )
   return { cuts, continuity }
 }

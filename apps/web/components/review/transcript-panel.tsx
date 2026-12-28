@@ -14,6 +14,7 @@ import { ROW_CLASS, rowProps, usePanelNav } from '@/components/review/panel-nav'
 import { OpenWorkspaceButton } from '@/components/review/tools-menu'
 import type { NavItem } from '@/lib/panel-nav'
 import * as React from 'react'
+import { useToolValue } from '@/hooks/use-tool-value'
 import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
 import useSWR from 'swr'
@@ -97,10 +98,10 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
   const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
   const [labOpen, setLabOpen] = React.useState<'Characters' | null>(null)
   const [screenplay,setScreenplay]=React.useState(false)
-  const [query, setQuery] = React.useState('')
+  const [query, setQuery] = useToolValue(key+'-search','')
   const [mapOpen, setMapOpen] = React.useState(false)
   const [tools, setTools] = React.useState(false)
-  const [speakerFilter, setSpeakerFilter] = React.useState('')
+  const [speakerFilter, setSpeakerFilter] = useToolValue(key+'-speaker','')
   // Editing (editors only): a selection of line indexes, and one line being retyped.
   const [selected, setSelected] = React.useState<Set<number>>(() => new Set())
   const [anchor, setAnchor] = React.useState<number | null>(null)
@@ -638,7 +639,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
       <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
         <FileText className="h-8 w-8 text-text-tertiary" />
         {status === 'queued' && (
-          <p className="text-sm text-text-secondary inline-flex items-center gap-2">
+          <p data-workspace-job="Transcription" className="text-sm text-text-secondary inline-flex items-center gap-2">
             <Loader2 className="h-4 w-4 animate-spin" /> Transcribing… this page updates on its own.
           </p>
         )}
@@ -770,7 +771,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
           {!keyboard && <OpenWorkspaceButton tool="transcript" />}
         </div>
         {partial && (
-          <div className="space-y-1">
+          <div data-workspace-job="Transcription" className="space-y-1">
             <p className="text-xs text-text-secondary inline-flex items-center gap-1.5">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Transcribing… {Math.round((data?.progress ?? 0) * 100)}%. More lines appear as they are done.
@@ -1240,9 +1241,8 @@ export function CaptionsOverlay({ assetId, versionId }: { assetId: string; versi
   const { data } = useSWR<Transcript>(showCaptions ? key : null, () => api.get<Transcript>(key), {
     refreshInterval: (latest) => (latest?.status === 'queued' ? 5000 : 0),
   })
-  const playheadTime = useReviewStore((s) => s.playheadTime)
+  const i = useReviewStore(s => showCaptions && data ? segmentAt(data.segments,s.playheadTime) : -1)
   if (!showCaptions || !data || (data.status !== 'ready' && data.segments.length === 0)) return null
-  const i = segmentAt(data.segments, playheadTime)
   if (i < 0) return null
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-[8%] flex justify-center px-6 z-10">

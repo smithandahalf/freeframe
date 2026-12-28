@@ -34,3 +34,7 @@ export function requestThumbnail(key: string, listener: (url: string) => void) {
     if (!listeners.size && !active.has(key)) pending.delete(key)
   }
 }
+
+export function thumbnailLoad(){
+  return active.size+' active · '+(pending.size-active.size)+' waiting'
+}
