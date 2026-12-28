@@ -572,7 +572,7 @@ for (const key of ['24', '23976', '25']) {
 async function playShot(page: Page, r: Rate, a: number, b: number, opts: { clicks?: boolean; hiccupAt?: number } = {}) {
   const got = await page.evaluate(
     ({ a, b, num, den, clicks, hiccupAt }) =>
-      new Promise<{ frames: number[]; restTime: number; paused: boolean; events: string[]; before: number; playing: boolean }>((resolve) => {
+      new Promise<{ frames: number[]; restTime: number; paused: boolean; events: string[]; before: number; playing: boolean; atPlay: number | null }>((resolve) => {
         const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
         const events: string[] = []
         const t0 = performance.now()
@@ -597,6 +597,14 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         // from outside, a player that was playing had moved on by the click.
         const before = read()
         const playing = !v.paused
+        // The picture as it starts to play. Safari's engine doesn't report one
+        // it drew while paused, so the frames reported can't say whether the
+        // shot's first was on screen: this does.
+        let atPlay: number | null = null
+        const onPlay = () => {
+          atPlay ??= read()
+        }
+        v.addEventListener('play', onPlay)
         let done = false
         const onFrame = () => {
           if (done) return
@@ -628,12 +636,15 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
           }, hiccupAt)
         }
         const wait = () => {
-          const settled = v.paused && !v.seeking && performance.now() - started > 300
+          // Over only once it has played (one frame doesn't): its first picture
+          // can take longer to come than this waits.
+          const settled = v.paused && !v.seeking && performance.now() - started > 300 && (atPlay !== null || b - a <= 1)
           if (settled || performance.now() - started > 15000) {
             setTimeout(() => {
               done = true
               for (const k of kinds) v.removeEventListener(k, note)
-              resolve({ frames, restTime: v.currentTime, paused: v.paused, events, before, playing })
+              v.removeEventListener('play', onPlay)
+              resolve({ frames, restTime: v.currentTime, paused: v.paused, events, before, playing, atPlay })
             }, 250)
             return
           }
@@ -662,11 +673,12 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
   return { ...got, frames: frames.length ? frames : [rest], rest }
 }
 
-function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restTime: number; paused: boolean; events: string[] }, wrong: string[], label: string) {
+function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restTime: number; paused: boolean; events: string[]; atPlay: number | null }, wrong: string[], label: string) {
   const before = wrong.length
   const seen = got.frames.filter((f, i) => i === 0 || f !== got.frames[i - 1])
   const outside = seen.filter((f) => f < a || f >= b)
-  if (seen[0] !== a) wrong.push(`${label}: first frame presented ${seen[0]}, want ${a}`)
+  // Its first frame is reported, or was on screen as it began to play.
+  if (seen[0] !== a && got.atPlay !== a) wrong.push(`${label}: first frame presented ${seen[0]}, on screen as it began ${got.atPlay}, want ${a}`)
   if (outside.length) wrong.push(`${label}: showed frames outside [${a}, ${b - 1}]: ${outside.join(',')}`)
   if (got.rest !== b - 1) wrong.push(`${label}: rests on ${got.rest}, want ${b - 1}`)
   if (Math.floor((got.restTime * r.num) / r.den + 1e-6) !== b - 1) wrong.push(`${label}: rests at time ${got.restTime.toFixed(4)}, not in frame ${b - 1}`)
@@ -758,6 +770,141 @@ for (const key of ['24', '5994']) {
     expect(wrong, rows.join('\n')).toEqual([])
   })
 }
+
+for (const key of ['24', '5994']) {
+  test(`${key}: held up as the shot ends, it still stops on its last frame and shows nothing of the next`, async ({ page, browserName }) => {
+    const r = rate(key)
+    const S = r.seg
+    const fps = r.num / r.den
+    await open(page, r, { start: 10 })
+    await ready(page)
+    const rows: string[] = []
+    const wrong: string[] = []
+    // The page stands still for 250 ms right across the shot's end, with no
+    // sign of it before. A short shot, and one across a segment boundary.
+    for (const [a, b] of [[S + 3, S + 3 + Math.round(fps / 3)], [2 * S - 6, 2 * S + Math.round(fps)]]) {
+      const got = await playShot(page, r, a, b, { clicks: true, hiccupAt: ((b - a) / fps) * 1000 - 100 })
+      rows.push(checkShot(r, a, b, got, wrong, `held up at its end, ${a}-${b - 1}`))
+    }
+    log(browserName, `held up ${key}`, rows)
+    expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
+type End = { ok: boolean; pausedIn: number; hold: number; far: number; first: number }
+/** By the clock and the element's events alone: nothing is read off the picture. */
+const clockShot = (page: Page, r: Rate, a: number, b: number, load: string) =>
+  page.evaluate(({ a, b, num, den, load }) => new Promise<End>((resolve) => {
+    const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+    const api = (window as unknown as { __pb: { seek: (t: number) => void; section: (a: number, b: number, fps: number) => void }[] }).__pb[0]
+    const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!.get!
+    const at = () => (own.call(v) * num) / den - (b - 1)
+    const fps = num / den
+    let far = -99, pausedAt = 0, pausedIn = 0, playedAt = 0
+    const t0 = performance.now()
+    const busy = (ms: number) => { const to = performance.now() + ms; while (performance.now() < to) { /* held up */ } }
+    const every = load === 'busy' ? setInterval(() => busy(45), 250) : 0
+    const poll = setInterval(() => { if (playedAt && !v.paused) far = Math.max(far, at()) }, 3)
+    const onPlay = () => { playedAt = performance.now(); if (load === 'frozen') setTimeout(() => busy(300), Math.max(0, ((b - a) / fps) * 1000 - 120)) }
+    const onPause = () => { if (playedAt) { pausedAt = performance.now(); pausedIn = at(); far = Math.max(far, pausedIn) } }
+    v.addEventListener('play', onPlay); v.addEventListener('pause', onPause)
+    api.seek((a + 0.5) / fps); api.section(a / fps, b / fps, fps)
+    let seekedAt = 0
+    const onSeeked = () => { if (pausedAt) seekedAt = performance.now() }
+    v.addEventListener('seeked', onSeeked)
+    const done = () => {
+      if ((pausedAt && performance.now() - pausedAt > 700) || performance.now() - t0 > 9000) {
+        clearInterval(every); clearInterval(poll)
+        for (const [k, f] of [['play', onPlay], ['pause', onPause], ['seeked', onSeeked]] as const) v.removeEventListener(k, f)
+        const rest = (v.currentTime * num) / den
+        return resolve({ ok: v.paused && Math.floor(rest + 1e-4) === b - 1, pausedIn, hold: pausedIn < 0 ? seekedAt - pausedAt : 0, far, first: playedAt - t0 })
+      }
+      setTimeout(done, 20)
+    }
+    done()
+  }), { a, b, num: r.num, den: r.den, load })
+
+// The page as it is, redrawing a lot, and standing still right as the shot ends.
+for (const key of ['23976', '24', '25', '2997', '5994']) {
+  test(`${key}: a double-clicked shot plays into its last frame: it never stops on the one before, nor runs on`, async ({ page, browserName }) => {
+    test.setTimeout(120_000)
+    const r = rate(key)
+    const S = r.seg
+    await open(page, r, { start: 10 })
+    await ready(page)
+    const wrong: string[] = []
+    for (const load of ['quiet', 'busy', 'frozen'])
+      for (const [i, n] of [5, 10, 24, 48].entries()) {
+        const a = S * (1 + (i % 3)) + 7 * i - 5
+        const g = await clockShot(page, r, a, a + n, load)
+        const what = `${load}, ${a}-${a + n - 1}`
+        if (g.pausedIn < 0) wrong.push(`${what}: stopped ${(-g.pausedIn).toFixed(2)} frames before its last, for ${Math.round(g.hold)} ms`)
+        if (g.far >= 1.02) wrong.push(`${what}: played ${(g.far - 1).toFixed(2)} frames into the next shot`)
+        if (!g.ok) wrong.push(`${what}: not left on its last frame`)
+      }
+    log(browserName, `into its last frame ${key}`, wrong)
+    expect(wrong).toEqual([])
+  })
+}
+
+test('24: a shot interrupted: sought away from, paused and played on past its end, another begun', async ({ page, browserName }) => {
+  test.setTimeout(120_000)
+  const r = rate('24')
+  const S = r.seg
+  await open(page, r, { start: 10 })
+  await ready(page)
+  const section = (a: number, b: number) => page.evaluate(([x, y]) => (window as unknown as { __pb: { section: (a: number, b: number, fps: number) => void }[] }).__pb[0].section(x / 24, y / 24, 24), [a, b])
+  const video = (fn: string, t = 0) => page.evaluate(([f, x]) => {
+    const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+    if (f === 'seek') v.currentTime = x as number
+    else if (f === 'play') void v.play()
+    else v.pause()
+  }, [fn, t] as const)
+  const state = () => page.evaluate(() => {
+    const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+    return { frame: Math.floor(v.currentTime * 24 + 1e-3), length: Math.round(v.duration), paused: v.paused, left: Object.getOwnPropertyNames(v).filter((n) => n === 'duration' || n === 'seeking') }
+  })
+  const length = (await state()).length
+  const rest = async (what: string, want: number) => {
+    await expect.poll(async () => (await state()).paused, { timeout: 15_000 }).toBe(true)
+    await page.waitForTimeout(500)
+    expect({ what, ...(await state()), picture: await onScreen(page) }).toEqual({ what, frame: want, length, paused: true, left: [], picture: want })
+  }
+  await section(S + 3, S + 27)
+  await page.waitForTimeout(1500)
+  await rest('played out', S + 26)
+  // On past where the stream was cut off.
+  await video('play')
+  await expect.poll(async () => (await state()).frame, { timeout: 15_000 }).toBeGreaterThan(S + 40)
+  await video('pause')
+  // Sought away from in the middle: far ahead, and back.
+  for (const to of [4 * S + 5, 12]) {
+    await section(S + 3, S + 63)
+    await page.waitForTimeout(1200)
+    await video('seek', (to + 0.5) / 24)
+    expect((await state()).frame).toBeGreaterThanOrEqual(to)
+    await video('pause')
+    await video('seek', (to + 0.5) / 24)
+    await rest(`sought to ${to}`, to)
+  }
+  // Paused by hand, then played on past the shot's end.
+  await section(S + 3, S + 40)
+  await page.waitForTimeout(900)
+  await video('pause')
+  await page.waitForTimeout(100)
+  await video('play')
+  await expect.poll(async () => (await state()).frame, { timeout: 15_000 }).toBeGreaterThan(S + 50)
+  await video('pause')
+  // Another begun in the middle, twice over: the last one plays out, alone.
+  await section(S + 3, S + 63)
+  await page.waitForTimeout(700)
+  await section(3 * S, 3 * S + 20)
+  await page.waitForTimeout(80)
+  await section(2 * S + 5, 2 * S + 17)
+  await page.waitForTimeout(1500)
+  await rest('the last of three', 2 * S + 16)
+  log(browserName, 'interrupted', ['ok'])
+})
 
 /**
  * A quick look, as opened: every frame seen from the moment it's uncovered
