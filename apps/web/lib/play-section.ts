@@ -209,18 +209,17 @@ export function playSection(
       handle = requestFrame(v, onFrame)
       return
     }
-    lastFrameAt = performance.now()
-    // Nothing to decide: it can't run on. (And on a stream handed from one
-    // tool to another Safari's engine can report every frame at 0.)
-    if (seal?.on()) {
+    // A bogus zero used to look like a seek back by hand, cancelling
+    // both end watches and letting playback run past the out point.
+    const at = webkitHls && meta.mediaTime === 0 ? v.currentTime : clock(meta.mediaTime)
+    // Nothing to decide: it can't run on. Or nothing to go by: a frame reported
+    // at another time isn't somebody moving away. Then the clock alone stops it.
+    if (seal?.on() || (exact && Math.abs(at - v.currentTime) > 0.5)) {
       handle = requestFrame(v, onFrame)
       return
     }
-    // A bogus zero used to look like a seek back by hand, cancelling
-    // both end watches and letting playback run past the out point.
-    const shown = webkitHls && meta.mediaTime === 0
-      ? frameOf(v.currentTime)
-      : presentedFrame(clock(meta.mediaTime))
+    lastFrameAt = performance.now()
+    const shown = webkitHls && meta.mediaTime === 0 ? frameOf(at) : presentedFrame(at)
     // Seeked away by hand: leave it be.
     if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
     if (prev !== null && shown > prev) {
