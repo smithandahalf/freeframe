@@ -255,14 +255,14 @@ describe('players taking turns', () => {
     })
   }
 
-  it('a machine that can\'t keep them in step: the plain way, exact, the leader untouched', () => {
+  it('a machine that can\'t keep them in step: the plain way, exact', () => {
     const w = world([same(0, 100, 0), same(100, 900, 108)], { silent: true, fps: 60000 / 1001 })
     for (const d of w.decks.slice(2)) d.trails = 0.035
     vi.advanceTimersByTime(800)
     w.t.play()
     vi.advanceTimersByTime(7500)
     expect(w.told.some((x) => /the plain way/.test(x))).toBe(true)
-    expect([w.front(), w.still(), w.lead.paused, w.lead.seeks, w.lead.plays]).toEqual([0, null, false, 0, 1])
+    expect([w.front(), w.still(), w.over(), w.lead.paused]).toEqual([0, null, null, false])
     expect(Math.abs(w.seen() - w.frame(w.lead) - 8) <= 1).toBe(true)
   })
 
@@ -361,6 +361,21 @@ describe('players taking turns', () => {
       })
     }
   }
+
+  it('a machine that never gets them in step: both stop on a pair, and say so', () => {
+    const w = world([same(0, 100, 0), same(100, 900, 108)], { silent: true })
+    vi.advanceTimersByTime(800)
+    w.t.play()
+    while (w.frame(w.lead) < 60) vi.advanceTimersByTime(4)
+    // From here on no picture but the leader's keeps up.
+    for (const d of w.decks) d.trails = 0.4
+    const got = w.watch(60000)
+    expect(got.longest <= 750).toBe(true)
+    expect(w.told.some((x) => /both stop on it/.test(x))).toBe(true)
+    expect([w.lead.paused, w.over(), w.still(), w.state().playing, w.state().shows.old]).toEqual([true, null, null, false, 'behind'])
+    expect(w.seen()).toBe(match([same(0, 100, 0), same(100, 900, 108)], 'new', w.frame(w.lead)).frame)
+    expect(w.lead.volume).toBe(1)
+  })
 
   it('stopped on the way up to a pair: on the pair, both, with the sound as it was', () => {
     for (const ms of [100, 500, 900, 1300, 1700]) {
