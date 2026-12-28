@@ -56,5 +56,5 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit chromium
           P="pnpm exec playwright test -c playwright.players.config.ts"
-          $P --retries=0 --project=webkit shot-end.spec.ts || true
-
+          $P --retries=0 --project=webkit --repeat-each=2 frame-accuracy.spec.ts -g "into its last frame|interrupted|held up|double-clicked|switching|hiccup" || true
+          $P --retries=0 --project=webkit quick-look-end.spec.ts tools.spec.ts || true
