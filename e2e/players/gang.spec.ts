@@ -150,8 +150,8 @@ const still = (page: Page) =>
         requestAnimationFrame(look)
       }),
   )
-const until = (page: Page, by: Side, f: number, fps: number) =>
-  page.waitForFunction(([i, t, own]) => document.querySelectorAll<HTMLVideoElement>(own)[i].currentTime >= t, [by === 'old' ? 0 : 1, f / fps, OWN] as const, { timeout: 40_000 })
+const until = (page: Page, by: Side, f: number, fps: number, timeout = 40_000) =>
+  page.waitForFunction(([i, t, own]) => document.querySelectorAll<HTMLVideoElement>(own)[i].currentTime >= t, [by === 'old' ? 0 : 1, f / fps, OWN] as const, { timeout })
 
 /** What was seen, against the map. Playing, a refresh counts as together within
  *  a frame, or a thirtieth of a second at 59.94 (a frame there is one refresh). */
@@ -450,13 +450,17 @@ function astray(got: { at: number; lead: number; other: number; live: boolean }[
 
 for (const [key, fps] of [['24', 24], ['23976', 24000 / 1001], ['5994', 60000 / 1001]] as const) {
   test(`${key}: a quickly cut scene, with no further players and with three`, async ({ page, browserName }) => {
-    test.setTimeout(240_000)
+    test.setTimeout(300_000)
     const through = async (spares: number) => {
       await open(page, key, true, `&quick=1&spares=${spares}`)
       await page.waitForTimeout(700)
       await watch(page, true)
+      const from = Date.now()
       await page.keyboard.press(' ')
-      await until(page, 'new', Q.new.length - 6, fps)
+      // With none, Safari's can't be there at an edit: both cuts wait at each,
+      // which takes as long as it takes. With three it's played through.
+      await until(page, 'new', Q.new.length - 6, fps, spares ? 40_000 : 150_000)
+      const took = Date.now() - from
       await page.keyboard.press(' ')
       await watch(page, false)
       const all = await rows(page)
@@ -465,7 +469,7 @@ for (const [key, fps] of [['24', 24], ['23976', 24000 / 1001], ['5994', 60000 / 
       const stood = Math.max(...got.slice(1).map((g, i) => g.at - got[i].at))
       // A machine that can't keep them in step goes on the plain way.
       const plain = spares > 0 && !all.slice(-Math.round(all.length / 4)).some((r) => r.spare)
-      console.log(`${browserName} ${key}, ${spares} further: ${said(c)}; the page stood still ${Math.round(stood)} ms at most${plain ? '; it went on the plain way' : ''}`)
+      console.log(`${browserName} ${key}, ${spares} further: ${said(c)}; took ${(took / 1000).toFixed(1)} s; the page stood still ${Math.round(stood)} ms at most${plain ? '; it went on the plain way' : ''}`)
       const slow = browserName === 'chromium' && stood > 80
       const off = astray(got, QLINKS, fps, slow)
       if (off.during.length) console.log(`  as the page stood still: ${off.during.join(', ')}`)
@@ -474,14 +478,16 @@ for (const [key, fps] of [['24', 24], ['23976', 24000 / 1001], ['5994', 60000 / 
       const r = await read(page)
       const m = QLINKS.find((l) => Q.new.indexOf(r.new) >= l[0] && Q.new.indexOf(r.new) < l[1])
       if (m) expect(Q.old.indexOf(r.old)).toBe(Q.new.indexOf(r.new) - m[0] + m[2])
-      return { ...c, share: c.shown / c.matched, plain, slow }
+      return { ...c, share: c.shown / c.matched, plain, slow, took }
     }
     const none = await through(0)
     const three = await through(3)
     if (three.plain || three.slow) return
     // On this very machine: better, with at least half of the shots missed now
     // seen (and hardly one missed where it can keep up).
-    expect(three.share).toBeGreaterThan(none.share)
+    // (Or, where both cuts waited for each other instead, without that wait.)
+    if (none.took > three.took + 1500) expect(three.took).toBeLessThan((Q.new.length / fps) * 1000 + 6000)
+    else expect(three.share).toBeGreaterThan(none.share)
     expect(three.skipped.length).toBeLessThanOrEqual(Math.max(1, Math.floor(none.skipped.length / 2)))
   })
 }
