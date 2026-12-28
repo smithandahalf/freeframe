@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Picture changes (fork): leaving it and coming back many times no longer adds to the Mac app's memory. The still pictures it holds over a cut are now given back as it closes.
 
 ### Fixed
+- Picture changes (fork): with Gang on, the cut you're watching no longer plays on beside the other one's last shot. On a full-size film in Safari or the Mac app the other cut could come one or two seconds late after an edit. Now both wait on a pair that goes together, and go on from it in step.
 - Picture changes (fork): with Gang on, both cuts go back to the start of a loop on the same refresh. Each used to show it as soon as it had it, so on a busy computer one was at the start while the other still showed the end. While they get there, both show the loop's first picture. They could also start a frame before the marked one; now they start on it.
 - Picture changes (fork): with Gang on, a cut that ran out of video for a moment could go black, or stand still while the other ran on for up to a third of a second. Both now wait, and its last picture stays up.
 - A double-clicked shot (fork): in Chrome it plays to its last frame and stops there, even if the computer freezes for a moment as it ends. It could show the next shot's first frame, or stop a few frames short. While it plays, the browser now has nothing after the shot to show.

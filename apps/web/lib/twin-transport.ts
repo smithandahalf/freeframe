@@ -116,6 +116,18 @@ const RETRIES = 3
 /** Moving to where it goes with the leader for this long, ms, with no picture:
  *  the leader waits for it. */
 const JOIN_MS = 1000
+/** Past an edit with players taking turns, ms: the leader has gone on beside the
+ *  last matching picture this long. Then both wait, are put on the same picture
+ *  and go on together: the right pair comes before running on. Sooner where none
+ *  is even going yet; longer each time it doesn't help, up to so many times. */
+const APART_MS = 350
+const NONE_MS = 40
+const WAITS = 3
+/** After such a wait they aren't just started, as neither can be started to the
+ *  frame: both are run up to the picture they wait on from this much before it,
+ *  s, silent and under its stills, and are seen from there if the other is in
+ *  step. If it isn't: again, from twice as far. */
+const RUN_UP_S = 1.2
 /** Safari's engine starts a player on the beat of the sound output, one buffer of
  *  4096 samples: measured on the Mac Studio, two players' clocks were always
  *  whole beats apart (85.3 ms at 48 kHz), start after start, and never drifted.
@@ -195,6 +207,10 @@ export function makeTransport(host: TwinHost) {
   let left = 0
   /** Times the leader had gone by before it had its picture. */
   let missed = 0
+  /** Times both have waited for the other's picture since it was last up; and
+   *  when they last set off, ms. */
+  let waits = 0
+  let ranAt = 0
   /** Taken over as it played, and the other cut hasn't joined it yet: it plays
    *  on, whatever the other has to do. */
   let adopted = false
@@ -313,10 +329,26 @@ export function makeTransport(host: TwinHost) {
     // (Marked by its component, once it's being given its film without sound.)
     free: (i) => host.decks?.(other(lead))[i]?.dataset?.silent === '1',
     front: (i) => host.front?.(other(lead), i),
-    grab: (t) => void host.grab(other(lead), t),
-    still: (up) => (up ? host.cover(other(lead)) : host.uncover(other(lead))),
+    // (While they run up to a pair its stills stay as they are.)
+    grab: (t) => void (roll || host.grab(other(lead), t)),
+    still: (up) => void (roll || (up ? host.cover(other(lead)) : host.uncover(other(lead)))),
     told: (x) => host.told?.(x),
   })
+  /** Both wait on the pair at the leader's frame `f`, and are run up to it. */
+  let roll: { f: number; back: number; most: number; step: 'stop' | 'back' | 'run' } | null = null
+  const hushed = new Map<HTMLVideoElement, number>()
+  const hush = (on: boolean) => {
+    if (!on) {
+      for (const [v, volume] of hushed) v.volume = volume
+      hushed.clear()
+      return
+    }
+    for (const v of [cutOf(lead)?.video, ...(host.decks?.(other(lead)) ?? [])]) {
+      if (!v || hushed.has(v)) continue
+      hushed.set(v, v.volume)
+      v.volume = 0
+    }
+  }
   /** Taking turns was more than this machine can do: not again, on this page. */
   let plain = false
   const turns = () => ganged && mapped && !plain && !!host.decks && relay.can()
@@ -527,6 +559,8 @@ export function makeTransport(host: TwinHost) {
 
   const halt = () => {
     endTurns()
+    roll = null
+    hush(false)
     phase = 'still'
     preset = null
     round = false
@@ -664,7 +698,42 @@ export function makeTransport(host: TwinHost) {
       Object.assign(failed, missing)
       return
     }
+    if (roll?.step === 'stop') {
+      // Both on the pair they wait on, and drawn: its stills are of these.
+      if (++landed <= DRAWN) return
+      const [l, w] = [lead, other(lead)]
+      uncover(w)
+      cover(w)
+      cover(l)
+      return runUp(L)
+    }
+    if (roll) {
+      if (turns()) {
+        if (!relay.cued()) relay.cue(at, roll.f)
+        if (!relay.set() && at - since < RETRY_MS) return
+      } else {
+        // Its further players have gone meanwhile.
+        const f = roll.f
+        roll = null
+        hush(false)
+        return together(lead, middle(L, f))
+      }
+      phase = 'run'
+      ranAt = at
+      roll.step = 'run'
+      setRate(L.video, solo[lead].rate)
+      follow = { is: 'hold' }
+      go(L.video)
+      follows(lead)
+      relay.begin(at, pace[other(lead)].start, true)
+      return
+    }
     if (cueing && !relay.set() && at - since < CUE_MS) return
+    // Played before the one that starts with the leader is there: once it is.
+    if (!round && turns()) {
+      if (!relay.cued()) relay.cue(at)
+      if (!relay.set() && at - since < RETRY_MS) return
+    }
     const from = host.keep ? (host.loop?.(lead) ?? null) : null
     const atFirst = from !== null && Math.abs(L.video.currentTime - from) < 0.9 / L.fps && Math.floor(now(F)) === matchAt(lead, now(L)).frame
     // The loop's first pair is up, and so are both players, under it: they can
@@ -681,6 +750,7 @@ export function makeTransport(host: TwinHost) {
     if (!veiled && from !== null && atFirst && !covered[other(lead)]) keepPair(lead, from, true)
     const { rate } = solo[lead]
     phase = 'run'
+    ranAt = at
     trim = 0
     slow = { old: 0, new: 0 }
     calm = performance.now() + runsIn()
@@ -810,6 +880,73 @@ export function makeTransport(host: TwinHost) {
     if (moving) settle(lead)
   }
 
+  /** To where the run up starts. */
+  const runUp = (L: Cut) => {
+    if (!roll) return
+    hush(true)
+    phase = 'start'
+    since = performance.now()
+    asked = 0
+    roll.step = 'back'
+    together(lead, clamp(L, middle(L, roll.f) - roll.back * solo[lead].rate))
+  }
+  /** Both wait on what goes together where the leader is. */
+  const waitHere = (L: Cut, F: Cut | null, at: number) => {
+    const f = Math.floor(now(L))
+    hang(L, F, at)
+    const t = middle(L, f)
+    // (As far as both have film before it.)
+    const most = F ? Math.min(t, middle(F, matchAt(lead, f).frame)) / solo[lead].rate - 0.1 : 0
+    if (most < 0.7) return
+    sure[lead] = true
+    roll = { f, back: Math.min(RUN_UP_S * 2 ** Math.min(waits - 1, WAITS - 1), most), most, step: 'stop' }
+    together(lead, t)
+  }
+  /** Running up to it, under its stills. */
+  const upTo = (L: Cut, F: Cut | null, at: number, dt: number) => {
+    if (!roll) return
+    const stop = () => {
+      relay.stop()
+      L.video.pause()
+      F?.video.pause()
+      relay.own()
+      runUp(L)
+    }
+    if (loading(lead, L.video, at)) return stop()
+    relay.tick(at, dt, F && early(F) ? beat * solo[lead].rate * F.fps : 0, Infinity, roll.f)
+    const fL = now(L)
+    if (fL >= roll.f) hush(false)
+    if (fL < roll.f + Math.max(0.5, 0.022 * L.fps)) return
+    if (!relay.live() && !relay.sure() && waits < WAITS) {
+      if (fL < roll.f + 1.5) return
+      waits++
+      roll.back = Math.min(roll.most, roll.back * 2)
+      host.told?.(`not in step at ${roll.f}: again, from ${roll.back.toFixed(1)} s before`)
+      return stop()
+    }
+    host.told?.(`both go on at ${fL.toFixed(1)}, ${relay.live() ? 'in step' : relay.sure() ? 'as good as' : 'as it is'}`)
+    roll = null
+    uncover(lead)
+    covered[other(lead)] = false
+    if (relay.live()) host.uncover(other(lead))
+    relay.seen(at)
+    ranAt = -Infinity
+  }
+
+  /** The leader plays on, and what goes with it isn't up: for too long? */
+  const apart = (L: Cut, at: number) => {
+    if (relay.live()) waits = 0
+    if (adopted) return false
+    const late = relay.late(at)
+    if (!late || !matchAt(lead, now(L)).runs) return false
+    // Just set off, the others are given the time a start takes.
+    const most = ranAt > 0 && at - ranAt < JOIN_MS ? JOIN_MS : waits || relay.near() ? APART_MS : NONE_MS
+    if (late <= most * 2 ** Math.min(waits, WAITS)) return false
+    waits++
+    host.told?.(`both wait: ${Math.round(late)} ms apart, ${waits} in a row`)
+    return true
+  }
+
   const run = (at: number, dt: number) => {
     const w = other(lead)
     const L = cutOf(lead)
@@ -825,14 +962,16 @@ export function makeTransport(host: TwinHost) {
       join(lead, rate, solo[lead].shuttled)
       return
     }
+    if (roll) return upTo(L, F, at, dt)
     if (relay.on()) {
       if (opening >= 0 && ++opening > DRAWN) unveil()
       if (opening < 0) keepLast(L, F)
-      if (loading(lead, L.video, at) || (!adopted && relay.late(at) > JOIN_MS && matchAt(lead, now(L)).runs)) return hang(L, F, at)
+      if (loading(lead, L.video, at)) return hang(L, F, at)
+      if (apart(L, at)) return waitHere(L, F, at)
       if (F) setOff(L, F)
       const to = host.loopEnd?.(lead) ?? null
       relay.tick(at, dt, F && early(F) ? beat * rate * F.fps : 0, to === null ? Infinity : recAt(L, to))
-      if (!relay.blank()) adopted = false
+      if (adopted && !relay.blank() && (relay.live() || !matchAt(lead, now(L)).runs)) adopted = false
       return
     }
     if (loading(lead, L.video, at) || (F && follow.is === 'with' && loading(w, F.video, at))) {
@@ -1207,8 +1346,12 @@ export function makeTransport(host: TwinHost) {
     } else {
       const ran = phase === 'run'
       const was = phase !== 'still' || solo[lead].dir !== 0
+      const on = roll?.f
+      const L = cutOf(lead)
       halt()
-      if (ran) restSoon(lead)
+      // On the pair that's up, not where they were running up to it from.
+      if (on !== undefined && L) together(lead, middle(L, on))
+      else if (ran) restSoon(lead)
       else if (was) settle(lead)
     }
     wake()
@@ -1225,7 +1368,11 @@ export function makeTransport(host: TwinHost) {
   const play = (rate = 1, shuttled = false) => {
     restNow()
     if (ganged) {
-      if (phase === 'run') {
+      if (roll) {
+        solo[lead] = { ...solo[lead], rate, shuttled }
+        const L = cutOf(lead)
+        if (L && phase === 'run') setRate(L.video, rate)
+      } else if (phase === 'run') {
         // Faster, as it goes.
         solo[lead] = { ...solo[lead], rate, shuttled }
         const [L, F] = [cutOf(lead), cutOf(other(lead))]
@@ -1461,6 +1608,7 @@ export function makeTransport(host: TwinHost) {
     setGang: (on: boolean) => {
       if (on === ganged) return
       restNow()
+      if (roll) pause()
       resume = null
       failed.old = failed.new = false
       if (on) {
