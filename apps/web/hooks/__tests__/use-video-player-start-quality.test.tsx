@@ -33,6 +33,9 @@ vi.mock('hls.js', async () => {
       instances.push(this as never)
     }
     on(event: string, cb: (event: string, data: unknown) => void) { this.handlers.set(event, cb) }
+    off(event: string, callback: (event: string, data: unknown) => void) {
+      if (this.handlers.get(event) === callback) this.handlers.delete(event)
+    }
     emit(event: string, data: unknown) { this.handlers.get(event)?.(event, data) }
     loadSource() {}
     attachMedia() {}
@@ -42,9 +45,15 @@ vi.mock('hls.js', async () => {
   return { default: FakeHls, Events }
 })
 
+<<<<<<< HEAD
 function Harness({ detached = false, measures }: { detached?: boolean; measures?: boolean }) {
   const player = useVideoPlayer('http://example.test/video.m3u8', { detached, measures })
   return <video ref={player.videoRef} />
+=======
+function Harness({ detached = false }: { detached?: boolean }) {
+  const { videoRef } = useVideoPlayer('http://example.test/video.m3u8', { detached })
+  return <video ref={videoRef} />
+>>>>>>> 82253f364fedcab0411f0b5e28133b12a5be9e3e
 }
 
 function frag(overrides: Record<string, unknown> = {}) {

@@ -23,6 +23,11 @@ import type { Events } from 'hls.js'
  * 51 of 60 shots paused on the frame before the last until a seek had landed,
  * and with the page held up at the end 56 of 60 ran on into the next shot; with
  * this none did either. Not with Safari's own player, which has no such buffer.
+ *
+ * Nor for a film with B-frames (ones made before the server left them out):
+ * there the last frames of a shot can need one after it to be decoded, and go
+ * with it. That's seen the first time, before the shot gets there: what was
+ * taken out is loaded again, and that film's shots stop as they used to.
  */
 export interface ShotFence {
   /** Nothing from `end` on, s; `rest` is where it stands once there. False if it can't be done now. */
@@ -31,16 +36,20 @@ export interface ShotFence {
   open: () => void
   /** It has played to the end of what there is. */
   over: () => boolean
+  /** This film's shots can't be cut out whole: not to be tried again. */
+  unfit: () => boolean
   /** A seek of the section's own, past the shims. */
   seek: (t: number) => void
 }
 
-type Player = Pick<Hls, 'on' | 'off' | 'trigger' | 'stopLoad' | 'startLoad'>
+type Player = Pick<Hls, 'on' | 'off' | 'trigger' | 'stopLoad' | 'startLoad'> & { readonly url?: string | null }
 
 const fences = new WeakMap<HTMLVideoElement, ShotFence>()
 /** The stream each plays, kept past a detach: a player can be handed from one
  *  view to another as it is, attached already. */
 const sources = new WeakMap<HTMLVideoElement, MediaSource>()
+/** Films found to have B-frames, by address. */
+const reordered = new Set<string>()
 export const shotFence = (video: HTMLVideoElement): ShotFence | null => fences.get(video) ?? null
 
 /** Removing starts this much before the next shot's first frame, s: its time
@@ -86,6 +95,15 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   const buffers = () => (source ? Array.from(source.sourceBuffers) : [])
   const busy = () => buffers().some((b) => b.updating)
   const tail = () => Math.max(0, ...buffers().map((b) => (b.buffered.length ? b.buffered.end(b.buffered.length - 1) : 0)))
+  /** The shot is still there to its last frame, from where it is now. */
+  const whole = (rest: number) => {
+    const at = now() + 1e-3
+    return buffers().every((b) => {
+      for (let i = 0; i < b.buffered.length; i++) if (b.buffered.start(i) <= at && at < b.buffered.end(i)) return b.buffered.end(i) >= rest
+      return true
+    })
+  }
+  let unfit = false
   const tick = () => new Promise<void>((done) => {
     const c = new MessageChannel()
     c.port1.onmessage = () => {
@@ -148,6 +166,11 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
         return false
       }
       if (!clear) continue
+      if (!whole(rest)) {
+        unfit = true
+        if (hls.url) reordered.add(hls.url)
+        break
+      }
       try {
         if (source.readyState === 'open') source.endOfStream()
         closing = false
@@ -219,6 +242,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   const onAttached = (_e: unknown, data: { mediaSource?: MediaSource | null }) => {
     source?.removeEventListener('sourceopen', onOpened)
     source = data.mediaSource ?? null
+    unfit = false
     if (source) sources.set(video, source)
     source?.addEventListener('sourceopen', onOpened)
   }
@@ -240,6 +264,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   const fence: ShotFence = {
     close,
     open,
+    unfit: () => unfit || (!!hls.url && reordered.has(hls.url)),
     over: () => closed !== null && !opening && (finished.get!.call(video) as boolean),
     seek: move,
   }
@@ -275,14 +300,15 @@ export interface Sealed {
  * long shot, and for a short one as soon as all of it is there. `out`: it has
  * played to its end, and is paused on its last frame, at `rest`. `lost`: it's no
  * longer in place (a change of quality), and stops as it used to; it's put back
- * if it can be. Null where it can't be done at all (Safari's own player).
+ * if it can be. Null where it can't be done at all (Safari's own player, a film
+ * with B-frames).
  */
 export function sealShot(
   v: HTMLVideoElement,
   { from, to, rest, start, out, lost }: { from: number; to: number; rest: number; start: () => void; out: () => void; lost?: () => void },
 ): Sealed | null {
   const fence = shotFence(v)
-  if (!fence) return null
+  if (!fence || fence.unfit()) return null
   let on = false
   let over = false
   let done = false
@@ -322,6 +348,7 @@ export function sealShot(
   const asked = performance.now()
   const begin = () => {
     if (done) return
+    // (What was taken out of it for nothing is back.)
     const short = to - from < AHEAD
     if (!whole()) {
       if (short && performance.now() - asked < 8000) {
@@ -330,10 +357,12 @@ export function sealShot(
       }
       // A long one can start: the rest is on its way.
       start()
-      later()
+      if (!fence.unfit()) later()
       return
     }
+    if (fence.unfit()) return start()
     close((ok) => {
+      if (fence.unfit()) return begin()
       // Nothing read ahead from before: the same frame, asked for again.
       if (!ok || !short) return start()
       v.addEventListener(
