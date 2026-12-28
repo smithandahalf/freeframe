@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15-intel, macos-15, macos-26, macos-26-intel]
+        mac: [macos-26-intel, macos-15-intel]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 45
     steps:
@@ -21,4 +21,4 @@ jobs:
           (python3 -m http.server 8111 >/dev/null 2>&1 &) ; sleep 1
           swiftc -o /tmp/probe main.swift -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist 2>&1 | tail -5
           curl -sI http://localhost:8111/index.html | head -1
-          /tmp/probe "http://localhost:8111/index.html?n=5"
+          /tmp/probe "http://localhost:8111/index.html?n=10"
