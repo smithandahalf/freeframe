@@ -83,7 +83,7 @@ export function playSection(
   // hls.js or a file: the presented frames' times are on the element's clock.
   const exact = !isPlaylistSrc(v)
   // What's after the shot, kept from the browser (Chrome): `sealed` once it is.
-  let fence = exact && !isWebKitOnly() ? shotFence(v) : null
+  let fence = exact ? shotFence(v) : null
   let sealed = false
   let sealTimer: ReturnType<typeof setTimeout> | undefined
   const unseal = () => {
