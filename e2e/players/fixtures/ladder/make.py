@@ -19,12 +19,18 @@ for name, (num, den) in RATES.items():
     for v in ('0', '1'):
         os.makedirs(os.path.join(d, v), exist_ok=True)
     n = (SECONDS * num) // den
+    tone = 'sine=frequency=600:duration=12:sample_rate=48000'
+    if '--bursts' in sys.argv:
+        # VFX fixture out frames. A louder final 20 ms makes a missing
+        # audio ending distinguishable from a correct final picture.
+        marks = '+'.join(f'between(t,{frame*den/num-.020},{frame*den/num})' for frame in (60,110,132,176,200))
+        tone = f"aevalsrc='sin(2*PI*600*t)*(0.06+0.7*({marks}))':s=48000:d=12"
     p = subprocess.Popen(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{W}x{H}', '-framerate', f'{num}/{den}', '-i', '-',
-        *(['-f', 'lavfi', '-i', 'sine=frequency=600:duration=12:sample_rate=48000'] if audio else []),
+        *(['-f', 'lavfi', '-i', tone] if audio else []),
         '-filter_complex', '[0:v]split=2[a][b];[b]scale=192:32:flags=neighbor[b2]', '-map', '[a]', '-map', '[b2]',
         *(['-map', '1:a', '-map', '1:a', '-c:a', 'aac', '-ar', '48000', '-ac', '2',
            '-hls_segment_options', 'movflags=+negative_cts_offsets:use_editlist=0'] if audio else []),
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p', '-bf', '0', '-force_key_frames', 'expr:gte(t,n_forced*2)',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p', '-bf', '3' if '--b-frames' in sys.argv else '0', '-force_key_frames', 'expr:gte(t,n_forced*2)',
         '-b:v:0', '200k', '-b:v:1', '60k',
         '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4', '-hls_flags', 'independent_segments',
         '-master_pl_name', 'master.m3u8', '-var_stream_map', 'v:0,a:0 v:1,a:1' if audio else 'v:0 v:1',

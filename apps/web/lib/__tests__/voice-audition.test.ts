@@ -11,6 +11,7 @@ it('plays a voice sample at the requested audio time without waiting for a new p
   try{
     playSection(video,t=>{video.currentTime=t},1,2,24,{signal:controller.signal,done})
     video.dispatchEvent(new Event('seeked'))
+    expect(video.currentTime).toBe(1)
     expect(video.play).toHaveBeenCalledTimes(1)
     expect(video.requestVideoFrameCallback).not.toHaveBeenCalled()
   }finally{controller.abort()}
@@ -20,7 +21,7 @@ it('plays a voice sample at the requested audio time without waiting for a new p
 const fence = vi.hoisted(() => vi.fn(() => null))
 vi.mock('../shot-fence', () => ({sealShot: fence}))
 
-it.each(['single', 'queue'])('keeps the stream intact and plays through the last audio frame for a %s audition', kind => {
+it.each(['single', 'queue', 'last'])('keeps the stream intact and plays through the last audio frame for a %s audition', kind => {
   vi.useFakeTimers()
   const video = document.createElement('video')
   let paused = true
@@ -32,7 +33,7 @@ it.each(['single', 'queue'])('keeps the stream intact and plays through the last
   fence.mockClear()
   try {
     playSection(video, t => { video.currentTime = t }, 1, 2, 24,
-      kind === 'single' ? 'audition' : {signal: controller.signal, done})
+      kind === 'single' ? 'audition' : {signal: controller.signal, done, last: kind === 'last'})
     video.dispatchEvent(new Event('seeked'))
     expect(video.play).toHaveBeenCalledOnce()
     expect(fence).not.toHaveBeenCalled()
@@ -42,7 +43,8 @@ it.each(['single', 'queue'])('keeps the stream intact and plays through the last
     video.currentTime = 2
     vi.advanceTimersByTime(30)
     expect(video.paused).toBe(true)
-    if (kind === 'queue') expect(done).toHaveBeenCalledWith(true)
+    if (kind !== 'single') expect(done).toHaveBeenCalledWith(true)
+    if (kind === 'queue') expect(video.currentTime).toBe(2)
     else expect(video.currentTime).toBeCloseTo(2 - 1/48, 6)
   } finally {
     controller.abort()
@@ -59,7 +61,7 @@ it.each(['end of film', 'decoder reset', 'manual pause', 'double speed'])('settl
   Object.defineProperties(video, {
     paused: { get: () => paused },
     ended: { get: () => paused && reason === 'end of film' },
-    duration: { value: reason === 'end of film' ? 1.99 : 10 },
+    duration: { value: reason === 'end of film' ? 1.9 : 10 },
   })
   video.play = vi.fn(async () => { paused = false })
   video.pause = vi.fn(() => { paused = true; video.dispatchEvent(new Event('pause')) })
@@ -76,7 +78,7 @@ it.each(['end of film', 'decoder reset', 'manual pause', 'double speed'])('settl
       video.currentTime = 2
       vi.advanceTimersByTime(11)
     } else {
-      video.currentTime = reason === 'end of film' ? 1.99 : 1.25
+      video.currentTime = reason === 'end of film' ? 1.9 : 1.25
       video.pause()
     }
     await Promise.resolve() // already paused at natural end, completion is queued

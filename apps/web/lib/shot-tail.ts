@@ -1,0 +1,102 @@
+import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from './video-frames'
+
+// Keep a picture from inside the section on top while the audio finishes and
+// the paused seek lands. The native player can present one more picture even
+// when asked to pause exactly at Out. Never seek or pause from this observer.
+const active = new WeakMap<HTMLVideoElement, () => void>()
+
+export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: number) {
+  active.get(v)?.()
+  const parent = v.parentElement
+  if (!parent || !v.videoWidth || !v.videoHeight || !canFollowFrames(v)) return null
+  const canvas = document.createElement('canvas')
+  canvas.setAttribute('aria-hidden', 'true')
+  canvas.dataset.shotTail = ''
+  canvas.className = 'pointer-events-none absolute inset-0 h-full w-full bg-black object-contain'
+  canvas.style.transform = v.style.transform
+  canvas.style.transformOrigin = v.style.transformOrigin
+  const g = canvas.getContext('2d')
+  if (!g) return null
+  let handle: number | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let held = false
+  let stopped = false
+  let settling = false
+  let paint = 0
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    if (handle !== undefined) cancelFrame(v, handle)
+    if (paint) cancelAnimationFrame(paint)
+    clearTimeout(timer)
+    canvas.remove()
+    v.removeEventListener('pause', paused)
+    v.removeEventListener('emptied', stop)
+    v.removeEventListener('play', stop)
+    v.removeEventListener('seeked', reveal)
+    if (active.get(v) === stop) active.delete(v)
+  }
+  const reveal = () => {
+    if (paint) cancelAnimationFrame(paint)
+    paint = requestAnimationFrame(() => { paint = requestAnimationFrame(stop) })
+  }
+  // A user pause or an already sealed shot may never request another seek.
+  const paused = () => {
+    if (!settling && v.paused) {
+      clearTimeout(timer)
+      timer = setTimeout(stop, 600)
+    }
+  }
+  const copy = () => {
+    if (!held) {
+      canvas.width = v.videoWidth
+      canvas.height = v.videoHeight
+    }
+    try { g.drawImage(v, 0, 0, canvas.width, canvas.height) } catch { return stop() }
+    if (!held) {
+      v.after(canvas)
+      held = true
+    }
+  }
+  const capture: FrameCb = (_, meta) => {
+    handle = undefined
+    if (stopped || settling || v.parentElement !== parent) return stop()
+    const t = v.currentTime
+    // WebKit can report zero on a reused stream. Fall back to the clock,
+    // but never copy a callback from the far side of the cut.
+    const pts = Math.abs(meta.mediaTime - t) < 2 * f && meta.mediaTime > 0 ? meta.mediaTime : t
+    if (!v.seeking && !v.paused && t >= from && t >= out - 3 * f && t < out &&
+        pts >= from - f / 2 && pts < out - 0.001 && v.readyState >= 2) {
+      copy()
+      if (stopped) return
+      if (pts >= out - f - 0.001) return
+    }
+    if (t < out) handle = requestFrame(v, capture)
+  }
+  active.set(v, stop)
+  v.addEventListener('pause', paused)
+  v.addEventListener('emptied', stop)
+  handle = requestFrame(v, capture)
+  return {
+    stop,
+    held: () => held && !stopped,
+    // Chrome can call the monitor's early stop before this observer
+    // sees the same frame. Protect the picture before deferring that stop.
+    protect() {
+      if (!held && !stopped && !v.seeking && !v.paused && v.readyState >= 2 &&
+          v.currentTime >= from && v.currentTime < out - f / 2) copy()
+      return held && !stopped
+    },
+    settle() {
+      if (!held || stopped) return stop()
+      settling = true
+      if (handle !== undefined) cancelFrame(v, handle)
+      handle = undefined
+      v.addEventListener('play', stop, {once: true})
+      v.addEventListener('seeked', reveal)
+      // A seek to an already parked frame may not fire seeked.
+      clearTimeout(timer)
+      timer = setTimeout(stop, 600)
+    },
+  }
+}

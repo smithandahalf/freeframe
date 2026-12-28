@@ -31,6 +31,7 @@ import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { firstFrame, ownPlayer } from '@/lib/first-frame'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
+import { holdShotTail } from '@/lib/shot-tail'
 import { sealShot, type Sealed } from '@/lib/shot-fence'
 import { RIDE, endsEarly, noteEnd, previewTime, rideIn, inlineShotClock, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
@@ -255,7 +256,10 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   // What's after the shot, kept from the browser while it plays: it stops on
   // the last frame by itself, however busy the page is (lib/shot-fence).
   const sealed = React.useRef<Sealed | null>(null)
+  const tail = React.useRef<ReturnType<typeof holdShotTail>>(null)
   const interrupt = React.useCallback(() => {
+    tail.current?.stop()
+    tail.current = null
     sealed.current?.release()
     sealed.current = null
     cancelStart.current()
@@ -484,7 +488,10 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   const playOut = (v: HTMLVideoElement) => {
     const f = 1 / (fpsRef.current || 24)
     const to = shotRef.current.end + padRef.current
-    const play = () => void v.play().catch(() => {})
+    const play = () => {
+      if (stage) tail.current = holdShotTail(v, v.currentTime - f / 2, to, f)
+      void v.play().catch(() => tail.current?.stop())
+    }
     sealed.current?.release()
     sealed.current = sealShot(v, {
       from: v.currentTime,
@@ -492,6 +499,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       rest: to - f / 2,
       start: play,
       out: () => {
+        tail.current?.settle()
         sealed.current?.release()
         sealed.current = null
         if (loopRef.current) beginRef.current()
@@ -554,6 +562,13 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     // Pauses, then shows the last frame by a seek: never the next shot's first.
     const stopOnLast = () => {
       const { last, f } = bounds()
+      // If a trim is unavailable, keep sound running under the last
+      // in-range picture. Quick Look keeps its existing native stop.
+      if (tail.current?.protect()) {
+        if (v.currentTime < last + f) return
+        tail.current.settle()
+        tail.current = null
+      }
       interrupt()
       const left = last + f - v.currentTime
       noteEnd(v, left < f ? 'ride' : 'early', last, f, worstGap())
@@ -586,7 +601,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       const after = inlineClock() ? t >= last + ex + f : t > last + ex + f / 4
       // On the element clock a parked frame can be half a frame past its PTS.
       const parked = v.paused && t >= first - ex && t < last + ex + f
-      cover(!parked && (before || after))
+      cover(!tail.current?.held() && !parked && (before || after))
       // The frame before the last, in Chrome: it reports a frame just before
       // it's drawn, so this is the earliest word there is. (More than one
       // frame before when frames are being dropped.) Safari's own player
@@ -620,6 +635,12 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       clearTimeout(stopTimer)
       if (v.paused || v.seeking || starting.current || sealed.current?.on()) return
       const { last, f } = bounds()
+      if (tail.current?.held()) {
+        const remaining = (last + f - v.currentTime) * 1000 / (v.playbackRate || 1)
+        if (remaining <= 0) stopOnLast()
+        else stopTimer = setTimeout(stopByClock, Math.max(1, remaining))
+        return
+      }
       const soon = last + f - stopAhead(f) - v.currentTime
       const left = soon <= 0 && rides(f) ? last + RIDE * f - v.currentTime : soon
       if (left <= 0) stopOnLast()

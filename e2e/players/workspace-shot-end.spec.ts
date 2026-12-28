@@ -6,14 +6,16 @@
 import { expect, test, type Page } from '@playwright/test'
 import { APP, makeWorld, review, serveApi } from './workspace-world'
 
+// Optional synthetic AAC fixture. Each shot has a louder final 20 ms.
+const bursts = process.env.SHOT_BURSTS === '1'
 const FPS = 24000 / 1001
 const VIDEO = '[data-workspace-slot] [data-stage] video'
 const SHOTS: [string, number, number][] = [['NL104_010_010', 18, 60], ['NL104_010_020', 72, 110], ['NL104_020_010', 96, 132], ['NL104_020_020', 140, 200], ['NL104_020_030', 160, 176]]
 const OPTICALS: [number, number, number][] = [[0, 30, 54], [1, 96, 120], [3, 160, 196]]
 
-interface Ended { stopped: number; held: number; far: number; rest: number; paused: boolean }
+interface Ended { high: number; stopped: number; held: number; far: number; rest: number; paused: boolean }
 /** From now until it has played and stopped, by the element's own clock. */
-const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps]) => {
+const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, sample]) => {
   const v = document.querySelector<HTMLVideoElement>(sel as string)!
   const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!.get!
   const at = () => (own.call(v) as number) * (fps as number) - (last as number)
@@ -21,12 +23,33 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps]) 
   w.__end = new Promise((done) => {
     let playing = false, far = -999, stopped = 0, pausedAt = 0, seekedAt = 0
     const t0 = performance.now()
+    // Sample the visible layer through the pause, including the temporary
+    // still. A final screenshot by itself misses a flash before the seek.
+    let high = -1, finished = false
+    const strip = document.createElement('canvas')
+    strip.width = 12
+    strip.height = 1
+    const ctx = strip.getContext('2d', { willReadFrequently: true })!
+    const look = () => {
+      if (finished) return
+      if (playing && at() > -5 && v.readyState >= 2) {
+        const still = v.parentElement?.querySelector<HTMLCanvasElement>('[data-shot-tail]')
+        ctx.drawImage(still ?? v, 0, 0, 12, 1)
+        const px = ctx.getImageData(0, 0, 12, 1).data
+        let frame = 0
+        for (let i = 0; i < 12; i++) if (px[i * 4] > 128) frame |= 1 << i
+        high = Math.max(high, frame)
+      }
+      requestAnimationFrame(look)
+    }
+    if (sample) requestAnimationFrame(look)
     const poll = setInterval(() => {
       if (playing && !v.paused) far = Math.max(far, at())
       if ((pausedAt && performance.now() - pausedAt > 800) || performance.now() - t0 > 12_000) {
         clearInterval(poll)
         v.removeEventListener('play', play); v.removeEventListener('pause', pause); v.removeEventListener('seeked', seeked)
-        done({ stopped, held: stopped < 0 && seekedAt ? seekedAt - pausedAt : 0, far, rest: Math.floor(v.currentTime * (fps as number) + 1e-3), paused: v.paused })
+        finished = true
+        done({ high, stopped, held: stopped < 0 && seekedAt ? seekedAt - pausedAt : 0, far, rest: Math.floor(v.currentTime * (fps as number) + 1e-3), paused: v.paused })
       }
     }, 4)
     const play = () => { playing = true; pausedAt = 0; seekedAt = 0; far = -999 }
@@ -34,7 +57,7 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps]) 
     const seeked = () => { if (pausedAt) seekedAt = performance.now() }
     v.addEventListener('play', play); v.addEventListener('pause', pause); v.addEventListener('seeked', seeked)
   })
-}, [VIDEO, last, FPS] as const)
+}, [VIDEO, last, FPS, bursts] as const)
 const ended = (page: Page) => page.evaluate(() => (window as unknown as { __end: Promise<unknown> }).__end) as Promise<Ended>
 
 /** The frame number in the picture on screen. */
@@ -71,14 +94,16 @@ for (const { from, tool, how } of CASES)
   test(`${tool}, opened from ${from}: a shot plays into its last frame and stops there${how === 'fixed' ? '' : ' (as it was, for comparison)'}`, async ({ page, browserName }) => {
     test.setTimeout(200_000)
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.addInitScript((old) => {
+    if (bursts && tool !== 'VFX') return test.skip()
+    await page.addInitScript(({old, sound, fallback}) => {
+      if (fallback) localStorage.setItem('ff-fence', 'off')
       if (old) { localStorage.setItem('ff-fence', 'off'); localStorage.setItem('ff-shot-player', 'keep') }
       localStorage.setItem('ff:vfx-preview-loop', '0')
-      localStorage.setItem('ff:vfx-preview-muted', '1')
-    }, how !== 'fixed')
+      localStorage.setItem('ff:vfx-preview-muted', sound ? '0' : '1')
+    }, {old: how !== 'fixed', sound: bursts, fallback: bursts && process.env.SHOT_FALLBACK === '1'})
     // The default workspace fixture has B-frames. Exercise the shot fence
     // against the server-style stream unless explicitly checking fallback.
-    const clip = process.env.FILM === 'b-frames' ? undefined : `${APP}${PREFIX}/harness/ladder/r23976/0/playlist.m3u8`
+    const clip = process.env.FILM === 'b-frames' ? undefined : `${APP}${PREFIX}/harness/${bursts ? 'bursts' : 'ladder'}/r23976/0/playlist.m3u8`
     await serveApi(page, makeWorld({ clip }))
     if (from === 'review') {
       await page.goto(PREFIX + review('?version=v3'))
@@ -96,30 +121,56 @@ for (const { from, tool, how } of CASES)
     }
     await page.waitForTimeout(1500)
     const arrived = await engine()
+    // WebKit's MediaElementAudioSource can be silent even during ordinary
+    // HLS playback. Never count a silent recording there as a pass.
+    const measure = bursts && browserName === 'chromium'
+    if (measure) await video.evaluate(async (v: HTMLVideoElement) => {
+      const ctx = new AudioContext({ sampleRate: 48000 })
+      const tap = ctx.createScriptProcessor(256, 1, 1)
+      const peaks: number[] = []
+      Object.assign(window, { shotPeaks: peaks })
+      tap.onaudioprocess = e => {
+        const peak = Math.max(...e.inputBuffer.getChannelData(0))
+        if (peak > 0.01) peaks.push(peak)
+      }
+      ctx.createMediaElementSource(v).connect(tap).connect(ctx.destination)
+      await ctx.resume()
+    })
     // Never without a picture as a player is changed: neither one nor a still.
-    await page.evaluate((sel) => {
+    await page.evaluate(([sel, audio]) => {
       const w = window as unknown as { __blank: number }
       w.__blank = 0
       const look = () => {
         const v = document.querySelector<HTMLVideoElement>(sel)
         const c = document.querySelector<HTMLCanvasElement>('[data-changeover]')
-        if (v && v.readyState < 2 && c?.style.visibility !== 'visible') w.__blank++
+        // The AAC pass explicitly seeks between shots. A paused seek is
+        // deliberately covered until the first in-range picture arrives.
+        if (v && v.readyState < 2 && c?.style.visibility !== 'visible' &&
+            !v.parentElement?.querySelector('[data-shot-tail]') && !(audio && v.paused && v.seeking)) w.__blank++
         requestAnimationFrame(look)
       }
       requestAnimationFrame(look)
-    }, VIDEO)
+    }, [VIDEO, bursts] as const)
+    const limit = bursts ? 1 + (1024 / 48000) * FPS + 0.001 : 1.03
     const got: string[] = [], wrong: string[] = []
     const rows: [string | number, number, number][] = tool === 'VFX' ? SHOTS : OPTICALS
     for (let round = 0; round < 2; round++)
       for (const [id, a, b] of rows) {
+        if (measure) await page.evaluate(() => { (window as Window & {shotPeaks?: number[]}).shotPeaks!.length = 0 })
         await watchEnd(page, b - 1)
         const t0 = Date.now()
         if (tool === 'VFX') await page.locator(`[data-collab-row="${id}"]`).getByText(String(id), { exact: true }).click()
         else await page.locator(`[data-optical-row="${id}"]`).dblclick()
         const e = await ended(page)
+        if (measure) {
+          const peaks = await page.evaluate(() => (window as Window & {shotPeaks?: number[]}).shotPeaks!.slice(-12))
+          expect(peaks.length, 'control tone missing').toBeGreaterThan(5)
+          expect(peaks.filter(p => p > 0.25).length, 'final 20 ms marker missing').toBeGreaterThanOrEqual(3)
+        }
+        if (bursts && e.high !== b - 1) wrong.push(`${id}: furthest visible frame ${e.high}, want ${b - 1}`)
         const n = await picture(page)
         const later = n === b - 1 ? n : (await page.waitForTimeout(500), await picture(page))
-        if (n !== b - 1 || e.rest !== b - 1 || !e.paused || e.stopped < 0 || e.far >= 1.03) {
+        if (n !== b - 1 || e.rest !== b - 1 || !e.paused || e.stopped < 0 || e.far >= limit) {
           const state = await video.evaluate((element) => {
             const v = element as HTMLVideoElement
             return {
@@ -132,7 +183,7 @@ for (const { from, tool, how } of CASES)
         }
         got.push(`${a}-${b - 1}: ${e.stopped.toFixed(2)}${e.stopped < 0 ? ` for ${Math.round(e.held)} ms` : ''} pic ${n}${later !== n ? ` then ${later}` : ''} ${Date.now() - t0 - Math.round(((b - a) / FPS) * 1000)}`)
         if (e.stopped < 0) wrong.push(`${id}: stopped ${(-e.stopped).toFixed(2)} frames before its last, for ${Math.round(e.held)} ms`)
-        if (e.far >= 1.03) wrong.push(`${id}: played ${(e.far - 1).toFixed(2)} frames on`)
+        if (e.far >= limit) wrong.push(`${id}: played ${(e.far - 1).toFixed(2)} frames on`)
         if (e.rest !== b - 1 || !e.paused) wrong.push(`${id}: left on ${e.rest}, want ${b - 1}`)
         if (n !== b - 1) wrong.push(`${id}: on screen ${n}${later === n ? '' : `, then ${later}`}, want ${b - 1}`)
       }

@@ -40,7 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Character Lab keeps the stream open during dialogue auditions. Renewing an unchanged stream address no longer overwrites the recovered playhead with zero.
+- The VFX mini-player can hold the last in-range picture while the shot audio finishes on older streams. Character Lab also protects the picture at the end of voice samples.
+- If the video stream resets during a shot, Workspace restores the player clock and clears the previous shot’s playback limit.
+
+- Character Lab keeps the stream open during dialogue auditions and parks the picture inside the final sample after a queue finishes. Renewing an unchanged stream address no longer overwrites the recovered playhead with zero.
 
 - Workspace on WebKit retries the latest paused jump after rapid scrubbing and restores the requested time after a clock-only frame report.
 - WebKit shot playback checks the end boundary at fractional frame rates and requests the final picture again if a paused shot reports an earlier frame.

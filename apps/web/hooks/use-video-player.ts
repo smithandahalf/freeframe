@@ -509,6 +509,9 @@ export function useVideoPlayer(
       video.dataset.engine = 'hlsjs'
       const startAt = startAtRef.current?.() ?? null
       const hls = transferred?.hls ?? new Hls({
+        // FreeFrame VOD has no ad breaks. The interstitials controller
+        // otherwise replays a cancelled section after a decoder reset.
+        interstitialsController: undefined,
         enableWorker: true,
         lowLatencyMode: false,
         ...hlsStartConfig(),

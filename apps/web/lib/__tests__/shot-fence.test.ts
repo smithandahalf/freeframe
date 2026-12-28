@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type Hls from 'hls.js'
 import type { Events } from 'hls.js'
-import { attachShotFence, shotFence } from '../shot-fence'
+import { attachShotFence, sealShot, shotFence } from '../shot-fence'
 
 /** A stream with 20 s of film in the browser's buffer. */
 function setup() {
@@ -63,7 +63,21 @@ describe('nothing after the shot', () => {
     hls.trigger.mockImplementation(() => { f.end = 8 })
     expect(await fence.close(8, 7.98, () => {})).toBe(true)
     expect(fence.unfit(8)).toBe(false)
-    expect(hls.trigger).toHaveBeenCalledTimes(1)
+    expect(hls.trigger).toHaveBeenCalledTimes(2)
+    expect(hls.trigger).toHaveBeenCalledWith('flushing', expect.objectContaining({type: 'audio', startOffset: 8}))
+  })
+
+  it('keeps the entire final AAC packet when picture trimming starts early', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Chrome/140')
+    const { source, heard, buffer, hls, fence } = make()
+    const audio = { updating: false, buffered: { length: 1, start: () => 0, end: () => 8.018 } }
+    ;(source.sourceBuffers as unknown as unknown[]).push(audio)
+    heard.created.forEach(fn => fn('created', { tracks: { audio: { buffer: audio }, video: { buffer } } }))
+    expect(await fence.close(8, 7.98, vi.fn())).toBe(true)
+    expect(hls.trigger.mock.calls.map(call => call[1])).toEqual([
+      { type: 'audio', startOffset: 8, endOffset: Infinity },
+      { type: 'video', startOffset: 7.998, endOffset: Infinity },
+    ])
   })
 
   it('finalizes a combined WebKit stream before judging its temporarily short audio range', async () => {
@@ -170,6 +184,74 @@ describe('nothing after the shot', () => {
     expect(f.state).toBe('open')
     expect(f.end).toBe(20)
     expect(fence.over()).toBe(false)
+  })
+
+  it('re-enables the section clock without re-trimming a reset to zero', async () => {
+    const { video, heard, hls } = make()
+    const lost = vi.fn()
+    Object.defineProperty(video, 'buffered', { value: {length: 1, start: () => 0, end: () => 20} })
+    const seal = sealShot(video, { from: 5, to: 8, rest: 7.98, start: vi.fn(), out: vi.fn(), lost })!
+    try {
+      await settle()
+      expect(seal.on()).toBe(true)
+      film.at = 0
+      film.length = 20
+      const replacement = setup().source
+      heard.attached.forEach(fn => fn('attached', { mediaSource: replacement }))
+      expect(seal.on()).toBe(false)
+      expect(lost).toHaveBeenCalledOnce()
+      expect(hls.stopLoad).toHaveBeenCalledOnce()
+    } finally {
+      seal.release()
+    }
+  })
+
+  it('restores the real clock and backup stop once when hls.js replaces a sealed source', async () => {
+    const { source, heard, fence, video, hls } = make()
+    const lost = vi.fn(() => expect(video.currentTime).toBe(10))
+    await fence.close(8, 7.98, lost)
+    const attach = (mediaSource: MediaSource) => heard.attached.forEach(fn => fn('attached', { mediaSource }))
+    attach(source)
+    expect(lost).not.toHaveBeenCalled()
+    film.at = 10
+    film.length = 25
+    const replacement = setup().source
+    attach(replacement)
+    attach(replacement)
+    source.dispatchEvent(new Event('sourceopen'))
+    expect(lost).toHaveBeenCalledTimes(1)
+    expect(video.duration).toBe(25)
+    expect(hls.startLoad).toHaveBeenCalledTimes(1)
+    expect(Object.hasOwn(video, 'currentTime')).toBe(false)
+  })
+
+  it('cancels an in-flight trim before it can seal the replacement stream', async () => {
+    const { fence, heard, video } = make()
+    const lost = vi.fn()
+    const closing = fence.close(8, 7.98, lost)
+    const next = setup()
+    next.film.end = 8
+    const replacement = next.source
+    heard.attached.forEach(fn => fn('attached', { mediaSource: replacement }))
+    expect(await closing).toBe(false)
+    expect(replacement.readyState).toBe('open')
+    expect(lost).not.toHaveBeenCalled()
+    expect(Object.hasOwn(video, 'currentTime')).toBe(false)
+  })
+
+  it('never applies an old reopen or pending seek to the next source', async () => {
+    const { fence, heard, video, hls } = make()
+    const lost = vi.fn()
+    await fence.close(8, 7.98, lost)
+    video.currentTime = 15
+    const replacement = setup().source
+    replacement.duration = 30
+    heard.attached.forEach(fn => fn('attached', { mediaSource: replacement }))
+    await settle()
+    expect(replacement.duration).toBe(30)
+    expect(video.currentTime).toBe(5)
+    expect(lost).not.toHaveBeenCalled()
+    expect(hls.startLoad).toHaveBeenCalledTimes(1)
   })
 
   it('opened by something else: told, and as it was', async () => {

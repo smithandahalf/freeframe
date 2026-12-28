@@ -24,6 +24,7 @@ it('starts with people, plays three samples in order, and waits for confirmation
   fireEvent.click(screen.getByText('Guide'))
   fireEvent.click(screen.getByText('▶ Play 3 samples'))
   expect(audition.mock.calls.map(a=>a[0])).toEqual([0,3,6])
+  expect(audition.mock.calls.map(a=>a[2]?.last)).toEqual([false,false,true])
   fireEvent.click(screen.getByLabelText('Previous clip'))
   expect(audition).toHaveBeenLastCalledWith(3,5,expect.any(Object))
   expect(link).not.toHaveBeenCalled()

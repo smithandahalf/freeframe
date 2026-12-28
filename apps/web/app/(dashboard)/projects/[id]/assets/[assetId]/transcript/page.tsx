@@ -7,7 +7,7 @@
  * cut there; the line playing follows along.
  */
 import { auditionRange } from '@/lib/character-directory'
-import { clearSectionStop, playSection } from '@/lib/play-section'
+import { type AuditionSequence, clearSectionStop, playSection } from '@/lib/play-section'
 import { usePictureRate } from '@/lib/vfx'
 import { formatTimecode } from '@/lib/utils'
 import { InfoTip } from '@/components/ui/info-tip'
@@ -69,7 +69,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
     },
   }), [fps])
   const tc = React.useCallback((t: number) => formatTimecode(t, fps), [fps])
-  const audition = React.useCallback((start: number, end: number, sequence?: {signal:AbortSignal;done:(ok:boolean)=>void}) => {
+  const audition = React.useCallback((start: number, end: number, sequence?: AuditionSequence) => {
     const handle = player.current
     const video = handle?.video()
     if (!video || !handle) return sequence?.done(false)

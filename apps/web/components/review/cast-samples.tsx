@@ -6,6 +6,7 @@ import { FaceBatch } from './face-batch'
 import { EditSample, IdentifyButton, SampleTools } from './face-assignment'
 import * as React from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import type { AuditionSequence } from '@/lib/play-section'
 import type { Dismiss } from '@/lib/recognition'
 import { ClipText, FramePreview, SelectedFrame, SamplePlayer } from './sample-media'
 import type { Appearance, FaceBox } from '@/lib/character-lab'
@@ -15,7 +16,8 @@ import { useReviewStore } from '@/stores/review-store'
 const arrow='grid size-8 shrink-0 place-items-center rounded-md text-text-primary hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-30'
 const field='input,textarea,select,[contenteditable="true"],[role="dialog"],[role="listbox"],[role="menu"],[role="slider"]'
 const button='rounded border border-border px-2 py-1 hover:bg-bg-hover disabled:opacity-50'
-export type Audition=(start:number,end:number,sequence?:{signal:AbortSignal;done:(ok:boolean)=>void})=>void
+
+export type Audition=(start:number,end:number,sequence?:AuditionSequence)=>void
 
 export function Portrait({photo}:{photo:Candidate['photo']}) {
   // Crops never leave the device for image optimization.
@@ -174,7 +176,7 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
       const end=index===undefined?Math.min(clip.end,clip.start+5):clip.end
       setCursor(rows.indexOf(clip))
       setPlaying({step:step+1,total:queue.length,end})
-      audition(clip.start,end,{signal,done:complete=>next(step+1,complete)})
+      audition(clip.start,end,{signal,last:step===queue.length-1,done:complete=>next(step+1,complete)})
     }
     next(0,true)
   }

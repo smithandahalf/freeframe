@@ -4,6 +4,7 @@ import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/
 import { frameClock, isPlaylistSrc } from '@/lib/frame-time'
 import { expectShotEnd } from '@/lib/frame-guard'
 import { toExact } from '@/lib/exact-player'
+import { holdShotTail } from './shot-tail'
 import { sealShot, type Sealed } from '@/lib/shot-fence'
 
 /**
@@ -55,20 +56,29 @@ export function __resetPlaySection() {
   stop?.()
 }
 
+export type AuditionSequence = { signal: AbortSignal; done: (complete: boolean) => void; last?: boolean }
+
 export function playSection(
   video: HTMLVideoElement | null | undefined,
   seek: (t: number) => void,
   a: number,
   b: number,
   fps: number,
-  audition?: 'audition' | {signal:AbortSignal; done:(complete:boolean)=>void},
+  audition?: 'audition' | AuditionSequence,
 ): void {
   stop?.()
   const f = 1 / (fps > 0 ? fps : 24)
-  const first = a + f / 2
+  if (audition && video && Number.isFinite(video.duration) && video.duration > 0) {
+    b = Math.min(b, video.duration)
+    if (a >= b) {
+      if (typeof audition === 'object') audition.done(false)
+      return
+    }
+  }
+  const first = audition ? a : a + f / 2
   // The last frame's start, and its middle, where the section ends.
   const lastStart = Math.max(a, b - f)
-  const rest = lastStart + f / 2
+  const rest = Math.min(lastStart + f / 2, (lastStart + b) / 2)
   if (!video) {
     seek(first)
     return
@@ -128,12 +138,15 @@ export function playSection(
   const webkitHls = exact && webkit && v.dataset?.engine === 'hlsjs'
   let stopTimer: ReturnType<typeof setTimeout> | undefined
   let pace: ReturnType<typeof watchPace> | null = null
+  let tail: ReturnType<typeof holdShotTail> = null
   let finished = false
   const cancel = () => { end(); v.pause() }
   const end = () => {
     if (ended) return
     v.removeEventListener('emptied', end)
     sequence?.signal.removeEventListener('abort', cancel)
+    if (finished) tail?.settle()
+    else tail?.stop()
     if (!finished) sequence?.done(false)
     pace?.stop()
     pace = null
@@ -172,7 +185,14 @@ export function playSection(
     end()
     if (sequence) {
       const next = () => {
-        if (!sequence.signal.aborted) sequence.done(!stop && v.paused)
+        if (sequence.signal.aborted) return
+        const complete = !stop && v.paused
+        // Intermediate samples seek directly to the next clip. After the
+        // final one, leave the monitor inside the line, as for a single play.
+        if (complete && sequence.last && !v.seeking && Math.abs(v.currentTime - rest) > 1e-6) {
+          v.currentTime = rest
+        }
+        sequence.done(complete)
       }
       if (v.paused) queueMicrotask(next)
       else {
@@ -340,6 +360,7 @@ export function playSection(
       finish(true)
       return
     }
+    if (audition) tail = holdShotTail(v, a, b, f)
     v.addEventListener('pause', onPause)
     void v.play().catch(() => end())
     if (audition) v.addEventListener('seeking', onAway)
@@ -425,7 +446,7 @@ export function playSection(
         return
       }
     } else if (exact && last !== null && !firstOk(last)) return
-    if (frameOf(v.currentTime) === 0) go()
+    if (audition ? Math.abs(v.currentTime - first) < f / 2 : frameOf(v.currentTime) === 0) go()
   }
   function onSeeked() {
     if (ended || v.seeking) return
@@ -433,7 +454,7 @@ export function playSection(
     seeked = true
     // Frames presented before this were the old picture (Safari).
     if (!exact || webkit) last = null
-    if (audition && frameOf(v.currentTime) !== 0) return end()
+    if (audition && Math.abs(v.currentTime - first) >= f / 2) return end()
     if (!frames) return go()
     quiet = 0
     clearTimeout(timer)

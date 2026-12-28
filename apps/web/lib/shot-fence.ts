@@ -43,7 +43,7 @@ export interface ShotFence {
   seek: (t: number) => void
 }
 
-type Player = Pick<Hls, 'on' | 'off' | 'trigger' | 'stopLoad' | 'startLoad'> & { readonly url?: string | null }
+type Player = Pick<Hls, 'on' | 'off' | 'trigger' | 'stopLoad' | 'startLoad'> & { readonly url?: string | null; readonly loadingEnabled?: boolean }
 
 const fences = new WeakMap<HTMLVideoElement, ShotFence>()
 /** The stream each plays, kept past a detach: a player can be handed from one
@@ -87,6 +87,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
 
   let source: MediaSource | null = sources.get(video) ?? null
   let turn = 0
+  let generation = 0
   let closed: { end: number; rest: number; lost: () => void } | null = null
   /** The film's own duration, while the stream says another. */
   let film: number | null = null
@@ -107,7 +108,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     return buffers().every((b) => {
       if (audioBuffers.has(b)) return true
       for (let i = 0; i < b.buffered.length; i++) if (b.buffered.start(i) <= at && at < b.buffered.end(i)) return b.buffered.end(i) >= rest
-      return true
+      return false
     })
   }
   const tick = () => new Promise<void>((done) => {
@@ -171,8 +172,15 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
       // itself can round down (e.g. frame 196 at 24000/1001).
       const exactEdge = i < 2 && isWebKitOnly()
       const startOffset = exactEdge ? end + (i === 0 ? 1e-6 : 0) : end - HAIR
-      hls.trigger(events.BUFFER_FLUSHING, { startOffset, endOffset: Infinity, type: null })
-      const clear = await until(() => !busy() && tail() <= end + TAIL, 500)
+      // The video safety margin can remove the AAC packet straddling Out.
+      // With separate buffers, cut audio only at Out, even on video retries.
+      if (buffers().some(b => audioBuffers.has(b))) {
+        if (i === 0) hls.trigger(events.BUFFER_FLUSHING, { startOffset: end, endOffset: Infinity, type: 'audio' })
+        hls.trigger(events.BUFFER_FLUSHING, { startOffset, endOffset: Infinity, type: 'video' })
+      } else {
+        hls.trigger(events.BUFFER_FLUSHING, { startOffset, endOffset: Infinity, type: null })
+      }
+      const clear = await until(() => !ok() || (!busy() && tail() <= end + TAIL), 500)
       if (!ok()) {
         if (mine === turn) closing = false
         return false
@@ -234,20 +242,24 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     turn++
     closing = false
     const { end } = closed
+    const owner = generation
+    const idle = () => owner !== generation || !busy()
     const run = async () => {
       try {
-        await until(() => !busy(), 500)
-        if (gone || !source) return
+        await until(idle, 500)
+        if (gone || owner !== generation || !source) return
         if (source.readyState === 'ended') {
           // Reopen without removing the picture we just stopped on. In
           // WebKit even a tiny overlap can drop it until the next append.
           buffers()[0]?.remove(Math.max(0, source.duration - (isWebKitOnly() ? 0 : HAIR)), Infinity)
-          await until(() => !busy(), 500)
+          await until(idle, 500)
+          if (owner !== generation) return
         }
         if (!gone && source.readyState === 'open' && film !== null && Number.isFinite(film)) source.duration = film
       } catch {
         // hls.js puts the duration right as it loads.
-      } finally {
+      }
+      if (owner === generation) {
         const to = pending
         closed = null
         pending = null
@@ -270,10 +282,27 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     if (sound && sound !== data.tracks.video?.buffer) audioBuffers.add(sound)
   }
   const onAttached = (_e: unknown, data: { mediaSource?: MediaSource | null }) => {
+    const next = data.mediaSource ?? null
+    if (source === next) return
+    // A recovered decoder has its own buffers and clock. Never finish an
+    // old flush, restore its duration or replay its pending seek on this one.
+    generation++
+    turn++
+    again?.()
+    const previous = closed
+    const notify = !opening && !closing ? previous?.lost : undefined
+    closed = null
+    closing = false
+    opening = null
+    pending = null
+    if (film !== null) unshield()
     source?.removeEventListener('sourceopen', onOpened)
-    source = data.mediaSource ?? null
+    source = next
     if (source) sources.set(video, source)
+    else sources.delete(video)
     source?.addEventListener('sourceopen', onOpened)
+    if (previous && source && !hls.loadingEnabled) hls.startLoad(-1)
+    notify?.()
   }
   // Opened by something else (a change of quality): the fence is down. (Told of
   // late: by then it can be this one's own, and closed again.)
@@ -364,7 +393,9 @@ export function sealShot(
     if (done) return
     on = false
     lost?.()
-    later()
+    // Recovery may start a different timeline at zero. Don't trim that
+    // timeline to the former shot or keep polling it after a seek away.
+    if (v.currentTime >= from - HAIR && v.currentTime < to) later()
   }
   // As soon as the shot is there, as it plays. The browser reads a little
   // ahead: close to the end, it's asked for the same place again.

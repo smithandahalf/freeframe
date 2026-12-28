@@ -62,6 +62,10 @@ For automated checks use the generated `workspace-preservation.spec.ts` with `WO
 
 ### Playback acceptance checks
 
+For an unmuted VFX check, generate a disposable ladder with `python3 e2e/players/fixtures/ladder/make.py apps/web/public/harness/bursts --audio --bursts` before starting the test server. Add `--b-frames` for older encoding. From `e2e`, run `SHOT_BURSTS=1 pnpm exec playwright test -c playwright.players.config.ts workspace-shot-end.spec.ts --grep 'VFX, opened from review' --retries=0` against the preview build with its usual prefix. Repeat with `SHOT_FALLBACK=1` to disable stream trimming. Both engines check the visible picture and playhead. Chromium also checks the louder tone in the last 20 ms. Check sound separately in Review because WebKit can return silence during capture.
+
+In VFX, Opticals and Cut List, check a double-clicked shot after a decoder reset. The clock should follow the replacement stream, with no jump to an earlier pending seek. Replay the shot and confirm that it stops on its last picture. Include an older upload with B-frames.
+
 Run the frame accuracy suite first with the usual silent ladders. For the second pass, use a separate disposable build with the playback harness enabled. From the repo root generate the numbered ladders in a new temporary directory with `AUDIO_DIR=$(mktemp -d) && python3 e2e/players/fixtures/ladder/make.py "$AUDIO_DIR" --audio`. Serve that output at `/harness/ladder` in the disposable build. Do not overwrite the checked-in fixtures.
 
 From `e2e`, with `E2E_BASE_URL` pointing to that build, run `SHOT_AUDIO=1 pnpm exec playwright test -c playwright.players.config.ts frame-accuracy.spec.ts --grep 'a double-clicked shot plays into its last' --retries=0`. The audio pass checks the master playlist for AAC and allows the raw playback clock to extend by one packet (1,024 samples at 48 kHz, about 21.33 ms). Both passes require the exact final picture and reject a displayed frame from the next shot. Timing checks do not measure sound at the speakers. Keep a separate listening check on real cuts.
