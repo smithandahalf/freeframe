@@ -6,12 +6,12 @@ import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/
  *
  * Played, paused and then sought, it says it's done and gives the new time, and
  * goes on showing the picture it was paused on, for good: the next seek is the
- * one that's drawn. In the Mac's own web view (macOS 26.7) it was so for 56 of
+ * one that's drawn. In the Mac's own web view (macOS 26.7) it was so for all of
  * 60 such seeks at 23.976, 29.97 and 59.94 fps, and never with hls.js, nor
  * before it has played.
  *
  * It can be told, though: once the seek is done the player reports a frame, and
- * it's the old one. Asked again as the seek is done, before that report, 8 of 25
+ * it's the old one. Asked again as the seek is done, before that report, 8 of 30
  * still weren't drawn; asked after it, all were. So it's asked again once the
  * report has come, or after a few refreshes where none does, for a time inside
  * the same frame. Until then the old picture stays; no other is ever shown.
