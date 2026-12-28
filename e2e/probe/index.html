@@ -34,20 +34,21 @@ async function run() {
     const [src, fps] = FILMS[film]
     for (const [b, before] of Object.entries(BEFORE)) for (const [a, after] of Object.entries(AFTER)) {
       if (a !== 'nothing' && b !== 'played 450, 300 ms later') continue
-      let bad = 0, late = 0; const eg = []
+      let bad = 0, late = 0; const eg = [], all = []
       for (let k = 0; k < N; k++) {
         const { v, log, shut } = await open(engine, src)
         try {
           await before(v)
           const f = [60, 95, 47, 143, 96, 121, 30, 180][k % 8], t = (f + 0.5) / fps, from = read(v), seen = log.length
           v.currentTime = t; await next(v, 'seeked'); await after(v, t); await sleep(150)
-          const n1 = read(v); await sleep(450); const n2 = read(v)
+          const n1 = read(v); await sleep(1000); const n2 = read(v)
           if (n1 !== f) late++
+          all.push(log.slice(seen).join(','))
           if (n2 !== f) { bad++; if (eg.length < 2) eg.push(`want ${f} was ${from} shows ${n2} at ${v.currentTime.toFixed(4)} ready ${v.readyState} drew ${log.slice(seen).join(',')}`) }
         } catch (e) { eg.push(String(e)) }
         shut(); await sleep(30)
       }
-      say(`PROBE fixed ${engine} ${film} | ${b} | ${a}: ${bad} of ${N} wrong for good, ${late} at 150 ms ${eg.join(' ; ')}`)
+      say(`PROBE fixed ${engine} ${film} | ${b} | ${a}: ${bad} of ${N} wrong for good, ${late} at 150 ms ${eg.join(' ; ')} || drew ${all.slice(0, 4).join(' | ')}`)
     }
   }
   say('DONE')

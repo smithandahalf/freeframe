@@ -76,7 +76,7 @@
   // ../wrd/apps/web/lib/redraw-seeks.ts
   var WITHIN = 15e-4;
   var LEAST = 4;
-  var MOST = 12;
+  var MOST = [12, 30];
   var TIMES = 2;
   function redrawSeeks(video) {
     if (!isWebKitOnly()) return () => {
@@ -115,17 +115,17 @@
           played = false;
           return cancel();
         }
-        if (n < LEAST || stale === null && n < MOST) {
+        if (n < LEAST || stale === null && n < (MOST[times] ?? 0)) {
           raf = requestAnimationFrame(tick);
           return;
         }
         cancel();
-        if (last || times > 0 && stale === null) {
+        if (last) {
           played = false;
           return;
         }
         times++;
-        own = t + WITHIN;
+        own = times % 2 ? t + WITHIN : t - WITHIN;
         video.currentTime = own;
       };
       raf = requestAnimationFrame(tick);
