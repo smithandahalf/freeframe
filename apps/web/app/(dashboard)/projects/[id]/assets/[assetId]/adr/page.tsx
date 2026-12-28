@@ -22,7 +22,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
-import { reorderProps, useColumnOrder } from '@/lib/table-columns'
+import { orderedCells, reorderProps, useColumnOrder } from '@/lib/table-columns'
 import { timecode } from '@/lib/cue-sheet'
 import { useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
@@ -314,7 +314,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
             <thead className="sticky top-0 z-10 bg-bg-secondary text-[11px] uppercase tracking-wide text-text-tertiary">
               <tr>
                 <th className="w-[6rem] px-2 py-2" />
-                {adrCols.map((k) => ({
+                {orderedCells(adrCols, {
                   number: <th key="number" {...colDrag('number')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-20 px-2 py-2">#</th>,
                   in: <th key="in" {...colDrag('in')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">TC In</th>,
                   out: <th key="out" {...colDrag('out')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">TC Out</th>,
@@ -327,7 +327,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                   status: <th key="status" {...colDrag('status')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-2 py-2">Status</th>,
                   priority: <th key="priority" {...colDrag('priority')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-2 py-2">Priority</th>,
                   notes: <th key="notes" {...colDrag('notes')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-32 px-2 py-2">Notes</th>,
-                } as Record<string, React.ReactNode>)[k])}
+                })}
                 <th className="w-9" />
               </tr>
             </thead>
@@ -384,7 +384,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                         </span>
                       </button>
                     </td>
-                    {adrCols.map((k) => ({
+                    {orderedCells(adrCols, {
                       number: (
                         <td key="number" className={cn(cell,'min-w-[86px]')}><Field value={x.number} disabled={!canEdit} mono onSave={(v) => save(x, { number: v })} /></td>
                       ),
@@ -451,7 +451,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                       notes: (
                         <td key="notes" className={cn(cell,'min-w-[100px]')}><Field value={x.notes} placeholder="Notes" disabled={!canEdit} long onSave={(v) => save(x, { notes: v })} /></td>
                       ),
-                    } as Record<string, React.ReactNode>)[k])}
+                    })}
                     <td className="px-1 py-1.5">
                       {canEdit && (
                         <DropdownMenu.Root>

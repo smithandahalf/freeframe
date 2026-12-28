@@ -36,7 +36,7 @@ import { WorkspacePlayer as MarkPlayer } from '@/components/editorial/workspace-
 import { type MarkPlayerHandle } from '@/components/editorial/mark-player'
 import { useCollab } from '@/lib/collab'
 import { cn } from '@/lib/utils'
-import { reorderProps, useColumnOrder } from '@/lib/table-columns'
+import { orderedCells, reorderProps, useColumnOrder } from '@/lib/table-columns'
 
 type Field = 'number' | 'int_ext' | 'location' | 'dn' | 'characters' | 'description' | 'notes'
 
@@ -516,7 +516,7 @@ export function ContinuitySheet({
               <tr>
                 <th className="w-6 px-1 py-2 print:hidden" />
                 <th className="w-8 px-1 py-2">#</th>
-                {sheetCols.map((k) => ({
+                {orderedCells(sheetCols, {
                   picture: <th key="picture" {...colDrag('picture')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-28 px-1 py-2">Picture</th>,
                   scene: <th key="scene" {...colDrag('scene')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-16 px-1 py-2">Scene</th>,
                   ie: <th key="ie" {...colDrag('ie')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-20 px-1 py-2">I/E</th>,
@@ -528,7 +528,7 @@ export function ContinuitySheet({
                   tcin: <th key="tcin" {...colDrag('tcin')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-1 py-2">TC in</th>,
                   tcout: <th key="tcout" {...colDrag('tcout')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-24 px-1 py-2">TC out</th>,
                   length: <th key="length" {...colDrag('length')} className="cursor-grab data-[col-over=before]:shadow-[inset_2px_0_0_var(--accent)] data-[col-over=after]:shadow-[inset_-2px_0_0_var(--accent)] w-16 px-1 py-2">Length</th>,
-                } as Record<string, React.ReactNode>)[k])}
+                })}
                 <th className="w-8 px-1 py-2 print:hidden" />
               </tr>
             </thead>
@@ -585,7 +585,7 @@ export function ContinuitySheet({
                         )}
                       </td>
                       <td className="px-1 py-2 text-xs text-text-tertiary">{i + 1}</td>
-                      {sheetCols.map((k) => ({
+                      {orderedCells(sheetCols, {
                         picture: (
                           <td key="picture" className="px-1 py-2">
                           <button
@@ -663,7 +663,7 @@ export function ContinuitySheet({
                         length: (
                           <td key="length" className="px-1 py-2 text-xs tabular-nums text-text-secondary">{length(r.end - r.start)}</td>
                         ),
-                      } as Record<string, React.ReactNode>)[k])}
+                      })}
                       <td className="px-1 py-2 print:hidden">
                         {canEdit && (
                           <DropdownMenu.Root>

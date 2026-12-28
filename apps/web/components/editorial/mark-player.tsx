@@ -18,6 +18,7 @@ import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { WorkspaceVideo } from './workspace-video'
+import { playbackEngine } from '@/lib/playback-engine'
 import { useVideoPlayer } from '@/hooks/use-video-player'
 import { detailZoom } from '@/lib/shot-info'
 import { ShotTransport, type ShotPreviewProps } from './shot-preview'
@@ -114,7 +115,11 @@ export const MarkPlayer = React.forwardRef<
   const startAt = React.useCallback(() => shotMode
     ? Math.max(0, shotMode.shot.start + (shotMode.offset ?? 0) / (shotMode.fps || 24) - (shotMode.pad ?? 0))
     : restore ? rememberedSeconds(placeKey) : null, [restore, placeKey, shotMode])
-  const player = useVideoPlayer(src, { detached: true, startAt })
+  // Start row monitors on Quick Look's WebKit path. Keep the choice for
+  // the lifetime of this decoder so switching tools never reloads a cut.
+  const [steady] = React.useState(() =>
+    ['cue-sheet', 'adr', 'continuity'].includes(zoomKey) && playbackEngine() !== 'previous')
+  const player = useVideoPlayer(src, { detached: true, startAt, steady })
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore && !shotMode)
@@ -122,8 +127,8 @@ export const MarkPlayer = React.forwardRef<
   const [at0, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
   // While it loads: the place it's about to open on, not the head of the film.
-  const place = useRememberedSeconds(restore ? placeKey : null)
   const [loaded, setLoaded] = React.useState(false)
+  const place = useRememberedSeconds(restore && !loaded ? placeKey : null)
   const now = loaded || place === null ? at0 : place
   // The playhead's timecode: a parked player is at its frame's middle, which
   // a tool that rounds read as the next frame. From just inside its start.

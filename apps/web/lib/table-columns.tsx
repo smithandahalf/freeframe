@@ -8,6 +8,11 @@
 import * as React from 'react'
 import { cn } from '@/lib/utils'
 
+// Construct each cell once, then put it in the user's column order.
+export function orderedCells<K extends string>(keys: readonly K[], cells: Record<K, React.ReactNode>) {
+  return keys.map(key => cells[key])
+}
+
 const MIN = 48
 const MAX = 900
 
