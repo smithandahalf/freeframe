@@ -256,3 +256,122 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     video.removeEventListener('ended', onEnded, true)
   }
 }
+
+/** The browser has read, and perhaps decoded, less than this ahead, s. */
+const AHEAD = 1.5
+
+export interface Sealed {
+  /** In place: it can't run on, and stops by itself. Nothing else should stop it. */
+  on: () => boolean
+  /** It has played out, and is being put on its last frame's middle: the pause is that. */
+  over: () => boolean
+  /** Done with it, however it ended: the stream goes on. */
+  release: () => void
+}
+
+/**
+ * Plays a shot, [from, to), with nothing after it to show. Called with its
+ * first frame on screen, paused. `start` is told when to play: at once for a
+ * long shot, and for a short one as soon as all of it is there. `out`: it has
+ * played to its end, and is paused on its last frame, at `rest`. `lost`: it's no
+ * longer in place (a change of quality), and stops as it used to; it's put back
+ * if it can be. Null where it can't be done at all (Safari's own player).
+ */
+export function sealShot(
+  v: HTMLVideoElement,
+  { from, to, rest, start, out, lost }: { from: number; to: number; rest: number; start: () => void; out: () => void; lost?: () => void },
+): Sealed | null {
+  const fence = shotFence(v)
+  if (!fence) return null
+  let on = false
+  let over = false
+  let done = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  /** All of the rest of the shot is there. */
+  const whole = () => {
+    const b = v.buffered
+    const t = v.currentTime + 1e-3
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= t && b.end(i) >= rest) return true
+    return false
+  }
+  const close = (then: (ok: boolean) => void) =>
+    void fence.close(to, rest, dropped).then((ok) => {
+      if (done) return
+      on = ok
+      then(ok)
+    })
+  const dropped = () => {
+    if (done) return
+    on = false
+    lost?.()
+    later()
+  }
+  // As soon as the shot is there, as it plays. The browser reads a little
+  // ahead: close to the end, it's asked for the same place again.
+  const later = () => {
+    clearTimeout(timer)
+    if (done) return
+    if (!whole()) {
+      timer = setTimeout(later, 30)
+      return
+    }
+    close((ok) => {
+      if (ok && to - v.currentTime < AHEAD) fence.seek(v.currentTime + 1e-4)
+    })
+  }
+  const asked = performance.now()
+  const begin = () => {
+    if (done) return
+    const short = to - from < AHEAD
+    if (!whole()) {
+      if (short && performance.now() - asked < 8000) {
+        timer = setTimeout(begin, 15)
+        return
+      }
+      // A long one can start: the rest is on its way.
+      start()
+      later()
+      return
+    }
+    close((ok) => {
+      // Nothing read ahead from before: the same frame, asked for again.
+      if (!ok || !short) return start()
+      v.addEventListener(
+        'seeked',
+        () => {
+          if (!done) start()
+        },
+        { once: true },
+      )
+      fence.seek(v.currentTime + 1e-4)
+    })
+  }
+  const onPause = () => {
+    if (done || !on || !fence.over()) return
+    over = true
+    v.addEventListener(
+      'seeked',
+      () => {
+        if (!done) out()
+      },
+      { once: true },
+    )
+    fence.seek(rest)
+  }
+  // Before anyone else's: they can ask whether the pause was this.
+  v.addEventListener('pause', onPause)
+  // (After it's returned: whoever asked has it by the time it starts.)
+  queueMicrotask(begin)
+  return {
+    on: () => on,
+    over: () => over,
+    release: () => {
+      if (done) return
+      done = true
+      on = false
+      clearTimeout(timer)
+      v.removeEventListener('pause', onPause)
+      fence.open()
+    },
+  }
+}
