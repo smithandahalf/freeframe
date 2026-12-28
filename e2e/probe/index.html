@@ -1,0 +1,60 @@
+<!doctype html><body style="margin:0;background:#222"><div id=s></div><script src="hls.js"></script><script>
+const say = (x) => { console.log(x); try { webkit.messageHandlers.log.postMessage(x) } catch {} }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const raf = () => new Promise(requestAnimationFrame)
+const c = document.createElement('canvas'); c.width = 384; c.height = 64
+const read = (v) => { const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, 384, 64); const px = g.getImageData(0, 32, 384, 1).data; let n = 0; for (let b = 0; b < 12; b++) if (px[(b * 32 + 16) * 4] > 128) n |= 1 << b; return n }
+const until = async (f, ms = 8000) => { const t = performance.now(); while (!f() && performance.now() - t < ms) await sleep(5); return f() }
+const next = (v, e, ms = 3000) => new Promise((r) => { const t = setTimeout(r, ms); v.addEventListener(e, () => { clearTimeout(t); r() }, { once: true }) })
+const FILMS = { '23976': ['ladder/r23976/0/playlist.m3u8', 24000 / 1001], '2997': ['ladder/r2997/0/playlist.m3u8', 30000 / 1001], '5994': ['ladder/r5994/0/playlist.m3u8', 60000 / 1001], 'b23976': ['b23976/playlist.m3u8', 24000 / 1001], 'b5994': ['b5994/playlist.m3u8', 60000 / 1001], frames: ['frames.m3u8', 24000 / 1001] }
+async function open(engine, film) {
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.style.cssText = 'width:768px;height:128px;display:block'
+  document.getElementById('s').replaceChildren(v)
+  let hls = null
+  if (engine === 'native') v.src = film; else { hls = new Hls({ enableWorker: false }); hls.loadSource(film); hls.attachMedia(v) }
+  await until(() => v.readyState >= 3)
+  const log = []; const cb = (_n, m) => { log.push(+m.mediaTime.toFixed(4)); v.requestVideoFrameCallback(cb) }
+  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(cb)
+  return { v, log, shut: () => { hls?.destroy(); v.removeAttribute('src'); v.load(); v.remove() } }
+}
+// What happens before the seek.
+const BEFORE = {
+  'never played': async (v) => { await sleep(450) },
+  'played 450, at once': async (v) => { await v.play(); await sleep(450); v.pause() },
+  'played 450, 300 ms later': async (v) => { await v.play(); await sleep(450); v.pause(); await sleep(300) },
+  'played twice': async (v) => { await v.play(); await sleep(300); v.pause(); await sleep(200); v.currentTime = 1; await next(v, 'seeked'); await sleep(200); await v.play(); await sleep(300); v.pause(); await sleep(100) },
+}
+// What brings the picture up, asked for as soon as the seek says it's done.
+const AFTER = {
+  nothing: async () => {},
+  '1.5 ms, as seeked': async (v, t) => { v.currentTime = t + 0.0015; await next(v, 'seeked') },
+  '1.5 ms, 4 refreshes on': async (v, t) => { for (let i = 0; i < 4; i++) await raf(); v.currentTime = t + 0.0015; await next(v, 'seeked') },
+  '1.5 ms, 200 ms on': async (v, t) => { await sleep(200); v.currentTime = t + 0.0015; await next(v, 'seeked') },
+}
+async function run() {
+  say('UA ' + navigator.userAgent)
+  const q = new URLSearchParams(location.search), N = +(q.get('n') || 8)
+  for (const engine of ['native', 'hls']) for (const film of Object.keys(FILMS)) {
+    const [src, fps] = FILMS[film]
+    for (const [b, before] of Object.entries(BEFORE)) for (const [a, after] of Object.entries(AFTER)) {
+      if (a !== 'nothing' && b !== 'played 450, 300 ms later') continue
+      let bad = 0, late = 0; const eg = []
+      for (let k = 0; k < N; k++) {
+        const { v, log, shut } = await open(engine, src)
+        try {
+          await before(v)
+          const f = [60, 95, 47, 143, 96, 121, 30, 180][k % 8], t = (f + 0.5) / fps, from = read(v), seen = log.length
+          v.currentTime = t; await next(v, 'seeked'); await after(v, t); await sleep(150)
+          const n1 = read(v); await sleep(450); const n2 = read(v)
+          if (n1 !== f) late++
+          if (n2 !== f) { bad++; if (eg.length < 2) eg.push(`want ${f} was ${from} shows ${n2} at ${v.currentTime.toFixed(4)} ready ${v.readyState} drew ${log.slice(seen).join(',')}`) }
+        } catch (e) { eg.push(String(e)) }
+        shut(); await sleep(30)
+      }
+      say(`PROBE ${engine} ${film} | ${b} | ${a}: ${bad} of ${N} wrong for good, ${late} at 150 ms ${eg.join(' ; ')}`)
+    }
+  }
+  say('DONE')
+}
+run()
+</script>
