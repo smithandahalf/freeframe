@@ -67,7 +67,7 @@ describe("Safari's own player, the first jump after playing", () => {
     expect(s.asks.length).toBe(2)
   })
 
-  it('nothing reported: asked once more, and no more than that', () => {
+  it('nothing reported: asked twice more at most, the second time later', () => {
     const { s, v, refresh, land, play } = setup()
     play()
     s.paused = true
@@ -76,8 +76,14 @@ describe("Safari's own player, the first jump after playing", () => {
     refresh(20)
     expect(s.asks.length).toBe(2)
     land()
-    refresh(40)
+    refresh(20)
     expect(s.asks.length).toBe(2)
+    refresh(20)
+    expect(s.asks.length).toBe(3)
+    expect(s.asks[2]).toBeCloseTo(2.5, 6)
+    land()
+    refresh(80)
+    expect(s.asks.length).toBe(3)
   })
 
   it('never without having played, nor playing, nor over a newer jump', () => {

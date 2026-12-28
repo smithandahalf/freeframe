@@ -23,9 +23,11 @@ import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/
 /** Later than was asked, s: less than a millisecond is taken for no seek at all.
  *  Well inside the frame, as our seeks aim at its middle. */
 const WITHIN = 0.0015
-/** Refreshes, at least, after the seek; and at most, where nothing's reported. */
+/** Refreshes, at least, after the seek; and at most, where nothing's reported:
+ *  longer the second time, for a computer that was busy (3 of 10 on one, just
+ *  opened, weren't drawn by one asking alone). */
 const LEAST = 4
-const MOST = 12
+const MOST = [12, 30]
 /** Asked again at most this often for one seek. */
 const TIMES = 2
 
@@ -71,18 +73,18 @@ export function redrawSeeks(video: HTMLVideoElement): () => void {
         played = false
         return cancel()
       }
-      if (n < LEAST || (stale === null && n < MOST)) {
+      if (n < LEAST || (stale === null && n < (MOST[times] ?? 0))) {
         raf = requestAnimationFrame(tick)
         return
       }
       cancel()
-      // Asked again already, and nothing against it.
-      if (last || (times > 0 && stale === null)) {
+      if (last) {
         played = false
         return
       }
       times++
-      own = t + WITHIN
+      // (There and back: it's never further off than that.)
+      own = times % 2 ? t + WITHIN : t - WITHIN
       video.currentTime = own
     }
     raf = requestAnimationFrame(tick)
