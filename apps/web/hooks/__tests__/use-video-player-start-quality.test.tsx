@@ -45,15 +45,9 @@ vi.mock('hls.js', async () => {
   return { default: FakeHls, Events }
 })
 
-<<<<<<< HEAD
 function Harness({ detached = false, measures }: { detached?: boolean; measures?: boolean }) {
   const player = useVideoPlayer('http://example.test/video.m3u8', { detached, measures })
   return <video ref={player.videoRef} />
-=======
-function Harness({ detached = false }: { detached?: boolean }) {
-  const { videoRef } = useVideoPlayer('http://example.test/video.m3u8', { detached })
-  return <video ref={videoRef} />
->>>>>>> 82253f364fedcab0411f0b5e28133b12a5be9e3e
 }
 
 function frag(overrides: Record<string, unknown> = {}) {
