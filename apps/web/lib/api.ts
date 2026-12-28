@@ -101,6 +101,7 @@ async function toApiError(
 }
 
 interface RequestOptions {
+  signal?: AbortSignal
   headers?: Record<string, string>
   /**
    * The account (token `sub`) this request must be sent as. Tokens are shared
@@ -198,7 +199,7 @@ async function request<T>(
       method,
       headers: buildHeaders(token),
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      ...(issuesCookie ? { signal: AbortSignal.timeout(15000) } : {}),
+      signal: issuesCookie ? AbortSignal.timeout(15000) : options?.signal,
     })
     return issuesCookie ? withCookieMutation(send) : send()
   }

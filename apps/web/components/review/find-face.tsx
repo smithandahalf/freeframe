@@ -71,7 +71,7 @@ export function FaceWindow({navigation,entry,finder,at,tc,save,error,locked,sear
     const controller=new AbortController()
     const {signal}=controller
     async function run(){
-      const selected=await still(report,sampleTarget(at,fps))
+      const selected=await still(report,sampleTarget(at,fps),signal)
       signal.throwIfAborted()
       setImage('data:image/jpeg;base64,'+selected.jpeg)
       if(search&&cached){

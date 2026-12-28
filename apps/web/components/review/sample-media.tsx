@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import useSWR from 'swr'
-import { api } from '@/lib/api'
+import { castFrame } from '@/lib/cast-frame'
 import { SampleTools } from './face-assignment'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import type { FaceBox } from '@/lib/character-lab'
@@ -62,25 +62,45 @@ function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:s
   const [attempt,retry]=React.useReducer(n=>n+1,0)
   const [ready,loaded]=React.useState('')
   const [failed,fail]=React.useState(false)
+  const [reason,explain]=React.useState('')
   React.useEffect(()=>{
-    if(!ref.current||visible)return
+    if(!ref.current||ready||typeof IntersectionObserver==='undefined')return
     const observer=new IntersectionObserver(entries=>{
-      if(entries.some(e=>e.isIntersecting)){show(true);observer.disconnect()}
+      if(entries.length)show(entries[entries.length-1].isIntersecting)
     },{rootMargin:'150px'})
     observer.observe(ref.current)
     return ()=>observer.disconnect()
-  },[visible])
-  const {data,error}=useSWR(visible?['cast-preview',asset,version,target,attempt]:null,
-    ()=>api.post<{url:string}>('/workspace-characters',{asset,version,target},{headers:{'x-character-frame':'1'}}),
-    {revalidateOnFocus:false,revalidateIfStale:false,shouldRetryOnError:false,keepPreviousData:false})
-  const url=data?.url
+  },[ready])
+  const {data:url,mutate}=useSWR<string>(visible?['cast-preview',asset,version,target]:null,null,{keepPreviousData:false})
   const displayed=!!url&&ready===url
-  const unavailable=failed||!!error||!!data&&!url
+  const unavailable=failed
   React.useEffect(()=>{
-    if(!visible||displayed||unavailable)return
-    const timer=window.setTimeout(()=>fail(true),24000)
+    if(!visible||url||failed)return
+    const controller=new AbortController()
+    const {signal}=controller
+    void castFrame(asset,version,target,signal).then(image=>{
+      if(!signal.aborted)void mutate(image,{revalidate:false})
+    },error=>{
+      if(signal.aborted)return
+      const status=error?.status
+      explain(status===503?'Frame service busy (503)':status===502?'Frame extraction failed (502)':
+        status?'Preview request failed ('+status+')':'Could not load frame')
+      fail(true)
+    })
+    return ()=>controller.abort()
+  },[asset,version,target,visible,url,failed,attempt,mutate])
+  function reload(){
+    void mutate(undefined,{revalidate:false})
+    loaded('')
+    explain('')
+    fail(false)
+    retry()
+  }
+  React.useEffect(()=>{
+    if(!url||displayed||failed)return
+    const timer=window.setTimeout(()=>fail(true),12000)
     return ()=>window.clearTimeout(timer)
-  },[visible,displayed,unavailable,attempt])
+  },[url,displayed,failed,attempt])
   return <div ref={ref} className="min-w-0 flex-1 basis-48 self-center">
     {url&&!unavailable&&(
       // eslint-disable-next-line @next/next/no-img-element -- version-specific in-memory still
@@ -93,7 +113,7 @@ function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:s
             onReady?.()
           }catch{fail(true)}
         }}
-        onError={()=>{if(attempt===0)retry();else fail(true)}}/>
+        onError={()=>{if(attempt===0)reload();else fail(true)}}/>
     )}
     {box&&<div hidden={!displayed||unavailable}>
       <div className="flex items-center gap-2">
@@ -102,9 +122,9 @@ function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:s
       </div>
     </div>}
     {unavailable?<div className="flex flex-wrap items-center gap-2">
-      Preview unavailable
+      {reason||'Preview unavailable'}
       <button type="button" className="rounded border border-border px-2 py-1 hover:bg-bg-hover"
-        onClick={()=>{fail(false);loaded('');retry()}}>Retry preview</button>
+        onClick={reload}>Retry preview</button>
     </div>:displayed?box?'Identify the outlined face':'Selected frame · No face position':'Loading preview…'}
   </div>
 }

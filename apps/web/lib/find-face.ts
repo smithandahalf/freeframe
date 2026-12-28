@@ -1,4 +1,4 @@
-import {api} from './api'
+import {castFrame} from './cast-frame'
 import type {Appearance,FaceBox,Report} from './character-lab'
 import type {CastLink,Positions} from './character-archive'
 import {cancelScan} from './character-scan'
@@ -40,9 +40,9 @@ export async function markPosition(report:Report,row:Appearance,at:number,state:
   return {ticket:{id:crypto.randomUUID(),started:Date.now(),channel:'manual'},patch:{...state?.patch,analysis,boxes}}
 }
 
-export async function still(report:Report,at:number):Promise<Frame>{
+export async function still(report:Report,at:number,signal:AbortSignal):Promise<Frame>{
   const {asset,version}=report.job
-  const {url}=await api.post<{url:string}>('/workspace-characters',{asset,version,target:at},{headers:{'x-character-frame':'1'}})
+  const url=await castFrame(asset,version,at,signal)
   const prefix='data:image/jpeg;base64,'
   if(!url?.startsWith(prefix))throw Error('Could not load this frame.')
   return {at,jpeg:url.slice(prefix.length)}
@@ -73,7 +73,7 @@ export async function findFaces(report:Report,connection:StudioConnection,select
   const frames=[selected]
   for(const t of times){
     signal.throwIfAborted()
-    const neighbor=await still(report,t).catch(()=>null)
+    const neighbor=await still(report,t,signal).catch(()=>null)
     if(neighbor&&neighbor.jpeg.length<=655360)frames.push(neighbor)
   }
   if(selected.jpeg.length>655360)throw Error('Frame too large. Mark the face manually.')

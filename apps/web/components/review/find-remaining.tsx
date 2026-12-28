@@ -54,7 +54,7 @@ export function FindRemaining({finder,faces,tc,blocked,running,setRunning}:{
       const target=sampleTarget(at,fps)
       let found=cached.current?.target===target?cached.current.found:undefined
       if(!found){
-        const frame=await still(report,target).catch(()=>null)
+        const frame=await still(report,target,signal).catch(()=>null)
         signal.throwIfAborted()
         if(!frame){
           if(skipped.size>=2){finish('Paused after several frame errors. Check the connection and resume.');return}
