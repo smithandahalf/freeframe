@@ -10,6 +10,7 @@ import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, 
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
 import { keepSeeks } from '@/lib/keep-seeks'
+import { redrawSeeks } from '@/lib/redraw-seeks'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -565,7 +566,13 @@ export function useVideoPlayer(
       })
     } else if (native) {
       video.dataset.engine = 'native'
-      disposeNative = startNative(video, src)
+      // Its first jump after playing isn't drawn until it's asked again (fork).
+      const stopRedrawing = redrawSeeks(video)
+      const stopNative = startNative(video, src)
+      disposeNative = () => {
+        stopRedrawing()
+        stopNative()
+      }
     } else {
       // Direct URL (mp4, mp3, etc.)
       video.dataset.engine = 'file'
