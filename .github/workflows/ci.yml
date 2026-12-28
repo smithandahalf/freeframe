@@ -57,7 +57,7 @@ jobs:
           pnpm exec playwright install webkit chromium
           P="pnpm exec playwright test -c playwright.players.config.ts"
           H=../apps/web/public/harness
-          FILM=b-frames $P --retries=0 --project=webkit workspace-shot-end.spec.ts -g "review|cue-sheet" || true
+          FILM=b-frames $P --retries=0 --project=webkit workspace-shot-end.spec.ts -g "VFX, opened from cue-sheet" || true
           cp $H/frames.m3u8 /tmp/b.m3u8
           sed 's,^\([a-z_0-9]*\.m4s\),ladder/r23976/0/\1,;s,URI=",URI="ladder/r23976/0/,' $H/ladder/r23976/0/playlist.m3u8 > $H/frames.m3u8; cat $H/frames.m3u8 | head -12
           FILM=server $P --retries=0 --project=webkit workspace-shot-end.spec.ts || true

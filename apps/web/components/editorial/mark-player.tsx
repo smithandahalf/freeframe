@@ -133,39 +133,45 @@ export const MarkPlayer = React.forwardRef<
   const [steady, setSteady] = React.useState(() =>
     ['cue-sheet', 'adr', 'continuity'].includes(zoomKey) && playbackEngine() !== 'previous')
   // But for the first shot played on purpose: that needs hls.js, to stop on its
-  // last frame (lib/exact-player). Once, and never for going to another tool.
-  if (steady && shotMode && !keepsPlayer()) setSteady(false)
+  // last frame (lib/exact-player, and below). Once, and never for going to
+  // another tool.
   const player = useVideoPlayer(src, { detached: true, startAt, steady })
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
   usePlayheadMemory(videoRef, placeKey, fps || 24, src, restore && !shotMode)
   const [stage, setStage] = React.useState<HTMLDivElement | null>(null)
   const still = React.useRef<HTMLCanvasElement>(null)
-  React.useEffect(() => {
+  // What's on screen stays, as a still, until the new one has its picture.
+  const change = React.useCallback(async (v: HTMLVideoElement) => {
+    const c = still.current
+    if (c && v.videoWidth && v.readyState >= 2) {
+      c.width = v.videoWidth
+      c.height = v.videoHeight
+      c.getContext('2d')?.drawImage(v, 0, 0)
+      c.style.visibility = 'visible'
+    }
+    setSteady(false)
+    const ok = await onHls(v)
+    let n = 0
+    const off = () => {
+      if (++n < 4) return void requestAnimationFrame(off)
+      if (c) c.style.visibility = 'hidden'
+    }
+    requestAnimationFrame(off)
+    return ok
+  }, [])
+  const shown = !!shotMode
+  React.useLayoutEffect(() => {
     const v = videoRef.current
     if (!v || !steady || keepsPlayer()) return
+    if (shown) return void change(v)
     return offerExact(v, async (at) => {
-      // What's on screen stays, as a still, until the new one has its picture.
-      const c = still.current
-      if (c && v.videoWidth) {
-        c.width = v.videoWidth
-        c.height = v.videoHeight
-        c.getContext('2d')?.drawImage(v, 0, 0)
-        c.style.visibility = 'visible'
-      }
       openAt.current = at
-      setSteady(false)
-      const ok = await onHls(v)
+      const ok = await change(v)
       openAt.current = null
-      let n = 0
-      const off = () => {
-        if (++n < 4) return void requestAnimationFrame(off)
-        if (c) c.style.visibility = 'hidden'
-      }
-      requestAnimationFrame(off)
       return ok
     })
-  }, [videoRef, steady, src])
+  }, [videoRef, steady, src, shown, change])
   const [at0, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
   // While it loads: the place it's about to open on, not the head of the film.
