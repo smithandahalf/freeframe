@@ -9,7 +9,8 @@ import type { Appearance, Report } from '@/lib/character-lab'
 
 const button='rounded border border-border px-2 py-1 hover:bg-bg-hover disabled:opacity-50'
 
-export function FacePositionPass({id,archive,report,rows,state,connection,refresh,available,added}:{
+export function FacePositionPass({matching,onStarting,id,archive,report,rows,state,connection,refresh,available,added}:{
+  matching?:boolean;onStarting?:(active:boolean)=>void
   id:string;archive:{key:CryptoKey;savedAt:number};report:Report;state:Positions|null
   rows?:Appearance[];connection?:StudioConnection;refresh:()=>Promise<unknown>;available:number;added:number
 }){
@@ -49,7 +50,8 @@ export function FacePositionPass({id,archive,report,rows,state,connection,refres
   },[id,archive,report,state,connection,retry,pending])
 
   async function start(){
-    if(!connection||busy||pending||!rows)return
+    if(matching||!connection||busy||pending||!rows)return
+    onStarting?.(true)
     confirm(null);notify('')
     setBusy(true)
     fail('')
@@ -62,10 +64,10 @@ export function FacePositionPass({id,archive,report,rows,state,connection,refres
       catch(e){void cancelScan(ticket).catch(()=>{});throw e}
       await refresh()
     }catch(e){fail(e instanceof Error?e.message:'Could not start the pass.')}
-    finally{setBusy(false)}
+    finally{setBusy(false);onStarting?.(false)}
   }
   async function remove(){
-    if(!state||busy)return
+    if(!state||busy||matching&&!pending)return
     setBusy(true)
     active.current?.abort()
     update(undefined)
@@ -83,7 +85,7 @@ export function FacePositionPass({id,archive,report,rows,state,connection,refres
     {state?.patch&&!pending?<>
       <span role="status">{added?added+' appearances located':'No confident matches'}{available?' · '+available+' still unlocated':''}</span>
       {!!available&&confirming!==state&&<>
-        <button type="button" className={button+' bg-accent-muted text-text-primary'} disabled={!connection||busy||!rows} onClick={()=>void start()}>
+        <button type="button" className={button+' bg-accent-muted text-text-primary'} disabled={matching||!connection||busy||!rows} onClick={()=>void start()}>
           {busy?'Starting…':'Recover missing positions'}
         </button>
         <span>{connection?'Checks picture only on Mac Studio using a temporary download. Keeps existing positions and corrections.':'Pair Mac Studio to recover missing positions.'}</span>
@@ -91,19 +93,20 @@ export function FacePositionPass({id,archive,report,rows,state,connection,refres
       {confirming===state?<div role="alert" className="flex w-full flex-wrap items-center gap-2">
         <p className="w-full text-text-primary">Remove all added face positions for this cut? You’ll need another position pass to get them back. Your names and original scan will stay.</p>
         <button className={button} disabled={busy} onClick={()=>confirm(null)}>Cancel</button>
-        <button className={button+' text-red-400'} disabled={busy} onClick={()=>{confirm(null);void remove()}}>Yes, remove positions</button>
-      </div>:<button className={button} disabled={busy} onClick={()=>confirm(state)}>Remove added positions</button>}
+        <button className={button+' text-red-400'} disabled={busy||matching} onClick={()=>{confirm(null);void remove()}}>Yes, remove positions</button>
+      </div>:<button className={button} disabled={busy||matching} onClick={()=>confirm(state)}>Remove added positions</button>}
     </>:pending?<>
       {!connection||connection.channel!==pending.channel?<span>Reconnect the paired Studio for face positions.</span>:
         error?<button className={button} onClick={again}>Resume</button>:
         <span role="status">{progress?.message||'Checking face positions'}{progress?.percent!=null?' · '+progress.percent+'%':''}</span>}
       <button className={button} disabled={busy} onClick={()=>void remove()}>Cancel position pass</button>
     </>:<>
-      <button className={button+' bg-accent-muted text-text-primary'} disabled={!connection||busy||!rows} onClick={()=>void start()}>
+      <button className={button+' bg-accent-muted text-text-primary'} disabled={matching||!connection||busy||!rows} onClick={()=>void start()}>
         {busy?'Starting…':'Add face positions'}
       </button>
       <span className="min-w-36 flex-1">{connection?'Mac Studio downloads this cut and checks picture only. Your saved work stays intact.':'Pair Mac Studio under Project character library to locate faces.'}</span>
     </>}
+    {matching&&!pending&&!!available&&<span role="status">Wait for the face search or wardrobe matching to finish before starting a position pass.</span>}
     {outcome&&<span role="status" className="w-full">{outcome}</span>}
     {error&&<span className="w-full text-amber-400" role="alert">{error}</span>}
   </div>

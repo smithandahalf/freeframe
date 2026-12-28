@@ -285,7 +285,7 @@ export async function migrateLabels(id:string){
 
 // Separate from ordinary scan tickets. Even an older preview reopening the
 // same cut must never process these results as a replacement analysis.
-export type PositionPatch={analysis:string;boxes:{index:number;box:import('./character-lab').FaceBox}[]}
+export type PositionPatch={analysis:string;boxes:{index:number;box:import('./character-lab').FaceBox;manual?:boolean;automatic?:boolean}[];searched?:Record<number,import('./find-face').Detection[]>}
 export type Positions={ticket:Ticket;patch?:PositionPatch;recovery?:{ticket:Ticket;missing:number[]}}
 type PositionSlot={id:string;box:Envelope}
 type Stamp={key:CryptoKey;savedAt:number}

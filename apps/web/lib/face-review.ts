@@ -48,7 +48,7 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
   const separated=new Map<string,ReviewFace[]>()
   const all=new Map<string,ReviewFace>()
   for(const c of faces)for(const row of c.rows){
-    const at=row.box?row.start:row.located?.at??row.start
+    const at=row.box?row.start:row.located?.at??(c.photo&&c.photo.at>=row.start&&c.photo.at<=row.end?c.photo.at:row.start)
     const clip=shots.find(s=>s.a<=at&&at<s.b)?.clip
     const scene=scenes.find(s=>s.start<=at&&at<s.end)
     const key=faceKey(c.id,row.start)

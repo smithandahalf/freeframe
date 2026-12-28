@@ -1,4 +1,4 @@
-import {fireEvent,render,screen,within} from '@testing-library/react'
+import {fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {expect,it,vi} from 'vitest'
 import {castEvidence} from '@/lib/cast-evidence'
 import {faceReview,reviewSet,ambiguous} from '@/lib/face-review'
@@ -67,7 +67,8 @@ it('only submits checked decoded appearances once, including across groups',asyn
     </SampleTools.Provider>)
     fireEvent.click(screen.getByText('Review 4 possible matches'))
     const dialog=within(screen.getByRole('dialog'))
-    const images=await dialog.findAllByAltText('Cut preview')
+    await waitFor(()=>expect(dialog.getAllByAltText('Cut preview')).toHaveLength(4))
+    const images=dialog.getAllByAltText('Cut preview')
     for(const img of images.slice(0,3)){
       Object.defineProperties(img,{naturalWidth:{value:480},naturalHeight:{value:270}})
       fireEvent.load(img)

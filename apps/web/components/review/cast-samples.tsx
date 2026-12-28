@@ -1,6 +1,7 @@
 'use client'
 
 import { faceKey, ambiguous } from '@/lib/face-review'
+import { FaceLocator } from './find-face'
 import { FaceBatch } from './face-batch'
 import { EditSample, IdentifyButton, SampleTools } from './face-assignment'
 import * as React from 'react'
@@ -143,6 +144,7 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
   const editSample=React.useContext(EditSample)
   const seek=useReviewStore(s=>s.seekTo)
   const player=React.useContext(SamplePlayer)
+  const tools=React.useContext(SampleTools)
   // The count, frame and active selection all start at appearance one.
   // Only the first card seeks the shared player. Other cards load independent stills.
   const [cursor,setCursor]=React.useState(0)
@@ -205,6 +207,7 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
   },[autoShow])
   if(!row)return null
   const faceId='groupId' in row?row.groupId:'id' in row?row.id:null
+  const entry=!voice&&typeof faceId==='string'?tools?.faces?.get(faceKey(faceId,row.start)):undefined
   const at=displayAt(row)
   const reference=photo?.at===at
   const box=row.box??row.located?.box
@@ -247,6 +250,9 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
       {marked>=0&&<button type="button" disabled={busy} className="ml-2 underline" onClick={()=>show(marked)}>
         Go to marked appearance {marked+1}
       </button>}
+    </div>}
+    {entry&&tools?.finder&&<div className="flex flex-wrap items-center gap-2 empty:hidden">
+      <FaceLocator key={entry.key+':'+at} entry={entry} at={at} finder={tools.finder} tc={tc} busy={busy}/>
     </div>}
     {voice&&<div aria-live="polite" className={'rounded p-1 '+(playing?'bg-accent-muted':'')}>
       {playing&&<div className="tabular-nums">{playing.total>1?'Playing sample '+playing.step+' of '+playing.total:'Playing'}</div>}
