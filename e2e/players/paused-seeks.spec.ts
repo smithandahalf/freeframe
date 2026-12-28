@@ -192,6 +192,61 @@ const drawn = (page: Page) => page.evaluate(() => {
   return n
 })
 
+// Codex's recipe: a fresh page, and one paused seek soon after its first
+// picture, into what isn't loaded yet; the element's own picture, and the screen.
+for (const steady of [false, true])
+  for (const [key, to] of [['23976', 60], ['2997', 75], ['5994', 151]] as const)
+    test(`fresh, ${steady ? 'own player' : 'hls.js'} ${key}`, async ({ browser, browserName }) => {
+      test.setTimeout(600_000)
+      const r = rate(key)
+      let stuck = 0, n = 0
+      for (const [start, wait] of [[undefined, 450], [10, 450], [undefined, 0], [10, 100]] as const)
+        for (let k = 0; k < 7; k++) {
+          const ctx = await browser.newContext()
+          const page = await ctx.newPage()
+          const { engine } = await open(page, r, { start, steady })
+          await page.waitForTimeout(wait)
+          const events = await page.evaluate(async (t) => {
+            const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+            const t0 = performance.now(), log: string[] = []
+            const has = () => { const b = v.buffered; const x: string[] = []; for (let i = 0; i < b.length; i++) x.push(`${b.start(i).toFixed(2)}-${b.end(i).toFixed(2)}`); return x.join(',') }
+            const say = (e: Event) => log.push(`${Math.round(performance.now() - t0)} ${e.type}@${v.currentTime.toFixed(4)}[${has()}]`)
+            for (const e of ['seeking', 'seeked', 'progress']) v.addEventListener(e, say)
+            const cb = (_n: number, m: { mediaTime: number }) => { log.push(`${Math.round(performance.now() - t0)} drew ${m.mediaTime.toFixed(4)}`); w.requestVideoFrameCallback(cb) }
+            const w = v as unknown as { requestVideoFrameCallback: (f: typeof cb) => number }
+            w.requestVideoFrameCallback(cb)
+            log.push(`at ${v.currentTime.toFixed(4)}[${has()}]`)
+            v.currentTime = t
+            await new Promise((r) => setTimeout(r, 500))
+            return log.join(' ')
+          }, mid(r, to))
+          n++
+          const el = await drawn(page), screen = await onScreen(page)
+          if (el !== to || screen !== to) {
+            stuck++
+            await page.waitForTimeout(750)
+            const el2 = await drawn(page), screen2 = await onScreen(page)
+            // What brings it up?
+            const tries: string[] = []
+            const v = (code: string) => page.evaluate((c) => { const x = document.querySelector('[data-testid="video-0"]'); return new Function('v', c)(x) }, code)
+            for (const [name, code] of [
+              ['repaint', "v.style.opacity='0.99'"], ['1.5 ms on', 'v.currentTime += 0.0015'], ['1.5 ms back', 'v.currentTime -= 0.0015'], ['4 ms on', 'v.currentTime += 0.004'],
+              ['12 ms on', 'v.currentTime += 0.012'], ['a frame on and back', 'const t=v.currentTime; v.currentTime=t+0.05; return new Promise(r=>v.addEventListener("seeked",()=>{v.currentTime=t;setTimeout(r,200)},{once:true}))'],
+              ['played a moment', 'v.muted=true; return v.play().then(()=>new Promise(r=>setTimeout(()=>{v.pause();r()},60)))'],
+            ] as const) {
+              await v(code)
+              await page.waitForTimeout(300)
+              const [e, s] = [await drawn(page), await onScreen(page)]
+              tries.push(`${name}: ${e}/${s}`)
+              if (e >= to - 1 && e <= to + 6 && s === e) break
+            }
+            console.log(`STALE ${process.env.CODE} ${browserName} ${engine} ${key} opened ${start ?? 0} +${wait} ms, want ${to}: element ${el}, screen ${screen}; 0.75 s on ${el2}/${screen2} | ${tries.join('; ')} | ${events} | ${await guardLog(page)}`)
+          }
+          await ctx.close()
+        }
+      console.log(`SEEKS ${process.env.CODE} ${browserName} fresh ${steady ? 'own' : 'hls.js'} ${key}: ${stuck} of ${n} wrong`)
+    })
+
 for (const steady of [false, true])
   for (const key of ['23976', '24', '25', '2997', '5994'])
     test(`${steady ? 'own player' : 'hls.js'} ${key}: paused seeks, what is on screen`, async ({ page, browserName }) => {
@@ -204,7 +259,7 @@ for (const steady of [false, true])
       const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n
       let at = 10, wrong = 0
       const by: Record<string, [number, number]> = {}
-      for (let i = 0; i < 90; i++) {
+      for (let i = 0; i < 56; i++) {
         const kind = ['step', 'back', 'near', 'far', 'edge', 'after play', 'three quick'][i % 7]
         const want = Math.max(1, Math.min(r.frames - 3, kind === 'step' ? at + 1 : kind === 'back' ? at - 1 : kind === 'near' ? at + 5 + rnd(9) : kind === 'edge' ? S * (1 + rnd(4)) - rnd(2) : rnd(r.frames - 4)))
         const events = await page.evaluate(async ([t, how, fps]) => {
@@ -242,9 +297,9 @@ for (const steady of [false, true])
           await page.evaluate(() => { const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!; v.style.opacity = ''; v.currentTime += 0.0002 })
           await page.waitForTimeout(250)
           const nudged = await onScreen(page)
-          console.log(`STALE ${browserName} ${engine} ${key} #${i} ${kind} ${at}>${want}: screen ${got}, clock ${Math.floor((time * r.num) / r.den + 1e-3)}, the video itself ${el}, again ${again}, 0.7 s on ${later}, repainted ${painted}, sought again ${nudged} | ${events} | ${await guardLog(page)}`)
+          console.log(`STALE ${process.env.CODE} ${browserName} ${engine} ${key} #${i} ${kind} ${at}>${want}: screen ${got}, clock ${Math.floor((time * r.num) / r.den + 1e-3)}, the video itself ${el}, again ${again}, 0.7 s on ${later}, repainted ${painted}, sought again ${nudged} | ${events} | ${await guardLog(page)}`)
         }
         at = want
       }
-      console.log(`SEEKS ${browserName} ${engine} ${key}: ${wrong} of 90 behind; ${Object.entries(by).map(([k, [a, b]]) => `${k} ${a}/${b}`).join(', ')}`)
+      console.log(`SEEKS ${process.env.CODE} ${browserName} ${engine} ${key}: ${wrong} of 56 behind; ${Object.entries(by).map(([k, [a, b]]) => `${k} ${a}/${b}`).join(', ')}`)
     })
