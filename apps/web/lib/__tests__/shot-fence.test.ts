@@ -115,6 +115,17 @@ describe('nothing after the shot', () => {
     expect(hls.stopLoad).not.toHaveBeenCalled()
   })
 
+  it('a film with B-frames, whose last frames go with what follows: opened again, and not tried again', async () => {
+    const { film: f, hls, fence } = make()
+    hls.trigger.mockImplementation((_e: string, d: { startOffset: number }) => { f.end = Math.min(f.end, d.startOffset - 0.0834) })
+    expect(await fence.close(8, 7.98, () => {})).toBe(false)
+    expect(fence.unfit()).toBe(true)
+    await settle()
+    expect(f.state).toBe('open')
+    expect(f.end).toBe(20)
+    expect(fence.over()).toBe(false)
+  })
+
   it('opened by something else: told, and as it was', async () => {
     const { film: f, source, fence } = make()
     const lost = vi.fn()
