@@ -35,7 +35,7 @@ import { shotFence } from '@/lib/shot-fence'
  * the end. So there, where there's time for it, it plays into the last frame
  * and pauses on it by the clock (rideIn in lib/quick-look-seek).
  *
- * With hls.js in Chrome none of that is needed as a rule: while the shot plays
+ * With hls.js none of that is needed as a rule: while the shot plays
  * there's nothing after it for the browser to show, and it stops on the last
  * frame by itself (lib/shot-fence). What's above is for until that's in place,
  * and where it can't be.
@@ -88,12 +88,19 @@ export function playSection(
   let playing = false
   // hls.js or a file: the presented frames' times are on the element's clock.
   const exact = !isPlaylistSrc(v)
-  // What's after the shot, kept from the browser (Chrome): `sealed` once it is.
-  let fence = exact && !isWebKitOnly() ? shotFence(v) : null
+  // What's after the shot, kept from the browser: `sealed` once it is.
+  let fence = exact ? shotFence(v) : null
   let sealed = false
   let sealTimer: ReturnType<typeof setTimeout> | undefined
+  // Sought away from by hand while it is: by the element's own time.
+  const onAway = () => {
+    if (!sealed || ended) return
+    const at = frameOf(v.currentTime)
+    if (at < 0 || at > lastFrame) end()
+  }
   const unseal = () => {
     clearTimeout(sealTimer)
+    v.removeEventListener('seeking', onAway)
     // Once: by the time it's told again, another shot can have it.
     fence?.open()
     fence = null
@@ -186,12 +193,14 @@ export function playSection(
     }
     lastFrameAt = performance.now()
     const shown = presentedFrame(clock(meta.mediaTime))
-    // Seeked away by hand: leave it be.
-    if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
+    // Nothing to decide: it can't run on. (And on a stream handed from one
+    // tool to another Safari's engine can report every frame at 0.)
     if (sealed) {
       handle = requestFrame(v, onFrame)
       return
     }
+    // Seeked away by hand: leave it be.
+    if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
     if (prev !== null && shown > prev) {
       recent.push(shown - prev)
       if (recent.length > span) recent.shift()
@@ -297,6 +306,7 @@ export function playSection(
   const go = () => {
     if (ended || playing) return
     if (!fence || lastFrame === 0) return start()
+    v.addEventListener('seeking', onAway)
     playing = true
     v.removeEventListener('seeked', onSeeked)
     if (handle !== null) cancelFrame(v, handle)
