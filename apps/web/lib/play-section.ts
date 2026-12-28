@@ -61,7 +61,7 @@ export function playSection(
   a: number,
   b: number,
   fps: number,
-  sequence?: {signal:AbortSignal; done:(complete:boolean)=>void},
+  audition?: 'audition' | {signal:AbortSignal; done:(complete:boolean)=>void},
 ): void {
   stop?.()
   const f = 1 / (fps > 0 ? fps : 24)
@@ -74,10 +74,11 @@ export function playSection(
     return
   }
   const v = video
+  const sequence = typeof audition === 'object' ? audition : undefined
   // On Safari's own player, and its monitor can change over: first that. Played
   // and paused at once, in the double-click itself: Safari then lets it start
   // with sound a moment later.
-  const change = sequence ? null : toExact(v, first)
+  const change = audition ? null : toExact(v, first)
   if (change) {
     void v.play().catch(() => {})
     v.pause()
@@ -85,20 +86,19 @@ export function playSection(
     const cancel = () => {
       off = true
       if (stop === cancel) stop = null
-      sequence?.done(false)
     }
     stop = cancel
     void change.then(() => {
       if (off) return
       stop = null
-      playSection(v, seek, a, b, fps, sequence)
+      playSection(v, seek, a, b, fps, audition)
     })
     return
   }
   // Voice auditions follow the audio clock. A paused HLS seek can land on
   // the requested audio time while presenting the previous picture. Waiting
   // for another picture before playing would stall the entire sample queue.
-  const frames = !sequence && canFollowFrames(v)
+  const frames = !audition && canFollowFrames(v)
   let ended = false
   let handle: number | null = null
   // The fallbacks' clock: half a frame. Timers, not animation frames: a page
@@ -108,12 +108,12 @@ export function playSection(
   let playing = false
   // hls.js or a file: the presented frames' times are on the element's clock.
   const exact = !isPlaylistSrc(v)
-  if (!sequence && exact && fps > 0) expectShotEnd(v, rest, lastStart)
+  if (!audition && exact && fps > 0) expectShotEnd(v, rest, lastStart)
   // What's after the shot, kept from the browser once it plays.
   let seal: Sealed | null = null
   // Sought away from by hand while it is: by the element's own time.
   const onAway = () => {
-    if (!seal?.on() || ended) return
+    if ((!audition && !seal?.on()) || ended) return
     const at = frameOf(v.currentTime)
     if (at < 0 || at > lastFrame) end()
   }
@@ -252,6 +252,14 @@ export function playSection(
   // It only acts when no frame has been reported for a few frames' time.
   const tick = () => {
     if (ended || seal?.on()) return
+    // Dialogue can end between video frames. Let the last frame play
+    // through the rounded out point before parking the single-line player.
+    if (audition) {
+      const left = b - v.currentTime
+      if (!v.seeking && !v.paused && left <= 0) return finish(false)
+      timer = setTimeout(tick, left > 0 ? Math.min(half, Math.max(1, left * 1000)) : half)
+      return
+    }
     if (frames && performance.now() - lastFrameAt < 3000 * f) {
       timer = setTimeout(tick, half)
       return
@@ -287,7 +295,9 @@ export function playSection(
 
   const go = () => {
     if (ended || playing) return
-    if (!exact || lastFrame === 0) return start()
+    // Trimming and reopening a MediaSource for a voice sample can reset
+    // WebKit to zero. Only picture shots need a fenced final frame.
+    if (audition || !exact || lastFrame === 0) return start()
     playing = true
     v.removeEventListener('seeked', onSeeked)
     if (handle !== null) cancelFrame(v, handle)
@@ -322,15 +332,18 @@ export function playSection(
     if (handle !== null) cancelFrame(v, handle)
     handle = null
     clearTimeout(timer)
-    if (lastFrame === 0) {
+    if (!audition && lastFrame === 0) {
       // A one-frame shot: it's on screen.
       finish(true)
       return
     }
     v.addEventListener('pause', onPause)
     void v.play().catch(() => end())
-    if (webkit && exact) pace = watchPace()
-    stopByClock()
+    if (audition) v.addEventListener('seeking', onAway)
+    else {
+      if (webkit && exact) pace = watchPace()
+      stopByClock()
+    }
     lastFrameAt = performance.now()
     if (frames) handle = requestFrame(v, onFrame)
     timer = setTimeout(tick, half)
@@ -414,7 +427,7 @@ export function playSection(
     seeked = true
     // Frames presented before this were the old picture (Safari).
     if (!exact || webkit) last = null
-    if (sequence && frameOf(v.currentTime) !== 0) return end()
+    if (audition && frameOf(v.currentTime) !== 0) return end()
     if (!frames) return go()
     quiet = 0
     clearTimeout(timer)

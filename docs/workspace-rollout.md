@@ -4,6 +4,8 @@ This is a rollout proposal. Publishing #405 to the preview does not change the p
 
 ## Start with one development target
 
+In Character Lab, test both “Play just this line” and a queue of voice samples. Each should keep the same video source, play through the line and stop or advance without jumping to zero. Check picture shot playback separately because it still uses exact frame boundaries.
+
 For paused playback checks, scrub repeatedly immediately after playing. Verify both the visible final frame and the exact playhead time after the decoder settles. Check that starting playback cancels any pending redraw. WebKit can report the requested time while displaying an older frame, so use a numbered test clip.
 
 Use the workspace layout for new interface work now. Codex owns implementation, test coverage, fixes and integration on `codex/preview-workspace`. Keep the shared player, API and data model usable from both entry points through the transition. Limit legacy-only work to urgent regressions. Track unfinished playback branches separately and review their actual diffs before integration.

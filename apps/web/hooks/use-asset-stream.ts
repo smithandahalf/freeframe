@@ -160,8 +160,11 @@ export function useStreamRecovery(stream: AssetStream, videoRef: React.RefObject
       at = videoRef.current?.currentTime ?? 0
       playing = !!videoRef.current && !videoRef.current.paused
     })
-    if (to) setPlace({ url: to, at, playing })
-  }, [renew, videoRef])
+    // An unchanged URL leaves the same player attached. hls.js may be
+    // replacing its MediaSource, whose clock temporarily reads zero.
+    // Do not override its own recovery with that transient position.
+    if (to && to !== url) setPlace({ url: to, at, playing })
+  }, [renew, url, videoRef])
 
   // Put back once the new address can play. The wait belongs to that address:
   // it ends with it, so another film or version loaded since is never moved.

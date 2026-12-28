@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Character Lab keeps the stream open during dialogue auditions. Renewing an unchanged stream address no longer overwrites the recovered playhead with zero.
+
 - Workspace on WebKit retries the latest paused jump after rapid scrubbing and restores the requested time after a clock-only frame report.
 - WebKit shot playback checks the end boundary at fractional frame rates and requests the final picture again if a paused shot reports an earlier frame.
 - In the workspace preview, VFX and Opticals use the same end-of-shot protection when opened from Music, ADR or Continuity. The mini-player holds the picture during the switch. Older streams with B-frames keep their previous stopping behavior.

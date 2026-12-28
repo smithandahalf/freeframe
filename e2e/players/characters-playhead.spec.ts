@@ -41,9 +41,13 @@ test('Character directory, line audition, encrypted Studio review and protected 
   const video=page.locator('[data-workspace-picture] [data-stage] video').first()
   await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2)
   await video.evaluate((v:HTMLVideoElement)=>v.addEventListener('playing',()=>{v.dataset.audition='yes'}))
+  const source = await video.evaluate((v:HTMLVideoElement)=>v.currentSrc)
   await page.getByTitle('Play just this line').first().click()
   await expect(video).toHaveAttribute('data-audition','yes')
-  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.paused&&Math.abs(v.currentTime-2.1)<.08)).toBeTruthy()
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>({
+    paused:v.paused, time:v.currentTime, source:v.currentSrc,
+    withinLineEnd:Math.abs(v.currentTime-2.1)<.08,
+  }))).toMatchObject({paused:true, withinLineEnd:true, source})
   await button('Advanced').click()
   await page.getByRole('menuitem',{name:'Match saved references'}).click()
   const rows=lines.map((s,i)=>({...s,i,locked:false,level:'high',name:s.speaker,possible:null,

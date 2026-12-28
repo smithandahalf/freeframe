@@ -74,7 +74,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
     const video = handle?.video()
     if (!video || !handle) return sequence?.done(false)
     const [a, b] = auditionRange(start, end, fps)
-    playSection(video, t => handle.seek(t), a, b, fps, sequence)
+    playSection(video, t => handle.seek(t), a, b, fps, sequence ?? 'audition')
   }, [fps])
 
   // The transcript panel talks to the review store, as it does in the
