@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Picture changes (fork): leaving it and coming back many times no longer adds to the Mac app's memory. The still pictures it holds over a cut are now given back as it closes.
 
 ### Fixed
+- Picture changes (fork): with Gang on, the cut you're watching no longer plays on beside the other one's last shot. On a full-size film in Safari or the Mac app the other cut could come one or two seconds late after an edit. Now both wait on a pair that goes together, and go on from it in step.
 - Picture changes (fork): with Gang on, both cuts go back to the start of a loop on the same refresh. Each used to show it as soon as it had it, so on a busy computer one was at the start while the other still showed the end. While they get there, both show the loop's first picture. They could also start a frame before the marked one; now they start on it.
 - Live Room (fork): Data saver no longer drops everyone watching it when OBS sends a large packet of sound, as stereo at 320 kbps can.
 - Sound in review streams (fork): it's on its picture. It was 21 ms late in every stream and download, and in Chrome it drifted a further 21 ms ahead with each quality switch, because the encoder's own first 1024 samples played as programme. The stream's header now says where the programme starts; none of the sound is cut. Sound that starts after the picture in a file keeps its wait, where it used to play early by all of it. For files uploaded from now on. See docs/stream-sound.md.

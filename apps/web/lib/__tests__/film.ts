@@ -124,6 +124,7 @@ export class Film {
     this.land = performance.now() + this.hop + (this.uneven ? (this.seeks * 37) % this.uneven : 0)
     this.from = this.paused ? this.land : this.go(this.land + this.lag)
   }
+  volume = 1
   play() {
     this.run()
     if (this.paused) {
