@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [e57544ad8cb6cab375d7e543d6b63532f0d95d70, cd1e93205522610760a624662810f4a5325f66be, explore/compat-428]
+        code: [e57544ad8cb6cab375d7e543d6b63532f0d95d70, cd1e93205522610760a624662810f4a5325f66be]
     runs-on: macos-15-intel
     timeout-minutes: 110
     steps:
@@ -62,4 +62,4 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit chromium
           P="pnpm exec playwright test -c playwright.players.config.ts"
-          CODE=${{ matrix.code }} $P --retries=0 --project=chromium --repeat-each=2 one-frame.spec.ts || true
+          CODE=${{ matrix.code }} $P --retries=0 --project=chromium --repeat-each=4 one-frame.spec.ts || true

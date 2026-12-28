@@ -292,7 +292,7 @@ for (const key of ['24', '23976', '25', '5994']) test(`${key}: STRESS one-frame 
     checkShot(r, S + 1, S + 9, await playShot(page, r, S + 1, S + 9, { clicks: true }), wrong, 'shot')
     const o = (3 + (i % 2)) * S + 3
     const g = await playShot(page, r, o, o + 1, { clicks: true })
-    if (g.rest !== o) { await page.waitForTimeout(600); wrong.push(`ONE ${i}: rests on ${g.rest}, want ${o}; later ${await onScreen(page)}; frames ${g.frames.join()} events ${g.events.join('|')}`) }
+    if (g.rest !== o) { const t = Date.now(); const again: string[] = []; for (let k = 0; k < 4; k++) again.push(`${await onScreen(page)}@${Date.now() - t}`); const drawn = await page.evaluate(() => { const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!; const c = document.createElement('canvas'); c.width = 384; c.height = 64; const g = c.getContext('2d')!; g.drawImage(v, 0, 0, 384, 64); const px = g.getImageData(0, 24, 384, 1).data; let n = 0; for (let b = 0; b < 12; b++) if (px[(b * 32 + 16) * 4] > 128) n |= 1 << b; return n }); wrong.push(`[at once again ${again.join(' ')}; the video itself ${drawn}] ` + `ONE ${i}: rests on ${g.rest}, want ${o}; later ${await onScreen(page)}; frames ${g.frames.join()} events ${g.events.join('|')}`) }
   }
   console.log(`ONE ${process.env.CODE} ${key}: ${wrong.length} wrong\n  ${wrong.join('\n  ')}`)
 })
