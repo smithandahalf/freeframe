@@ -338,7 +338,7 @@ export function makeTransport(host: TwinHost) {
     told: (x) => host.told?.(x),
   })
   /** Both wait on the pair at the leader's frame `f`, and are run up to it. */
-  let roll: { f: number; back: number; most: number; step: 'stop' | 'back' | 'run'; own: boolean; shift: number; off: number; same: number; at: number } | null = null
+  let roll: { f: number; back: number; most: number; step: 'stop' | 'back' | 'run'; own: boolean; shift: number; offs: number[]; at: number } | null = null
   const hushed = new Map<HTMLVideoElement, number>()
   const hush = (on: boolean) => {
     if (!on) {
@@ -893,7 +893,7 @@ export function makeTransport(host: TwinHost) {
     since = performance.now()
     asked = 0
     roll.step = 'back'
-    roll.same = 0
+    roll.offs = []
     const F = cutOf(other(lead))
     const { rate } = solo[lead]
     const t = clamp(L, middle(L, roll.f) - roll.back * rate)
@@ -911,7 +911,7 @@ export function makeTransport(host: TwinHost) {
     const most = F ? Math.min(t, middle(F, matchAt(lead, f).frame)) / solo[lead].rate - 0.1 : 0
     if (most < 0.7) return
     sure[lead] = true
-    roll = { f, back: Math.min(RUN_UP_S * 2 ** Math.min(waits - 1, WAITS - 1), most), most, step: 'stop', own: !turns(), shift: trims() ? 0 : behind * beat0 * solo[lead].rate, off: 0, same: 0, at }
+    roll = { f, back: Math.min(RUN_UP_S * 2 ** Math.min(waits - 1, WAITS - 1), most), most, step: 'stop', own: !turns(), shift: trims() ? 0 : behind * beat0 * solo[lead].rate, offs: [], at }
     together(lead, t)
   }
   /** Running up to it, under its stills. */
@@ -965,12 +965,13 @@ export function makeTransport(host: TwinHost) {
     const m = matchAt(lead, roll.f)
     const fL = now(L)
     if (!F || !m.link) return halt()
-    const off = now(F) - (m.frame + 0.5 + fL - (roll.f + 0.5))
-    roll.same = Math.abs(off - roll.off) < 0.15 ? roll.same + 1 : 0
-    roll.off = off
+    // The middle of the last few readings, once both have settled: a clock can
+    // be read a frame out now and then, and one such reading decides nothing.
+    if (at - roll.at > (trims() ? STEADY_MS : TRUE_MS)) roll.offs = [...roll.offs.slice(-8), now(F) - (m.frame + fL - roll.f)]
+    const off = [...roll.offs].sort((a, b) => a - b)[roll.offs.length >> 1] ?? Infinity
     if (fL >= roll.f) hush(false)
     if (fL < roll.f + Math.max(0.5, 0.022 * L.fps)) return
-    const right = Math.abs(off) < Math.max(0.6, 0.02 * F.fps) && roll.same > 1 && at - roll.at > (trims() ? STEADY_MS : TRUE_MS) && drawnApart(L, F, m.link) <= 1
+    const right = Math.abs(off) < Math.max(0.6, 0.02 * F.fps) && roll.offs.length > 2 && drawnApart(L, F, m.link) <= 1
     if (!right) {
       if (fL < roll.f + 1.5) return
       if (waits >= WAITS) {
@@ -981,7 +982,7 @@ export function makeTransport(host: TwinHost) {
       }
       waits++
       // (Its picture behind its clock isn't put right by moving it.)
-      if (roll.same > 1 && Math.abs(off) < F.fps) roll.shift -= off / F.fps
+      if (Math.abs(off) < F.fps) roll.shift -= off / F.fps
       roll.back = Math.min(roll.most, roll.back * 1.5)
       host.told?.(`its own player not in step at ${roll.f}, off ${off.toFixed(2)}: again`)
       return stop()
