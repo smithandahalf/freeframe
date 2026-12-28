@@ -1,3 +1,4 @@
+import { workspaceService } from '@/lib/workspace-mode'
 import { api } from './api'
 import { getAccessToken } from './auth'
 import type { Ticket } from './character-archive'
@@ -35,9 +36,8 @@ type Background = {
   finished:(report:Report)=>Promise<void>
   expired:()=>Promise<void>
 }
-const endpoint = process.env.NEXT_PUBLIC_BASE_PATH + '/api/character-scan'
 export async function cancelScan(ticket:Ticket) {
-  const res=await fetch(endpoint,{method:'POST',headers:{'x-action':'clear','x-channel':ticket.channel,'x-scan':ticket.id}})
+  const res=await fetch(workspaceService('/character-scan'),{method:'POST',headers:{'x-action':'clear','x-channel':ticket.channel,'x-scan':ticket.id}})
   if(!res.ok && res.status!==410)throw Error('Could not cancel. Try again when the preview reconnects.')
 }
 
@@ -50,7 +50,7 @@ export async function analyze(job: Job, revision: string, connection: Awaited<Re
   const id = resume?.id ?? hex(crypto.getRandomValues(new Uint8Array(32)))
   const started=resume?.started??Date.now()
   const aad = (type:string) => new TextEncoder().encode(type+':'+id)
-  const post = (action:string, body?:Blob) => fetch(endpoint, {
+  const post = (action:string, body?:Blob) => fetch(workspaceService('/character-scan'), {
     method:'POST', body, signal:action==='clear'||action==='start'?undefined:signal,
     headers:{'x-channel':channel,'x-action':action,'x-scan':id,
       ...(action==='start'?{Authorization:'Bearer '+getAccessToken()}:{})}
@@ -65,7 +65,7 @@ export async function analyze(job: Job, revision: string, connection: Awaited<Re
   update({message:resume?'Reconnecting to Mac Studio':'Checking this cut',started})
   if(!resume){
     await check()
-    const media = await fetch(endpoint, {
+    const media = await fetch(workspaceService('/character-scan'), {
       method:'POST', signal, cache:'no-store',
       headers:{'x-action':'media','x-asset':asset,'x-version':version,Authorization:'Bearer '+getAccessToken()}
     })

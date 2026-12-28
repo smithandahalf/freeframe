@@ -1,3 +1,4 @@
+import { workspaceService } from '@/lib/workspace-mode'
 import {getAccessToken} from './auth'
 import type {Candidate} from './cast-evidence'
 import {pendingLabels,recognitionHistory,restoreReport,type CastLink} from './character-archive'
@@ -171,7 +172,7 @@ export async function refreshMatches(connection:StudioConnection,plan:Plan,signa
   const id=hex(crypto.getRandomValues(new Uint8Array(32)))
   const iv=crypto.getRandomValues(new Uint8Array(12))
   const packet=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,encode(JSON.stringify({refresh})))
-  const post=(action:string,body?:Blob)=>fetch('/workspace-preview/api/character-scan',{
+  const post=(action:string,body?:Blob)=>fetch(workspaceService('/character-scan'),{
     method:'POST',body,signal:action==='clear'?AbortSignal.timeout(4000):signal,cache:'no-store',
     headers:{'x-channel':channel,'x-action':action,'x-scan':id,...(body?{Authorization:'Bearer '+getAccessToken()}:{})}
   })

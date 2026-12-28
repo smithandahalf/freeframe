@@ -5,6 +5,7 @@
  * any other way (from the project) finds none for its asset, or a stale
  * one it ignores.
  */
+import { workspaceEnabled } from '@/lib/workspace-mode'
 import type { ReturnContext } from '@/lib/review-tools'
 
 function returnKey() {
@@ -56,5 +57,5 @@ export function clearReturn(): void {
 export function backIsHistory(r: ReviewReturn, historyLength: number): boolean {
   // The preview and the production app share an origin. A history count
   // cannot tell which app owns the previous entry, especially in a webview.
-  return process.env.NEXT_PUBLIC_BASE_PATH !== '/workspace-preview' && historyLength === r.len + 1
+  return !workspaceEnabled() && historyLength === r.len + 1
 }

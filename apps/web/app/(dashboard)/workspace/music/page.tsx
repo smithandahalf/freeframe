@@ -2,6 +2,7 @@
 
 /** My music library (fork): music details kept once and reused in every
  *  project's cue sheet (Music library › Fill from my library). */
+import { workspaceEnabled } from '@/lib/workspace-mode'
 import * as React from 'react'
 import { MusicBrowser } from '@/components/editorial/music-browser'
 import Link from 'next/link'
@@ -57,7 +58,7 @@ const COLS: { key: TextKey; label: string; width: string }[] = [
 ]
 
 export default function MusicLibraryPage() {
-  return process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' ? <MusicBrowser/> : <OriginalLibrary/>
+  return workspaceEnabled() ? <MusicBrowser/> : <OriginalLibrary/>
 }
 
 function OriginalLibrary() {

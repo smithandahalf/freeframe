@@ -1,5 +1,6 @@
 'use client'
 
+import { workspaceEnabled } from '@/lib/workspace-mode'
 import { adjacentRow } from '@/lib/tracker-navigation'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { Expand, ListPlus } from 'lucide-react'
@@ -379,7 +380,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
       a.localeCompare(b),
     )
 
-  const views = process.env.NEXT_PUBLIC_BASE_PATH === '/workspace-preview' && !cutId && (
+  const views = workspaceEnabled() && !cutId && (
     <nav aria-label="Music views" className="mx-3 mt-2 flex w-fit shrink-0 rounded-lg bg-bg-secondary p-1 text-xs print:hidden">
       {['Cue Sheet','Project Music','Browse Library'].map(view=><button key={view} aria-pressed={view===musicView}
         className="rounded-md px-3 py-1.5 text-text-secondary hover:bg-bg-hover aria-pressed:bg-accent-muted aria-pressed:text-text-primary"

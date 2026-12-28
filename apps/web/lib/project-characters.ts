@@ -1,3 +1,4 @@
+import { workspaceService } from '@/lib/workspace-mode'
 import {getAccessToken,refreshAccessToken} from './auth'
 import {useAuthStore} from '@/stores/auth-store'
 import {type CastLink,type CutSnapshot,migrateLabels,pendingLabels,projectCast} from './character-archive'
@@ -32,7 +33,7 @@ export function identityCheck(owner:string){
 async function send(owner:string,project:string,version?:string,rows?:CastLink[],snapshot?:CutSnapshot){
   identityCheck(owner)
   const body=JSON.stringify({owner,project,version,changes:changes(rows??[]),snapshot})
-  const post=(token:string)=>fetch('/workspace-preview/api/workspace-characters',{
+  const post=(token:string)=>fetch(workspaceService('/workspace-characters'),{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body})
   let response=await post(getAccessToken()??'')

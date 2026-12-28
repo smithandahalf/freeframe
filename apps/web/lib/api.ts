@@ -1,3 +1,4 @@
+import { workspaceEnabled, workspaceService } from '@/lib/workspace-mode'
 import { getAccessToken, refreshAccessToken, withCookieMutation } from './auth'
 import { API_URL, usesRefreshCookie, webClientHeaders } from './auth-transport'
 import { subjectOf } from './upload-owner'
@@ -188,13 +189,13 @@ async function request<T>(
     return headers
   }
 
-  const musicUpload = process.env.NEXT_PUBLIC_BASE_PATH === '/workspace-preview' && method === 'PUT'
+  const musicUpload = workspaceEnabled() && method === 'PUT'
     ? path.match(/^\/assets\/([a-f0-9-]+)\/cue-sheet\/music-file$/i) : null
   if (musicUpload) return request<T>('POST', '/workspace-music', { action:'upload', asset:musicUpload[1], upload:body }, options)
   const issuesCookie = usesRefreshCookie() && COOKIE_ISSUERS.has(path)
   const execute = (token: string | null): Promise<Response> => {
-    const url = process.env.NEXT_PUBLIC_BASE_PATH === '/workspace-preview' && method === 'POST' && (path === '/workspace-transcription' || path === '/workspace-music' || path === '/workspace-characters')
-      ? '/workspace-preview/api' + path : `${API_URL}${path}`
+    const url = workspaceEnabled() && method === 'POST' && (path === '/workspace-transcription' || path === '/workspace-music' || path === '/workspace-characters')
+      ? workspaceService(path) : `${API_URL}${path}`
     const send = () => fetch(url, {
       method,
       headers: buildHeaders(token),

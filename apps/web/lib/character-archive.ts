@@ -367,3 +367,49 @@ export async function otherLookCuts(owner:string,project:string,current:string){
   const keys=await access(store=>store.getAllKeys(IDBKeyRange.bound(prefix,prefix+'\uffff')))
   return keys.flatMap(k=>typeof k==='string'&&k.slice(6)!==current?[k.slice(6)]:[])
 }
+
+// Read one consistent cut without invoking restoreReport (which can repair
+// old stamps), acknowledging a sync, or scheduling a new scan.
+export async function checkSavedCut(owner: string, cut: Cut) {
+  await writes
+  const id = cutKey(owner, cut)
+  const slots = ['names', 'feedback', 'positions', 'portraits', 'looks', 'source', 'pending', 'migrated'] as const
+  const data = new Map<string, unknown>()
+  const entry: Archive | undefined = await access(store => {
+    for (const slot of slots) {
+      const req = store.get(slot + ':' + id)
+      req.onsuccess = () => data.set(slot, req.result)
+    }
+    return store.get(id)
+  })
+  const ticket = !!data.get('pending')
+  if (!entry) {
+    if (slots.some(s => s !== 'pending' && data.get(s))) throw Error('Missing report')
+    return { ticket, report: null }
+  }
+  const report: Report = await read(entry.key, id, entry.report)
+  validate(report, { ...cut, spans: report.job.spans })
+  const decode = (slot: string, box: Envelope) =>
+    read(entry.key, slot + ':' + id + ':' + entry.savedAt, box)
+  const names = data.get('names') as Envelope | undefined
+  const feedback = data.get('feedback') as Envelope | undefined
+  const labels: Labels = names ? await read(entry.key, 'names:' + id, names) : {}
+  const decisions: Decision[] = feedback ? await decode('feedback', feedback) : []
+  const receipt = data.get('migrated') as {tag:string; savedAt:number} | undefined
+  const tag = JSON.stringify([names?.iv, feedback?.iv])
+  const positions = data.get('positions') as PositionSlot | undefined
+  const portraits = data.get('portraits') as Envelope | undefined
+  const looks = data.get('looks') as PositionSlot | undefined
+  const source = data.get('source') as Archive | undefined
+  if (source) await read(source.key, 'source:' + id, source.report)
+  if (looks) await decode('looks', looks.box)
+  const boxes: Positions | undefined = positions && await decode('positions', positions.box)
+  return {ticket, report: {
+    faces: report.faces.length, voices: report.voices.length,
+    names: Object.values(labels).filter(Boolean).length, decisions: decisions.length,
+    ignored: decisions.filter(d => d.action === 'ignore' || d.action === 'omit').length,
+    portraits: portraits ? Object.keys(await decode('portraits', portraits)).length : 0,
+    positions: boxes?.patch?.boxes.length ?? 0, wardrobe: !!looks,
+    awaitingReceipt: !!(names || feedback) && (receipt?.savedAt !== entry.savedAt || receipt.tag !== tag),
+  }}
+}

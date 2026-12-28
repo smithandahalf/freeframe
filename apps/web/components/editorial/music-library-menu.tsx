@@ -2,6 +2,7 @@
 
 /** A cue sheet's link to your music library (fork): fill its empty details
  *  from the library, or keep what it knows there for the next film. */
+import { workspaceEnabled } from '@/lib/workspace-mode'
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import Link from 'next/link'
@@ -15,7 +16,7 @@ export function MusicLibraryMenu({ assetId, projectId, canEdit, onFilled }: { as
     setBusy(what)
     setNote(null)
     try {
-      if (process.env.NEXT_PUBLIC_BASE_PATH === '/workspace-preview' && projectId) {
+      if (workspaceEnabled() && projectId) {
         const {changed} = await api.post<{changed:number}>('/workspace-music', {action:what,project:projectId})
         setNote(changed ? `Updated ${changed} tracks` : 'No new details. Check possible matches in Browse Library.')
         if (changed && what === 'fill') onFilled()

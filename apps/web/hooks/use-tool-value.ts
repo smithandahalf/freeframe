@@ -1,5 +1,6 @@
 'use client'
 
+import { workspaceEnabled } from '@/lib/workspace-mode'
 import * as React from 'react'
 import { currentSubject } from '@/lib/upload-owner'
 import { followingPlayhead } from '@/lib/playhead'
@@ -10,7 +11,7 @@ import { onSessionEnded } from '@/lib/auth'
 const saved = new Map<string, unknown>()
 let listening=false
 export function useToolValue<T>(id:string|null, initial:T){
-  const user=process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&typeof window!=='undefined'?currentSubject():null
+  const user=workspaceEnabled()&&typeof window!=='undefined'?currentSubject():null
   const key=id&&user?JSON.stringify([user,location.pathname,id]):null
   const restore=()=>({
     key,

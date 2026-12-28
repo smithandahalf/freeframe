@@ -1,10 +1,10 @@
+import { workspaceService } from '@/lib/workspace-mode'
 import { getAccessToken } from './auth'
 import type { PositionPatch, Positions, Ticket } from './character-archive'
 import type { Appearance, FaceBox, Report } from './character-lab'
 import { stageProgress, type Progress } from './character-scan'
 import type { StudioConnection } from './studio-pairing'
 
-const endpoint=process.env.NEXT_PUBLIC_BASE_PATH+'/api/character-scan'
 const encode=(s:string)=>new TextEncoder().encode(s)
 const hex=(bytes:Uint8Array)=>Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('')
 
@@ -115,7 +115,7 @@ export async function requestPositions(report:Report,connection:StudioConnection
 export async function requestPass(input:{asset:string;version:string},connection:StudioConnection,signal:AbortSignal,
   action:'positions'|'looks',incremental=false){
   const auth={Authorization:'Bearer '+getAccessToken()}
-  const media=await fetch(endpoint,{method:'POST',signal,cache:'no-store',headers:{
+  const media=await fetch(workspaceService('/character-scan'),{method:'POST',signal,cache:'no-store',headers:{
     ...auth,'x-action':'media','x-asset':input.asset,'x-version':input.version}})
   if(!media.ok)throw Error('Could not open this version of the cut.')
   const {url}=await media.json()
@@ -136,7 +136,7 @@ export async function startSealedPass(connection:StudioConnection,signal:AbortSi
   const iv=crypto.getRandomValues(new Uint8Array(12))
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,payload)
   signal.throwIfAborted()
-  const res=await fetch(endpoint,{method:'POST',body:new Blob([iv,data]),headers:{
+  const res=await fetch(workspaceService('/character-scan'),{method:'POST',body:new Blob([iv,data]),headers:{
     ...auth,'x-action':action+'-start','x-scan':id,'x-channel':channel,...(incremental?{'x-face-positions-incremental':'1'}:{})}})
   if(!res.ok)throw Error(res.status===409?'Mac Studio is busy. Try again shortly.':'Could not start the Studio pass.')
   return {id,channel,started:Date.now()}
@@ -154,7 +154,7 @@ export async function fetchPass(connection:StudioConnection,ticket:Ticket,signal
   const {channel,key}=connection
   if(channel!==ticket.channel)throw Error('Reconnect the Mac Studio that started this pass.')
   for(;;){
-    const res=await fetch(endpoint,{method:'POST',signal,cache:'no-store',headers:{
+    const res=await fetch(workspaceService('/character-scan'),{method:'POST',signal,cache:'no-store',headers:{
       'x-action':'poll','x-channel':channel,'x-scan':ticket.id}})
     if(res.status===410)return null
     if(res.status===200){

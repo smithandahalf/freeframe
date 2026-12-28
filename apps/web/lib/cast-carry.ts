@@ -1,3 +1,4 @@
+import { workspaceService } from '@/lib/workspace-mode'
 import {api} from './api'
 import {getAccessToken} from './auth'
 import {indexReport,type Report,type FaceBox,type Labels} from './character-lab'
@@ -129,9 +130,8 @@ export function comparisonPlan(a:Descriptor,b:Descriptor){
 }
 
 export class ComparisonError extends Error{}
-const endpoint='/workspace-preview/api/character-scan'
 async function withMedia(d:Descriptor,signal:AbortSignal){
-  const response=await fetch(endpoint,{method:'POST',signal,cache:'no-store',headers:{
+  const response=await fetch(workspaceService('/character-scan'),{method:'POST',signal,cache:'no-store',headers:{
     Authorization:'Bearer '+getAccessToken(),'x-action':'media','x-asset':d.asset,'x-version':d.version
   }})
   const url=response.ok?(await response.json()).url:null
@@ -147,7 +147,7 @@ export async function studioPairs(project:string,prior:Descriptor,current:Descri
   const iv=crypto.getRandomValues(new Uint8Array(12))
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,
     encode(JSON.stringify({carryover:{schema:1,project,prior:a,current:b}})))
-  const post=(action:string,body?:Blob)=>fetch(endpoint,{
+  const post=(action:string,body?:Blob)=>fetch(workspaceService('/character-scan'),{
     method:'POST',body,signal:action==='clear'?AbortSignal.timeout(4000):signal,cache:'no-store',
     headers:{'x-channel':channel,'x-action':action,'x-scan':id,...(body?{Authorization:'Bearer '+getAccessToken()}:{})}
   })

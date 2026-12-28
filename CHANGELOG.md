@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Character Lab’s **Advanced → Check saved work** verifies a local cut’s analysis, labels, decisions, wardrobe data and pairing without starting another scan. The NAS character library backup tool verifies an encrypted copy separately.
+- An opt-in root Workspace build shares the preview’s project services and Mac Studio queue. See [Workspace rollout](docs/workspace-rollout.md) for the backup checks and service dependency.
+
 - The workspace rebuild checks that the new image contains the transcription route and verifies that the running preview answers it before reporting readiness.
 
 - Workspace preview keeps saved faces and voices available during failed or pending transcriptions. It aligns saved observations to new line timings and requests audio using the server’s default storage address.

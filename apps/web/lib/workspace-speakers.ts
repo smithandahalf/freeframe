@@ -1,10 +1,11 @@
+import { workspaceService } from '@/lib/workspace-mode'
 import { getAccessToken, refreshAccessToken } from './auth'
 import type { Transcript } from './transcripts'
 
 export type Assignment={index:number;speaker:string}
 export async function approveSpeakers(asset:string,version:string,revision:string,count:number,assignments:Assignment[]){
   const body=JSON.stringify({asset,version,revision,count,assignments})
-  const send=(token:string)=>fetch('/workspace-preview/api/workspace-speakers',{
+  const send=(token:string)=>fetch(workspaceService('/workspace-speakers'),{
     method:'POST',redirect:'error',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body
   })
   const token=getAccessToken()

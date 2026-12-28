@@ -1,3 +1,4 @@
+import { workspaceService } from '@/lib/workspace-mode'
 import { getAccessToken } from './auth'
 import type { StudioConnection } from './studio-pairing'
 
@@ -26,7 +27,7 @@ export async function studioLibrary(connection:StudioConnection,project:string,u
   if(!project||update&&(!token(update.revision)||update.references.length>4096||new Set(update.references.map(r=>r.kind+r.id)).size!==update.references.length||!update.references.length||!update.references.every(valid)))throw Error('Invalid library request.')
   const iv=crypto.getRandomValues(new Uint8Array(12))
   const packet=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,encode(JSON.stringify({library:request})))
-  const post=(action:string,body?:Blob)=>fetch(process.env.NEXT_PUBLIC_BASE_PATH+'/api/character-scan',{
+  const post=(action:string,body?:Blob)=>fetch(workspaceService('/character-scan'),{
     method:'POST',body,signal:AbortSignal.timeout(12000),cache:'no-store',
     headers:{'x-channel':channel,'x-action':action,'x-scan':id,...(body?{Authorization:'Bearer '+getAccessToken()}:{})}
   })
@@ -90,7 +91,7 @@ export async function queueEnrollment(connection:StudioConnection,owner:string,p
   const library={project,generation,action:'enroll',references:refs.map(({kind,id})=>({kind,id}))}
   const iv=crypto.getRandomValues(new Uint8Array(12))
   const packet=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode('request:'+id)},key,encode(JSON.stringify({library})))
-  const endpoint=process.env.NEXT_PUBLIC_BASE_PATH+'/api/character-scan'
+  const endpoint=workspaceService('/character-scan')
   const start=await fetch(endpoint,{method:'POST',body:new Blob([iv,packet]),signal:AbortSignal.timeout(15000),
     headers:{'x-action':'library-enroll','x-channel':channel,'x-scan':id,'x-generation':String(generation),
       'x-project':project,'x-owner':owner,Authorization:'Bearer '+getAccessToken()}})

@@ -1,5 +1,7 @@
 'use client'
 
+import { SavedCutCheck } from './saved-cut-check'
+import { workspaceEnabled } from '@/lib/workspace-mode'
 import type { Assignment } from '@/lib/workspace-speakers'
 import { useSceneIdentity } from '@/hooks/use-scene-identity'
 import { SceneEvidence } from '@/components/editorial/scene-evidence'
@@ -97,7 +99,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const speakerTools=React.useContext(SpeakerTools)
   const [improving,improve]=React.useState<boolean|Decision>(false)
   const [mode,setMode]=React.useState<'Characters'|'Review'|'Groups'|'Dialogue'|'Screenplay'>(initialView)
-  const [advanced,setAdvanced]=React.useState<'references'|'manual'|null>(null)
+  const [advanced,setAdvanced]=React.useState<'references'|'manual'|'check'|null>(null)
   const dialogueFile=React.useRef<HTMLInputElement>(null)
   const [error,setError]=React.useState('')
   const [message,setMessage]=React.useState('')
@@ -131,7 +133,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   }:undefined
   const sourceReport=saved?.report
   const {data:positions,mutate:reloadPositions,error:positionError}=useSWR(
-    process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&archiveId&&archive&&sourceReport?.faces.length
+    workspaceEnabled()&&archiveId&&archive&&sourceReport?.faces.length
       ?['face-positions',archiveId,archive.savedAt]:null,async()=>{
       const state=await readPositions(archiveId,archive!)
       if(state?.patch&&state.patch.analysis!==(await positionRequest(sourceReport!)).analysis)
@@ -399,7 +401,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     finally{setBusy(false)}
   }
   React.useEffect(()=>{
-    if(!user || process.env.NEXT_PUBLIC_BASE_PATH!=='/workspace-preview')return
+    if(!user || !workspaceEnabled())return
     let active=true
     studioPairing(user).then(connection=>{
       if(active)setStudio({user,connection})
@@ -699,7 +701,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     start={sample.start} target={sample.target} only={sample.only} tc={tc} busy={busy||writing}
     names={choices}
     close={()=>selectSample(null)} save={(name,all)=>assignSample(name,all,sample)}/>
-  const wardrobeEnabled=process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&mode==='Characters'&&archiveId&&archive&&sourceReport
+  const wardrobeEnabled=workspaceEnabled()&&mode==='Characters'&&archiveId&&archive&&sourceReport
   const {data:looks,mutate:reloadLooks,error:lookError}=useSWR(
     wardrobeEnabled?['wardrobe',archiveId,archive!.savedAt]:null,()=>readLooks(archiveId,archive!),{revalidateOnFocus:false})
   const {data:priorLooks,error:priorLookError}=useSWR(wardrobeEnabled&&looks?.looks.length?['prior-wardrobe',archiveId]:null,
@@ -748,7 +750,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     if(choices.includes(name))void assignSample(name,false,selection)
   }}
   const inGuide=!!(improving&&user&&archive&&history&&links)
-  const sync=user&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&typeof indexedDB!=='undefined'&&
+  const sync=user&&workspaceEnabled()&&typeof indexedDB!=='undefined'&&
     <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
       paired={paired} busy={busy||writing||restoring} seek={t=>seek(t,true)} tc={tc}/></div>
   const undoBar=lastMatch&&<div className="flex shrink-0 items-center gap-2 border-t border-border pt-1.5">
@@ -769,7 +771,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         state:positions,connection:paired,refresh:()=>reloadPositions(),...counts
       }:undefined}/>}
     <div className="flex flex-wrap items-start gap-1">
-    {archive&&history&&typeof indexedDB!=='undefined'&&process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&
+    {archive&&history&&typeof indexedDB!=='undefined'&&workspaceEnabled()&&
       <CastCarry key={archiveId+archive.savedAt} owner={user} project={project} destination={archiveId} stamp={archive.savedAt}
         labels={saved!.labels} history={history} excluded={excluded} connection={paired} busy={busy||writing||restoring}
         tc={tc} preview={r=>r.id.startsWith('V')?audition(r.start,r.end):seek(r.start,true)}
@@ -793,7 +795,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       <details>
       <summary className="cursor-pointer py-2">Advanced · Mac Studio and backup</summary>
       {paired&&stored?<StudioLibrary key={paired.channel+project} project={project} connection={paired} records={stored}
-        busy={busy||writing} setBusy={setBusy} report={applyStatus}/>:process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&saved&&studio?.user===user&&<div className="space-y-2">
+        busy={busy||writing} setBusy={setBusy} report={applyStatus}/>:workspaceEnabled()&&saved&&studio?.user===user&&<div className="space-y-2">
           <input ref={libraryCode} type="password" autoComplete="off" placeholder="Pairing code" aria-label="Library pairing code" className={field+' w-full'}/>
           <label className="block"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/> Remember on this device</label>
           <button className={control} disabled={busy} onClick={()=>void pairLibrary()}>Pair Mac Studio</button>
@@ -843,6 +845,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Content align="end" sideOffset={6} collisionPadding={8} className={menuContentClass}>
+            {user&&workspaceEnabled()&&<Menu.Item className={menuItemClass} onSelect={()=>{setError('');setAdvanced('check')}}>Check saved work</Menu.Item>}
             {lab&&<Menu.Item className={menuItemClass} onSelect={()=>{setAdvanced(null);setMode('Groups');setGroup('');setOffset(0);setFilter('')}}>Detection groups</Menu.Item>}
             {!!links?.length&&user&&<Menu.Item className={menuItemClass} onSelect={()=>{
               if(window.confirm('Unlink all project matches across devices? Existing cut labels will remain.'))
@@ -873,7 +876,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     {!inline&&castError&&<p>Project matches unavailable on this device.</p>}
     {saved?.archive&&lab&&mode!=='Screenplay'&&<p className="text-text-tertiary">{writing?'Saving names…':'Local scan · '+new Date(saved.archive.savedAt).toLocaleString()}</p>}
     {saved&&lab&&saved.index.lines!==lab.index.lines&&mode==='Characters'&&<p>Matched saved analysis to the current transcript.</p>}
-    {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && !inline && !saved && !advanced && (mode==='Characters'||progress||ticket) &&
+    {workspaceEnabled() && !inline && !saved && !advanced && (mode==='Characters'||progress||ticket) &&
       <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">
         {studio?.user!==user||restoring?<span role="status">Checking saved analysis…</span>:progress?<><ScanProgress progress={progress}/>
           {ticket&&<button className={control} onClick={()=>void cancel()}>Cancel</button>}
@@ -892,7 +895,8 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       </div>}
       {correction && <ScreenplayEdit names={choices} target={correction} asset={asset} version={version} segments={segments} tc={tc}
         close={notice=>{setCorrection(null);if(notice)setMessage(notice)}} />}
-    {advanced==='references'?<StudioReview key={user} project={project} asset={asset} version={version} revision={revision}
+    {advanced==='check'&&user?<SavedCutCheck key={archiveId} owner={user} project={project} asset={asset} version={version}/>
+    :advanced==='references'?<StudioReview key={user} project={project} asset={asset} version={version} revision={revision}
       segments={segments} tc={tc} audition={audition} canSave={canSave} approve={approve} scenes={context} loadingSheet={loadingSheet} />
     :advanced==='manual'?<div className="mx-auto flex w-full max-w-md flex-col gap-4 overflow-y-auto px-4 py-6">
       <strong className="text-sm text-text-primary">Manual scan and import</strong>

@@ -1,4 +1,5 @@
 'use client'
+import { workspaceEnabled } from '@/lib/workspace-mode'
 import * as React from 'react'
 import {groupEvidence,makePlan,previousExamples,refreshMatches,type Learned} from '@/lib/cast-learning'
 import type {CastLink} from '@/lib/character-archive'
@@ -16,7 +17,7 @@ export function useCastLearning({owner,project,archiveId,lab,connection,stored,h
   const [state,set]=React.useState<State>()
   const report=lab?.report,labels=lab?.labels,stamp=lab?.archive?.savedAt
   const ready=enabled&&owner&&lab?.archive&&history&&stored&&report&&labels&&
-    process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'
+    workspaceEnabled()
   // Project sync rehydrates equivalent link arrays. Don't send a new request
   // for a sync receipt or every time the playhead moves.
   const inputs=React.useMemo(()=>JSON.stringify([stored?.map(({kind,id,name,paused})=>({kind,id,name,paused})),excluded??[]]),[stored,excluded])

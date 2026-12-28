@@ -1,5 +1,6 @@
 'use client'
 
+import { workspaceEnabled } from '@/lib/workspace-mode'
 import { approveSpeakers } from '@/lib/workspace-speakers'
 import { SpeakerTools } from './face-assignment'
 import { CharacterLab } from './character-lab'
@@ -407,7 +408,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
     setBusy(true)
     setError(null)
     try {
-      const queued = process.env.NEXT_PUBLIC_BASE_PATH === '/workspace-preview'
+      const queued = workspaceEnabled()
         ? await api.post<Transcript>('/workspace-transcription', { asset:assetId, version:versionId, language, fresh })
         : await api.post<Transcript>(key, { language, fresh })
       await mutate(queued, { revalidate: false })
@@ -626,7 +627,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
   const labAvailable = canBrowseCast && status === 'ready' && segments.length > 0
   const canRead = !!(projectId && canRequest && status==='ready' && segments.length)
   const reading = canRead && screenplay
-  const savedCast = !labAvailable && canBrowseCast && process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'
+  const savedCast = !labAvailable && canBrowseCast && workspaceEnabled()
   if(savedCast && labOpen && audition && projectId){
     return <CharacterLab key={key+'-archive'} archiveOnly speakers={data?.speakers} excluded={data?.excluded_speakers} audition={audition} revision="" segments={[]}
       project={projectId} asset={assetId} version={versionId} close={()=>setLabOpen(null)}
@@ -650,7 +651,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
           The transcription worker could not open this cut’s audio. A saved Character Lab scan can still be used on the device that ran it.
         </p>}
         {browseSaved}
-        {!keyboard && canRequest && process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&(
+        {!keyboard && canRequest && workspaceEnabled()&&(
           <div className="flex items-center gap-1 text-xs text-text-secondary">
             Open full Transcript for saved faces and voices <OpenWorkspaceButton tool="transcript" />
           </div>
@@ -694,7 +695,7 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
         canSave={data?.speaker_review_guard === true} project={projectId} asset={assetId} version={versionId} segments={segments}
         close={() => {setScreenplay(false);setLabOpen(null)}}
         speakers={data?.speakers} excluded={data?.excluded_speakers}
-        approveBatch={process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'?async assignments=>{
+        approveBatch={workspaceEnabled()?async assignments=>{
           if(!data?.updated_at)throw Error('Reload the transcript before approving.')
           try {
             const saved=await approveSpeakers(assetId,versionId,data.updated_at,segments.length,assignments)

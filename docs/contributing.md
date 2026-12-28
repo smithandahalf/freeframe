@@ -6,6 +6,15 @@ Thanks for your interest in contributing! This guide will help you get set up fo
 
 ## Development Setup
 
+### Workspace interface
+
+Build new Review and editorial features in the shared Workspace components.
+Use `workspaceEnabled()` for rollout-dependent features and `workspaceService()`
+for their private routes. Keep diagnostic controls preview-only. Verify both the
+prefixed and opt-in root builds against disposable projects. Include the tested
+commit and reproduction steps in the independent review. See the
+[Workspace rollout guide](workspace-rollout.md) for service and data dependencies.
+
 ### Prerequisites
 
 - [Docker](https://docs.docker.com/get-docker/) and Docker Compose
