@@ -424,13 +424,16 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     // shows the wait, never another shot's frame.
     let asked = 0
     let askedAt = 0
+    let retriedZero = false
+    const webkitInline = inlineShotClock(!!stage, isWebKitOnly(), v.dataset.engine)
     let perhapsSince = 0
     const look = (drawn: boolean) => {
-      const is = firstFrame(v, { target, f, reported: reported.current, asked })
+      const is = firstFrame(v, { target, f, reported: reported.current, asked, retriedZero })
       if (is === 'yes') return go()
       if (is === 'wrong' && asked < 3 && performance.now() - askedAt > 250) {
         // Asked for again, 0.1 ms on: the same frame, but Chrome skips a seek
         // to the time it's already at.
+        retriedZero = webkitInline && reported.current === 0
         asked++
         askedAt = performance.now()
         reported.current = null
