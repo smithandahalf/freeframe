@@ -566,23 +566,21 @@ export function useVideoPlayer(
       })
     } else if (native) {
       video.dataset.engine = 'native'
-      // Its first jump after playing isn't drawn until it's asked again (fork).
-      const stopRedrawing = redrawSeeks(video)
-      const stopNative = startNative(video, src)
-      disposeNative = () => {
-        stopRedrawing()
-        stopNative()
-      }
+      disposeNative = startNative(video, src)
     } else {
       // Direct URL (mp4, mp3, etc.)
       video.dataset.engine = 'file'
       video.src = src
     }
+    // Safari's own player: its first jump after playing isn't drawn until it's
+    // asked again (fork).
+    const stopRedrawing = video.dataset.engine === 'native' ? redrawSeeks(video) : null
 
     return () => {
       // The element outlives this source, so a retry armed for it must not.
       cancelPlayRetry()
       stopKeeping()
+      stopRedrawing?.()
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('timeupdate', onTimeUpdate)
       video.removeEventListener('play', onPlay)
