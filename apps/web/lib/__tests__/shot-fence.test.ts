@@ -35,12 +35,10 @@ function setup() {
   return { film, hls, source, video, detach, fence: shotFence(video)! }
 }
 
-describe('nothing after the shot (Chrome)', () => {
+describe('nothing after the shot', () => {
   const real = ['currentTime', 'duration', 'ended'].map((n) => [n, Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, n)!] as const)
   let film: { length: number; at: number; state: string }
   beforeEach(() => {
-    // (jsdom's own reads as Safari's engine, which has its own way.)
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36')
     Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { configurable: true, get: () => film.at, set: (t: number) => { film.at = Math.min(t, film.length) } })
     Object.defineProperty(HTMLMediaElement.prototype, 'duration', { configurable: true, get: () => film.length })
     Object.defineProperty(HTMLMediaElement.prototype, 'ended', { configurable: true, get: () => film.at >= film.length })
@@ -88,6 +86,19 @@ describe('nothing after the shot (Chrome)', () => {
     expect(video.seeking).toBe(true)
     await settle()
     expect(f.at).toBe(15)
+  })
+
+  it("the element's own way of being sought (lib/keep-seeks) is used, and put back", async () => {
+    const { video, fence } = make()
+    const asked: number[] = []
+    const own = { configurable: true, get: () => film.at, set: (t: number) => { asked.push(t); film.at = t } }
+    Object.defineProperty(video, 'currentTime', own)
+    await fence.close(8, 7.98, () => {})
+    video.currentTime = 6
+    video.currentTime = 15
+    await settle()
+    expect(asked).toEqual([6, 15])
+    expect(Object.getOwnPropertyDescriptor(video, 'currentTime')!.set).toBe(own.set)
   })
 
   it('a player handed on, attached already, is still known', async () => {

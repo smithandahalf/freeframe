@@ -1,6 +1,5 @@
 import type Hls from 'hls.js'
 import type { Events } from 'hls.js'
-import { isWebKitOnly } from '@/lib/hls-bandwidth'
 
 /**
  * Nothing after the shot (fork, #440).
@@ -20,8 +19,10 @@ import { isWebKitOnly } from '@/lib/hls-bandwidth'
  * A seek past the shot opens the stream first and is made as soon as it is, a
  * few milliseconds later; it reads as made at once.
  *
- * With hls.js in Chrome's engine. Not in WebKit, whose way of ending a shot is
- * its own (lib/quick-look-seek).
+ * With hls.js, in Chrome's engine and Safari's (the Mac app). There, on a Mac,
+ * 51 of 60 shots paused on the frame before the last until a seek had landed,
+ * and with the page held up at the end 56 of 60 ran on into the next shot; with
+ * this none did either. Not with Safari's own player, which has no such buffer.
  */
 export interface ShotFence {
   /** Nothing from `end` on, s; `rest` is where it stands once there. False if it can't be done now. */
@@ -50,11 +51,11 @@ const TAIL = 0.1
 
 const property = (name: 'currentTime' | 'duration' | 'seeking' | 'ended') => Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, name)
 
-/** A trial in Safari's engine, asked for by hand (the tests, the preview). */
-function tried(): boolean {
+/** The tests and the preview can leave it out, to compare. */
+function off(): boolean {
   if (process.env.NEXT_PUBLIC_PLAYER_HARNESS !== '1' && process.env.NEXT_PUBLIC_PLAYBACK_DIAGNOSTICS !== '1') return false
   try {
-    return window.localStorage.getItem('ff-fence') === 'webkit'
+    return window.localStorage.getItem('ff-fence') === 'off'
   } catch {
     return false
   }
@@ -65,7 +66,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   const length = property('duration')
   const moving = property('seeking')
   const finished = property('ended')
-  if ((isWebKitOnly() && !tried()) || !time?.get || !time.set || !length?.get || !moving?.get || !finished?.get) return () => {}
+  if (off() || !time?.get || !time.set || !length?.get || !moving?.get || !finished?.get) return () => {}
   const now = () => time.get!.call(video) as number
   const move = (t: number) => time.set!.call(video, t)
 
