@@ -1,5 +1,6 @@
 <!doctype html><body style="margin:0;background:#222"><div id=s></div><script src="hls.js"></script><script>
 const say = (x) => { console.log(x); try { webkit.messageHandlers.log.postMessage(x) } catch {} }
+window.onerror = (m) => say('ERROR ' + m); window.onunhandledrejection = (e) => say('ERROR ' + e.reason)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const raf = () => new Promise(requestAnimationFrame)
 const c = document.createElement('canvas'); c.width = 384; c.height = 64

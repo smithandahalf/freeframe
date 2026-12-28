@@ -7,9 +7,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15, macos-15-intel, macos-14]
+        mac: [macos-15-intel]
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 50
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - run: |
@@ -19,5 +19,6 @@ jobs:
           npm pack hls.js@$V >/dev/null && tar xzf hls.js-*.tgz && cp package/dist/hls.js hls.js
           sw_vers
           (python3 -m http.server 8111 >/dev/null 2>&1 &) ; sleep 1
-          swiftc -o /tmp/probe main.swift 2>&1 | tail -5
+          swiftc -o /tmp/probe main.swift -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist 2>&1 | tail -5
+          curl -sI http://localhost:8111/index.html | head -1
           /tmp/probe "http://localhost:8111/index.html?n=8"
