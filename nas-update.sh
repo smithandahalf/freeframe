@@ -96,9 +96,18 @@ say "Checking out $BRANCH"
 git checkout -q -B "$BRANCH" "$REMOTE/$BRANCH"
 git log --oneline -1
 
+# The Live Room on the Intel iGPU, where this machine has one. Anything that
+# goes wrong leaves it out, and the Live Room as it was (software).
+LIVE_GPU_FILE=""
+if [ -n "$LIVE_FILE" ] && [ -f docker-compose.live-gpu.yml ] && [ -e /dev/dri/renderD128 ] \
+  && ! grep -qE '^LIVE_GPU=(off|false|0|no)$' .env.prod; then
+  say "Live Room: the Intel graphics driver"
+  if bash deploy/live-gpu-image.sh "${DOCKER[@]}"; then LIVE_GPU_FILE=docker-compose.live-gpu.yml; fi
+fi
+
 # The compose files, chosen after the checkout: an optional file that this
 # update brings (e.g. docker-compose.sfx.yml) is then already here.
-for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml; do
+for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $LIVE_GPU_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml; do
   if [ -f "$f" ]; then
     COMPOSE+=(-f "$f")
   elif [ "$f" = docker-compose.yml ]; then
