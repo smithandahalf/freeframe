@@ -572,7 +572,7 @@ for (const key of ['24', '23976', '25']) {
 async function playShot(page: Page, r: Rate, a: number, b: number, opts: { clicks?: boolean; hiccupAt?: number } = {}) {
   const got = await page.evaluate(
     ({ a, b, num, den, clicks, hiccupAt }) =>
-      new Promise<{ frames: number[]; restTime: number; paused: boolean; events: string[]; before: number; playing: boolean }>((resolve) => {
+      new Promise<{ frames: number[]; restTime: number; paused: boolean; events: string[]; before: number; playing: boolean; atPlay: number | null }>((resolve) => {
         const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
         const events: string[] = []
         const t0 = performance.now()
@@ -597,6 +597,14 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         // from outside, a player that was playing had moved on by the click.
         const before = read()
         const playing = !v.paused
+        // The picture as it starts to play. Safari's engine doesn't report one
+        // it drew while paused, so the frames reported can't say whether the
+        // shot's first was on screen: this does.
+        let atPlay: number | null = null
+        const onPlay = () => {
+          atPlay ??= read()
+        }
+        v.addEventListener('play', onPlay)
         let done = false
         const onFrame = () => {
           if (done) return
@@ -628,12 +636,15 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
           }, hiccupAt)
         }
         const wait = () => {
-          const settled = v.paused && !v.seeking && performance.now() - started > 300
+          // Over only once it has played (one frame doesn't): its first picture
+          // can take longer to come than this waits.
+          const settled = v.paused && !v.seeking && performance.now() - started > 300 && (atPlay !== null || b - a <= 1)
           if (settled || performance.now() - started > 15000) {
             setTimeout(() => {
               done = true
               for (const k of kinds) v.removeEventListener(k, note)
-              resolve({ frames, restTime: v.currentTime, paused: v.paused, events, before, playing })
+              v.removeEventListener('play', onPlay)
+              resolve({ frames, restTime: v.currentTime, paused: v.paused, events, before, playing, atPlay })
             }, 250)
             return
           }
@@ -662,11 +673,12 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
   return { ...got, frames: frames.length ? frames : [rest], rest }
 }
 
-function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restTime: number; paused: boolean; events: string[] }, wrong: string[], label: string) {
+function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest: number; restTime: number; paused: boolean; events: string[]; atPlay: number | null }, wrong: string[], label: string) {
   const before = wrong.length
   const seen = got.frames.filter((f, i) => i === 0 || f !== got.frames[i - 1])
   const outside = seen.filter((f) => f < a || f >= b)
-  if (seen[0] !== a) wrong.push(`${label}: first frame presented ${seen[0]}, want ${a}`)
+  // Its first frame is reported, or was on screen as it began to play.
+  if (seen[0] !== a && got.atPlay !== a) wrong.push(`${label}: first frame presented ${seen[0]}, on screen as it began ${got.atPlay}, want ${a}`)
   if (outside.length) wrong.push(`${label}: showed frames outside [${a}, ${b - 1}]: ${outside.join(',')}`)
   if (got.rest !== b - 1) wrong.push(`${label}: rests on ${got.rest}, want ${b - 1}`)
   if (Math.floor((got.restTime * r.num) / r.den + 1e-6) !== b - 1) wrong.push(`${label}: rests at time ${got.restTime.toFixed(4)}, not in frame ${b - 1}`)
