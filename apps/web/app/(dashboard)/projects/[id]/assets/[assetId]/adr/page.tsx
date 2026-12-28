@@ -5,6 +5,7 @@
  * the bar), add it, then fill in who says it and why. Rows pick, highlight
  * and preview like the other trackers (click, ↑/↓, Space).
  */
+import { TrackerRows } from '@/components/editorial/tracker-rows'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { entryTime, nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { InfoTip } from '@/components/ui/info-tip'
@@ -342,7 +343,10 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                   </td>
                 </tr>
               )}
-              {lines.map((x, i) => {
+              <TrackerRows rows={lines} list={lineList} selector="tr[data-adr-row]" estimate={58}
+                pinned={x => x.id === picked || liveLines.split(' ').includes(x.id)}
+                anchor={(x, _, height) => <tr key={x.id} data-adr-row={x.id} data-collab-row={x.id} aria-hidden="true" style={{ height }}><td className="p-0" /></tr>}>
+                  {(x, i) => {
                 const st = STATUS_LABEL[x.status] ?? STATUS_LABEL.to_record
                 return (
                   <tr
@@ -482,7 +486,8 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
                     </td>
                   </tr>
                 )
-              })}
+              }}
+              </TrackerRows>
             </tbody>
           </table>
           <BackToPlayhead listRef={lineList} selector={liveLines ? '[data-adr-row="' + CSS.escape(liveLines.split(' ')[0]) + '"]' : null} />
