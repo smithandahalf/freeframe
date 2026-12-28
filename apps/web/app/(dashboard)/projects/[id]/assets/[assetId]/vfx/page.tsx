@@ -36,6 +36,7 @@ import { AvidMarkersButton } from '@/components/editorial/avid-markers-button'
 import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
+import { shotStartup, type ShotStartup } from '@/lib/shot-startup'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { frameToSeconds, recordClock, recordFrameAt, timecode, reelTimecode } from '@/lib/cue-sheet'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
@@ -144,12 +145,18 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
   // Merely following a shot, including a link from Review, never starts it.
   const [selection, setSelection] = React.useState<{ key: string; version: string | undefined; serial: number } | null>(null)
   const serial = React.useRef(0)
+  const [startup, setStartup] = React.useState<{ mini?: ShotStartup; quick?: ShotStartup }>({})
+  const showQuick = (i: number) => {
+    const quick = shotStartup()
+    setStartup(old => ({ ...old, quick }))
+    setPreview(i)
+  }
   const openPreview = (i: number, from?: Element | null) => {
     keepPlayhead()
     monitor.current?.video()?.pause()
     setSelection(null)
     setPreviewOrigin(originOf(from ?? document.querySelector(`[data-shot-row="${i}"]`)))
-    setPreview(i)
+    showQuick(i)
   }
   const [error, setError] = React.useState<string | null>(null)
   const [pullsOpen, setPullsOpen] = React.useState(false)
@@ -340,10 +347,12 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     setSelection(null)
     setPicked(null)
   }
-  const selectShot = (row: VfxShot, reveal = false) => {
+  const selectShot = (row: VfxShot, reveal = false, clicked?: number) => {
     keepPlayhead()
     const i = shots.findIndex(s => s.key === row.key)
     if (!imp || i < 0) return
+    const mini = shotStartup(clicked)
+    setStartup(old => ({ ...old, mini }))
     setPicked(row.key)
     setSelection({key:row.key, version:mediaVersion, serial:++serial.current})
     // Reveal in the table only. scrollIntoView also pans the outer page
@@ -366,11 +375,11 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
     if (pending.current && (reviewing !== null || !shots.some(s => s.key === pending.current?.key))) keepPlayhead()
   })
   // Preserve double-click to expand without starting two players.
-  const playToSoon = (row: VfxShot) => {
+  const playToSoon = (row: VfxShot, clicked: number) => {
     keepPlayhead()
     monitor.current?.video()?.pause()
     pending.current = row
-    playTimer.current = window.setTimeout(() => selectShot(row), 280)
+    playTimer.current = window.setTimeout(() => selectShot(row, false, clicked), 280)
   }
   const goEdge = (last: boolean) => {
     const player = monitor.current
@@ -648,7 +657,9 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             </ToolbarMenu>
           )}
           <div className="ff-tool-actions ml-auto">
-            <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.</InfoTip>
+            <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.
+              <OpeningTimes {...startup} />
+            </InfoTip>
             {imp && (
               <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
                 {(role === 'owner' || role === 'editor') && (
@@ -719,6 +730,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           }}
           picked={picked ?? shots[liveIndex ?? -1]?.key ?? null}
           shotMode={inline && selection && imp ? {
+            startup: startup.mini,
             assetId: mediaAsset, versionId: mediaVersion,
             shot: {
               key: inline.key + ':' + selection.serial,
@@ -832,7 +844,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                       const t = e.target as HTMLElement
                       if (t.closest('button, a, input, textarea, select, [contenteditable], [role="combobox"], [role="separator"]')) return
                       ;(document.activeElement as HTMLElement | null)?.blur?.()
-                      if (e.detail <= 1) playToSoon(s)
+                      if (e.detail <= 1) playToSoon(s, e.timeStamp)
                       else keepPlayhead()
                     }}
                     onDoubleClick={(e) => {
@@ -885,6 +897,7 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
       </div>
       {previewShot && imp && (
         <ShotPreview
+          startup={startup.quick}
           assetId={mediaAsset}
           versionId={mediaVersion}
           shot={{
@@ -903,8 +916,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
           handles={shotFrames(previewShot, defaultHandles).handles}
           recordIn={previewShot.record_in}
           onOffset={canEdit ? (n) => void saveOffset(n) : undefined}
-          onPrev={preview! > 0 ? () => setPreview(preview! - 1) : undefined}
-          onNext={preview! < shots.length - 1 ? () => setPreview(preview! + 1) : undefined}
+          onPrev={preview! > 0 ? () => showQuick(preview! - 1) : undefined}
+          onNext={preview! < shots.length - 1 ? () => showQuick(preview! + 1) : undefined}
           onClose={() => {
             if (preview !== null && shots[preview]) setPicked(shots[preview].key)
             setPreview(null)
@@ -1138,4 +1151,14 @@ function Field({
       className="w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-sm text-text-primary outline-none hover:border-border focus:border-accent focus:bg-bg-secondary"
     />
   )
+}
+
+
+function OpeningTimes({ mini, quick }: { mini?: ShotStartup; quick?: ShotStartup }) {
+  if (!mini && !quick) return null
+  return <div className="mt-2 space-y-1 border-t border-border pt-2 tabular-nums">
+    <strong>Last shot load</strong>
+    {mini && <p>Mini-player · {mini.summary()}</p>}
+    {quick && <p>Quick Look · {quick.summary()}</p>}
+  </div>
 }

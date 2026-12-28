@@ -4,7 +4,7 @@
  *  it scrolls into view. */
 import * as React from 'react'
 import useSWR from 'swr'
-import { api } from '@/lib/api'
+import { requestThumbnail } from '@/lib/shot-thumbnails'
 import { cn } from '@/lib/utils'
 
 export function VfxThumb({
@@ -25,18 +25,28 @@ export function VfxThumb({
     const el = ref.current
     if (!el || typeof IntersectionObserver === 'undefined') return
     const io = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) {
-        setVisible(true)
-        io.disconnect()
-      }
-    }, { rootMargin: '200px' })
+      if (entries.length) setVisible(entries[entries.length - 1].isIntersecting)
+    }, { rootMargin: '80px' })
     io.observe(el)
     return () => io.disconnect()
   }, [])
   const key = visible && versionId ? `/assets/${assetId}/versions/${versionId}/frame?t=${seconds.toFixed(1)}` : null
-  const { data, mutate } = useSWR<{ url: string }>(key, (k: string) => api.get<{ url: string }>(k), { revalidateOnFocus: false })
-  // A frame the server has since cleared away (fork): ask for it again, once.
-  const [retried, setRetried] = React.useState(false)
+  const { data, mutate } = useSWR<{ url: string }>(key, null, { keepPreviousData: false })
+  const retried = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    if (!key || data?.url) return
+    let timer: ReturnType<typeof setTimeout>
+    let cancel: (() => void) | undefined
+    const load = (first: boolean) => {
+      cancel = requestThumbnail(key, url => {
+        if (url) void mutate({ url }, { revalidate: false })
+        else if (first) timer = setTimeout(() => load(false), 1500)
+      })
+    }
+    // Do not extract rows that only flash by during scrolling.
+    timer = setTimeout(() => load(true), 100)
+    return () => { clearTimeout(timer); cancel?.() }
+  }, [key, data?.url, mutate])
   return (
     <div ref={ref} className={cn('relative overflow-hidden rounded-md bg-black/40', className)}>
       {data?.url ? (
@@ -49,10 +59,11 @@ export function VfxThumb({
           alt=""
           className="absolute inset-0 h-full w-full object-cover"
           loading="lazy"
+          fetchPriority="low"
           onError={() => {
-            if (retried) return
-            setRetried(true)
-            void mutate()
+            if (!key || retried.current === key) return
+            retried.current = key
+            void mutate(undefined, { revalidate: false })
           }}
         />
       ) : null}

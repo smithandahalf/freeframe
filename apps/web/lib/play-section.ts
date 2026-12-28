@@ -99,6 +99,9 @@ export function playSection(
     seal = null
   }
   const webkit = isWebKitOnly()
+  // A reused WebKit MediaSource can report mediaTime=0 throughout a
+  // nonzero shot. The element clock still advances on the correct frames.
+  const webkitHls = exact && webkit && v.dataset?.engine === 'hlsjs'
   let stopTimer: ReturnType<typeof setTimeout> | undefined
   let pace: ReturnType<typeof watchPace> | null = null
   let finished = false
@@ -185,13 +188,17 @@ export function playSection(
       return
     }
     lastFrameAt = performance.now()
-    const shown = presentedFrame(clock(meta.mediaTime))
     // Nothing to decide: it can't run on. (And on a stream handed from one
     // tool to another Safari's engine can report every frame at 0.)
     if (seal?.on()) {
       handle = requestFrame(v, onFrame)
       return
     }
+    // A bogus zero used to look like a seek back by hand, cancelling
+    // both end watches and letting playback run past the out point.
+    const shown = webkitHls && meta.mediaTime === 0
+      ? frameOf(v.currentTime)
+      : presentedFrame(clock(meta.mediaTime))
     // Seeked away by hand: leave it be.
     if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
     if (prev !== null && shown > prev) {
@@ -332,12 +339,14 @@ export function playSection(
   let seeked = false // a seek of this section's (or its clicks') finished
   let last: number | null = null
   let quiet = 0
+  let zeroReports = 0
   const firstOk = (mediaTime: number) => !exact || presentedFrame(mediaTime) === 0
   const watchFirst = () => {
     if (!frames) return
     handle = requestFrame(v, (_now, meta) => {
       handle = null
       if (ended || playing) return
+      if (webkitHls) zeroReports = meta.mediaTime === 0 ? zeroReports + 1 : 0
       last = meta.mediaTime
       if (seekDone && !v.seeking && firstOk(meta.mediaTime)) return go()
       if (seekDone && !v.seeking && !exact) return go()
@@ -361,8 +370,15 @@ export function playSection(
     // older picture's late, and what it last reported mustn't hold playback
     // for good: with the data there, half a second and it plays.
     if (exact && webkit) {
-      const there = [...Array(v.buffered.length).keys()].some((i) => v.buffered.start(i) <= v.currentTime && v.currentTime < v.buffered.end(i))
-      if (!there || (last !== null && !firstOk(last) && quiet < 30)) {
+      const buffered = (time: number) => [...Array(v.buffered.length).keys()].some((i) => v.buffered.start(i) <= time && time < v.buffered.end(i))
+      const there = buffered(v.currentTime)
+      // As in the VFX monitor, a repeated zero isn't proof of a match.
+      // Require a settled seek with the target buffered and allow time
+      // for the display to update. Keep the longer wait for other reports.
+      const repeatedZero = zeroReports >= 2 && last === 0 && !firstOk(0)
+      const settle = repeatedZero ? Math.min(30, Math.ceil(170 / half)) : 30
+      if (!there || (repeatedZero && (v.readyState < 2 || !buffered(first))) ||
+          (last !== null && !firstOk(last) && quiet < settle)) {
         timer = setTimeout(waitQuiet, half)
         return
       }

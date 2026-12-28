@@ -34,7 +34,6 @@ export function usePlayheadRows({
   monitor?: React.RefObject<{ video: () => HTMLVideoElement | null } | null>
   rowSelector: (index: number) => string
 }): { live: number[]; at: number | null; selector: string | null; first: number | null } {
-  const t = useRememberedSeconds(playKey)
   // A longplay arriving from another workspace can cross an entire short
   // shot between playhead saves. Read the clock without rendering each frame.
   const [liveTime, setLiveTime] = React.useState<{ key: string | null; time: number } | null>(null)
@@ -64,7 +63,11 @@ export function usePlayheadRows({
     tick()
     return () => cancelAnimationFrame(raf)
   }, [monitor, boundaries, playKey])
-  const seconds = monitor && liveTime && liveTime.key === playKey ? liveTime.time : t
+  // Once the monitor reports crossings, subscribing to its saved time as
+  // well redraws the entire table even when no row has changed.
+  const observed = monitor && liveTime?.key === playKey ? liveTime.time : null
+  const saved = useRememberedSeconds(observed === null ? playKey : null)
+  const seconds = observed ?? saved
   const at = seconds === null ? null : frameAt(seconds)
   const live = at === null ? [] : activeRows(rows, at)
   // If a second shot begins inside a longer one, reveal that new row too.

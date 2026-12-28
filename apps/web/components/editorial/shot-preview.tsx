@@ -22,6 +22,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import type { ShotStartup } from '@/lib/shot-startup'
 import { useQuickLookPref, useQuickLookSource } from '@/lib/quick-look-quality'
 import { QualityPicker } from '@/components/editorial/quality-picker'
 import { useScrub } from '@/hooks/use-scrub'
@@ -52,6 +53,7 @@ export interface PreviewShot {
 }
 
 export type ShotPreviewProps = {
+  startup?: ShotStartup
   assetId: string
   versionId: string | undefined
   shot: PreviewShot
@@ -334,9 +336,11 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
    * Now it goes there paused, uncovers once that frame is on screen, and only
    * then plays.
    */
+  const startup = options.startup
   const begin = React.useCallback(() => {
     const v = videoRef.current
     if (!v) return
+    startup?.seek()
     // Opened already, waiting for the film's first bytes: a pause pressed
     // since still holds.
     if (!opening.current) thenPlay.current = true
@@ -373,6 +377,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     let raf = 0
     let refreshes = 0
     const go = () => {
+      startup?.shown()
       cancelStart.current()
       cover(false)
       lastFrameRef.current = performance.now()
@@ -425,13 +430,16 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     // shows the wait, never another shot's frame.
     let asked = 0
     let askedAt = 0
+    let retriedZero = false
+    const webkitInline = inlineShotClock(!!stage, isWebKitOnly(), v.dataset.engine)
     let perhapsSince = 0
     const look = (drawn: boolean) => {
-      const is = firstFrame(v, { target, f, reported: reported.current, asked })
+      const is = firstFrame(v, { target, f, reported: reported.current, asked, retriedZero })
       if (is === 'yes') return go()
       if (is === 'wrong' && asked < 3 && performance.now() - askedAt > 250) {
         // Asked for again, 0.1 ms on: the same frame, but Chrome skips a seek
         // to the time it's already at.
+        retriedZero = webkitInline && reported.current === 0
         asked++
         askedAt = performance.now()
         reported.current = null
@@ -472,7 +480,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       v.removeEventListener('canplay', again)
       cancelStart.current = () => {}
     }
-  }, [videoRef, cover, interrupt, stage])
+  }, [videoRef, cover, interrupt, stage, startup])
   const playOut = (v: HTMLVideoElement) => {
     const f = 1 / (fpsRef.current || 24)
     const to = shotRef.current.end + padRef.current

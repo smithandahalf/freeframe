@@ -3,6 +3,7 @@
 import Hls, { type Level } from 'hls.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
+import { rememberMonitorMaster } from '@/lib/monitor-master'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
 import { trackMedia, releaseMedia, takeMedia } from '@/lib/workspace-transfer'
 import { frameClock } from '@/lib/frame-time'
@@ -338,6 +339,7 @@ export function useVideoPlayer(
         if (disposed) return
         // One rung given: nothing to choose from, and not Auto's to remember.
         state.variants = given ? [] : parseMaster(text, master)
+        if (!given && state.variants.length) rememberMonitorMaster(master, text)
         if (direct && !started) {
           const playlist = openingMaster(text, master, startAt, height)
           if (playlist) {
