@@ -431,16 +431,17 @@ export function makeRelay(env: RelayEnv) {
       if (waiting) go(1, at)
     },
     /** Stopped, and settled: one is put where it has to be to start with the
-     *  leader (the second to start comes a beat after the first). */
-    cue: (at: number) => {
+     *  leader (the second to start comes a beat after the first). Or, on the way
+     *  up to the leader's frame `up`, the one that goes with it there. */
+    cue: (at: number, up?: number) => {
       const L = env.leader()
       if (on || !L || videos().length < 2) return
       decks = videos().map(fresh)
       onBeat = L.video.currentTime
       cued = L.video.currentTime
       const fL = env.leadAt(cued)
-      const s = coming(fL)[0]
-      if (s && s.a <= fL) give(1, s, at, true)
+      const s = coming(up ?? fL)[0]
+      if (s && s.a <= (up ?? fL)) give(1, s, at, true)
     },
     /** Still playing, and soon to start again from `from`, the leader's time:
      *  the one that starts with it goes there now, if it and the pane's own
@@ -485,7 +486,7 @@ export function makeRelay(env: RelayEnv) {
         v.currentTime = env.time(hold + 0.5)
       }
     },
-    tick: (at: number, dt: number, sooner: number, until = Infinity) => {
+    tick: (at: number, dt: number, sooner: number, until = Infinity, up = -Infinity) => {
       const L = env.leader()
       if (!on || !L) return
       watchLead()
@@ -521,7 +522,8 @@ export function makeRelay(env: RelayEnv) {
         if (decks[front].step === 'run') drop(front)
       }
       const fL = env.leadAt(L.video.currentTime)
-      const next = coming(fL, until)
+      // (On the way up to a pair, nothing before it is seen.)
+      const next = coming(Math.max(fL, up), until)
       const here = next[0] && next[0].a <= fL ? next[0] : null
       if (!here) wantedSince = 0
       else if (!wantedSince && (still || decks[front]?.step === 'held')) wantedSince = at
@@ -632,9 +634,36 @@ export function makeRelay(env: RelayEnv) {
         }
       }
     },
-    /** How long the leader has been somewhere with a match, and nothing up, ms;
-     *  and whether that's for want of film. */
-    late: (at: number) => (wantedSince && !videos().every(ready2) ? at - wantedSince : 0),
+    /** How long the leader has been in a stretch with nothing of it up, ms. */
+    late: (at: number) => {
+      const L = env.leader()
+      if (!wantedSince || !L) return 0
+      const fL = env.leadAt(L.video.currentTime)
+      const s = coming(fL)[0]
+      // (At its very end the last picture is up already, and what's left of it
+      // isn't worth a wait.)
+      if (!s || s.a > fL || s.b - fL < Math.max(4, 0.15 * L.fps)) return 0
+      return Math.min(at - wantedSince, ((fL - s.a) / (L.fps * env.rate())) * 1000)
+    },
+    /** ...and whether one is on its way: going, and only to be made sure of. */
+    near: () => {
+      const L = env.leader()
+      const fL = L ? env.leadAt(L.video.currentTime) : 0
+      return decks.some((d) => d.step === 'run' && !!d.on && d.on.a <= fL && d.on.b > fL)
+    },
+    /** ...and right: it's shown as soon as its picture has come. */
+    sure: () => {
+      const L = env.leader()
+      const fL = L ? env.leadAt(L.video.currentTime) : 0
+      return decks.some((d) => d.step === 'run' && d.ok && !!d.on && d.on.a <= fL && d.on.b > fL && (!leadOf || (Number.isFinite(d.drawn) && agrees(d, d.on))))
+    },
+    /** From now on what's up is seen: a wait is counted from here, and the
+     *  stills are its own again. */
+    seen: (at: number) => {
+      if (wantedSince) wantedSince = at
+      const v = videos()[front]
+      if (!still && v && decks[front]?.step === 'run') take(v.currentTime, at)
+    },
     covered: () => still || front !== 0,
     /** Too many players for this machine to keep in step. */
     tired: () => watched > TIRED_MS && out > TIRED,
