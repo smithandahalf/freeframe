@@ -377,6 +377,19 @@ describe('players taking turns', () => {
     expect(w.lead.volume).toBe(1)
   })
 
+  it('by its own player alone, on a computer that starts it late: put right, not given up on', () => {
+    for (const safari of [true, false]) {
+      for (const fps of [24, 60000 / 1001]) {
+        const w = world(QUICK, { fps, spares: 0, safari, slow: 40 })
+        vi.advanceTimersByTime(800)
+        w.t.play()
+        const got = w.watch(40000)
+        expect(got.wrong).toEqual([])
+        expect(w.told.some((x) => /both stop on it/.test(x))).toBe(false)
+      }
+    }
+  })
+
   it('stopped on the way up to a pair: on the pair, both, with the sound as it was', () => {
     for (const ms of [100, 500, 900, 1300, 1700]) {
       const w = world(QUICK)
