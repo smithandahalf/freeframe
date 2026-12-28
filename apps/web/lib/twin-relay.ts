@@ -655,7 +655,7 @@ export function makeRelay(env: RelayEnv) {
     sure: () => {
       const L = env.leader()
       const fL = L ? env.leadAt(L.video.currentTime) : 0
-      return decks.some((d) => d.step === 'run' && d.ok && !!d.on && d.on.a <= fL && d.on.b > fL)
+      return decks.some((d) => d.step === 'run' && d.ok && !!d.on && d.on.a <= fL && d.on.b > fL && (!leadOf || (Number.isFinite(d.drawn) && agrees(d, d.on))))
     },
     /** From now on what's up is seen: a wait is counted from here, and the
      *  stills are its own again. */
