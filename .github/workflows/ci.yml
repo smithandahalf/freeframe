@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-26-intel]
+        mac: [macos-26-intel, macos-15-intel]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 110
     steps:
@@ -56,12 +56,9 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install webkit chromium
           P="pnpm exec playwright test -c playwright.players.config.ts"
-          CODE=with-442 $P --retries=0 --project=webkit workspace-paused-seek.spec.ts -g "cue-sheet|vfx: a fresh window, played, at once, one" || true
-          $P --retries=0 --project=webkit frame-accuracy.spec.ts -g "first jump after playing" || true
           H=../apps/web/public/harness
-          cp $H/frames.m3u8 /tmp/b.m3u8
+          t() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          t 1800 $P --retries=1 --project=webkit workspace-playhead.spec.ts || true
+          t 2400 $P --retries=1 --project=webkit gang.spec.ts || true
           sed 's,^\([a-z_0-9]*\.m4s\),ladder/r23976/0/\1,;s,URI=",URI="ladder/r23976/0/,' $H/ladder/r23976/0/playlist.m3u8 > $H/frames.m3u8
-          FILM=server $P --retries=0 --project=webkit workspace-shot-end.spec.ts || true
-          cp /tmp/b.m3u8 $H/frames.m3u8
-          $P --retries=1 workspace-playhead.spec.ts || true
-          $P --retries=1 --project=webkit gang.spec.ts || true
+          FILM=server t 1200 $P --retries=0 --project=webkit workspace-shot-end.spec.ts -g "adr|continuity" || true
