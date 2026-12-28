@@ -1,105 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { linksOf, makeLinks, match, type Link, type Which } from '../twin-links'
 import { makeTransport, type TwinState } from '../twin-transport'
-
-const beats = new Set<number>()
-/** A player as the engines behave: it takes a while to seek and to get going. */
-class Film {
-  currentSrc = 'film'
-  readyState = 4
-  error: { code: number } | null = null
-  ended = false
-  paused = true
-  private moving = false
-  duration: number
-  private speed = 1
-  get playbackRate() {
-    return this.speed
-  }
-  /** Chrome loses a moment at each change of speed. */
-  set playbackRate(r: number) {
-    this.run()
-    if (r !== this.speed && !this.paused) this.from = Math.max(this.from, performance.now() + this.turn)
-    this.speed = r
-  }
-  turn = 0
-  seeks = 0
-  plays = 0
-  /** Safari's engine: it starts on the beat of the sound output, s, and two
-   *  never on the same one. */
-  beat = 0
-  private go(from: number) {
-    if (!this.beat) return from
-    const g = this.beat * 1000
-    let n = Math.ceil(from / g - 1e-9)
-    if (beats.has(n)) n++
-    beats.add(n)
-    return n * g
-  }
-  /** ms from play() to moving, and to seek. */
-  lag = 250
-  hop = 120
-  /** ...and up to so much more, unevenly. */
-  uneven = 0
-  private t = 0
-  private at = 0
-  private from = 0
-  private land = 0
-  constructor(duration: number) {
-    this.duration = duration
-  }
-  private run() {
-    const now = performance.now()
-    if (this.moving && now >= this.land) this.moving = false
-    if (!this.paused && !this.moving && this.readyState >= 3) {
-      const start = Math.max(this.at, this.from)
-      if (now > start) {
-        this.t = Math.min(this.duration, this.t + ((now - start) / 1000) * this.playbackRate)
-        if (this.t >= this.duration) this.ended = this.paused = true
-      }
-    }
-    this.at = now
-  }
-  get seeking() {
-    this.run()
-    return this.moving
-  }
-  /** Safari's engine, as measured on the Mac Studio: for this long after
-   *  play(), ms, the clock reads a beat further on than it is. */
-  boast = 0
-  private told = 0
-  get currentTime() {
-    this.run()
-    const now = performance.now()
-    if (this.boast && !this.paused && now < this.told && now > this.from - this.beat * 1000) {
-      return this.t + (Math.min(now - this.from + this.beat * 1000, this.beat * 1000) / 1000) * this.speed
-    }
-    return this.t
-  }
-  set currentTime(t: number) {
-    this.run()
-    this.t = t
-    this.ended = false
-    this.moving = true
-    this.seeks++
-    this.land = performance.now() + this.hop + (this.uneven ? (this.seeks * 37) % this.uneven : 0)
-    this.from = this.paused ? this.land : this.go(this.land + this.lag)
-  }
-  play() {
-    this.run()
-    if (this.paused) {
-      this.plays++
-      this.told = performance.now() + this.boast
-      this.from = this.go(Math.max(performance.now(), this.land) + this.lag)
-    }
-    this.paused = false
-    return Promise.resolve()
-  }
-  pause() {
-    this.run()
-    this.paused = true
-  }
-}
+import { beats, Film } from './film'
 
 const FPS = 24
 /** Which picture each cut shows at a frame: what's on screen, to hold the two against each other. */
@@ -108,6 +10,9 @@ function world(links: Link[], opts: { fpsOld?: number; trims?: boolean } = {}) {
   const film = { old: new Film(60), new: new Film(60) }
   const covered: Record<Which, number | null> = { old: null, new: null }
   const taken: Record<Which, number> = { old: 0, new: 0 }
+  const kept: Record<Which, number | null> = { old: null, new: null }
+  /** Where a loop starts in the new cut, s. */
+  const loop: { from: number | null } = { from: null }
   let state: TwinState | null = null
   let muted: Record<Which, boolean> = { old: true, new: false }
   const fps = { old: fpsOld, new: FPS }
@@ -125,6 +30,13 @@ function world(links: Link[], opts: { fpsOld?: number; trims?: boolean } = {}) {
     },
     uncover: (w) => {
       covered[w] = null
+    },
+    loop: (w) => (w === 'new' ? loop.from : null),
+    keep: (w) => {
+      kept[w] = covered[w] ?? frame(w)
+    },
+    putKept: (w) => {
+      covered[w] = kept[w]
     },
     changed: (s) => {
       state = s
@@ -159,7 +71,7 @@ function world(links: Link[], opts: { fpsOld?: number; trims?: boolean } = {}) {
     }
     return { wrong, held, apart: apart / n }
   }
-  return { film, t, frame, seen, watch, covered, state: () => state!, mute: (m: Record<Which, boolean>) => (muted = m) }
+  return { film, t, frame, seen, watch, covered, loop, state: () => state!, mute: (m: Record<Which, boolean>) => (muted = m) }
 }
 
 const same = (nIn: number, nOut: number, oIn: number): Link => [nIn, nOut, oIn, oIn + nOut - nIn, 1]
@@ -738,6 +650,116 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
       ms(500)
       expect(w.frame('new') - w.frame('old')).toBe(600)
     }
+  })
+
+  for (const trims of [true, false]) {
+    for (const slow of ['old', 'new'] as const) {
+      it(`going round a loop, never one cut's start with the other's end (${slow} slower${trims ? '' : ", Safari's engine"})`, () => {
+        const w = world([same(0, 1440, 0)], { trims })
+        // (Slower than this, one never joins at all in Safari's engine, loop or not.)
+        const late = trims ? 400 : 200
+        w.film.old.hop = slow === 'old' ? late : 60
+        w.film.new.hop = slow === 'new' ? late : 60
+        // What's on screen: a player's last picture stays until its seek lands.
+        const drawn: Record<Which, number> = { old: 0, new: 0 }
+        const seen = () => {
+          for (const x of ['old', 'new'] as const) if (!w.film[x].seeking) drawn[x] = w.frame(x)
+          return { old: w.covered.old ?? drawn.old, new: w.covered.new ?? drawn.new }
+        }
+        w.t.put({ new: at(20) }, 'new')
+        w.watch(1500)
+        w.t.play()
+        w.watch(4500)
+        for (let turn = 0; turn < 3; turn++) {
+          const end = seen()
+          expect(end.new > 55 && end.old > 50).toBe(true)
+          const middle = (20 + end.new) / 2
+          w.t.again('new', at(20))
+          const pairs: string[] = []
+          for (let ms = 0; ms < 1000; ms += 16) {
+            vi.advanceTimersByTime(16)
+            const s = seen()
+            // Each on its own side of the turn.
+            if (s.new < middle !== s.old < middle) pairs.push(`${s.old}/${s.new} after ${ms} ms`)
+          }
+          expect(pairs).toEqual([])
+          expect(w.covered.new).toBe(null)
+          w.watch(3000)
+        }
+      })
+    }
+  }
+
+  for (const trims of [true, false]) {
+    for (const whence of ['its start', 'partway']) {
+      it(`one cut has run ahead as a loop goes round: that pair isn't held (from ${whence}${trims ? '' : ", Safari's engine"})`, () => {
+        const w = world([same(0, 1440, 0)], { trims })
+        w.film.old.hop = 200
+        w.film.new.hop = 60
+        const drawn: Record<Which, number> = { old: 0, new: 0 }
+        const seen = () => {
+          for (const x of ['old', 'new'] as const) if (!w.film[x].seeking) drawn[x] = w.frame(x)
+          return { old: w.covered.old ?? drawn.old, new: w.covered.new ?? drawn.new }
+        }
+        w.loop.from = at(20)
+        w.t.put({ new: at(whence === 'partway' ? 50 : 20) }, 'new')
+        w.watch(1500)
+        w.t.play()
+        w.watch(3000)
+        for (let turn = 0; turn < 3; turn++) {
+          // The machine was held up: the old cut is four frames on.
+          const [o, n] = [w.film.old, w.film.new]
+          const ahead = n.currentTime + 4 / FPS
+          Object.assign(o as unknown as { t: number }, { t: ahead })
+          expect(seen().old - seen().new).toBe(4)
+          w.t.again('new', at(20))
+          const pairs: string[] = []
+          while (w.covered.new !== null) {
+            const s = seen()
+            if (s.old !== s.new) pairs.push(`${s.old}/${s.new}`)
+            vi.advanceTimersByTime(16)
+          }
+          expect(pairs).toEqual([])
+          expect(w.frame('new')).toBe(20)
+          w.watch(3000)
+        }
+      })
+    }
+  }
+
+  it('a loop from the very edge of a frame: both on that frame, and neither moved twice', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.old.short = w.film.new.short = 2e-6
+    const edge = 20 / FPS
+    w.loop.from = edge
+    w.t.put({ new: at(20) }, 'new')
+    w.watch(1500)
+    w.t.play()
+    w.watch(2500)
+    const before = [w.film.old.seeks, w.film.new.seeks]
+    w.t.again('new', edge)
+    vi.advanceTimersByTime(140)
+    expect([w.frame('old'), w.frame('new')]).toEqual([20, 20])
+    w.watch(600)
+    expect([w.film.old.seeks - before[0], w.film.new.seeks - before[1]]).toEqual([1, 1])
+  })
+
+  it('paused as it goes round a loop: both change at once', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.old.hop = 400
+    w.t.put({ new: at(20) }, 'new')
+    w.watch(1500)
+    w.t.play()
+    w.watch(2500)
+    w.t.again('new', at(20))
+    vi.advanceTimersByTime(32)
+    w.t.pause()
+    for (let ms = 0; ms < 1500; ms += 16) {
+      vi.advanceTimersByTime(16)
+      expect(w.covered.old === null).toBe(w.covered.new === null)
+    }
+    expect([w.covered.old, w.covered.new]).toEqual([null, null])
+    expect(w.frame('new')).toBe(20)
   })
 
   it('looped back, and played again from further back: joined at once', () => {
