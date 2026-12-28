@@ -118,27 +118,35 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   // Some versions of WebKit report the requested clock time even while
   // displaying an earlier frame. Others drop an immediate second seek.
   // Give the decoder a chance to settle, then make one distinct request.
-  let retry: ReturnType<typeof setTimeout> | undefined
+  let retry: number | undefined
+  let restoreAt: number | null = null
   let retryAt = -1
   let retried = false
   let firstPaused = true
   const onPlay = () => { cancelRetry(); firstPaused = true }
-  const cancelRetry = () => { clearTimeout(retry); retry = undefined }
+  const cancelRetry = () => { if (retry !== undefined) cancelAnimationFrame(retry); retry = undefined; restoreAt = null }
   const retryAfterPaint = () => {
     if (retried || retry !== undefined || !v.paused || !silent) return false
     const at = v.currentTime
     retryAt = at
     const id = gen
-    retry = setTimeout(() => {
+    // Wait through a paint, even when the report arrived just before refresh.
+    retry = requestAnimationFrame(() => {
+      if (id !== gen || retry === undefined) return
+      retry = requestAnimationFrame(redraw)
+    })
+    function redraw() {
+      if (id !== gen || retry === undefined) return
       retry = undefined
-      if (detached || id !== gen || !v.paused || v.seeking || !same(v.currentTime, at)) return
+      if (detached || !v.paused || v.seeking || !same(v.currentTime, at)) return
       const next = correctedThisSeek ? target : target + REPRESENT_AFTER_WEBKIT
       if (!covers(v.buffered, next) || same(next, at)) return
+      if (!correctedThisSeek) restoreAt = next
       retried = correctedThisSeek = true
       stats.corrected++
       ownSeek = next
       v.currentTime = next
-    }, 125)
+    }
     return true
   }
 
@@ -184,7 +192,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     // A clock echo is ambiguous. Restrict this fallback to the first
     // paused jump on a source or after playing.
     if (!wrong && firstPaused && t > 0 && same(mediaTime, t)) retryAfterPaint()
-    if (v.paused && !wrong) firstPaused = false
+    if (v.paused && !wrong && retry === undefined && restoreAt === null) firstPaused = false
     opts.onResult?.({ target: t, presented: mediaTime, wrong, corrected: correctedThisSeek, gaveUp })
   }
 
@@ -258,6 +266,14 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
 
   const onSeeked = () => {
     if (v.seeking) return
+    // A clock echo needs a distinct decoder request. Return to the exact
+    // requested time as soon as that seek completes, before judging again.
+    if (restoreAt !== null && same(v.currentTime, restoreAt) && v.paused) {
+      restoreAt = null
+      ownSeek = target
+      v.currentTime = target
+      return
+    }
     awaiting = true
     missing = !covers(v.buffered, v.currentTime)
     quiet = 0

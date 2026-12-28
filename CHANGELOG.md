@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
 
 ### Fixed
+
+- Workspace on WebKit retries the latest paused jump after rapid scrubbing and restores the requested time after a clock-only frame report.
 - WebKit shot playback checks the end boundary at fractional frame rates and requests the final picture again if a paused shot reports an earlier frame.
 - In the workspace preview, VFX and Opticals use the same end-of-shot protection when opened from Music, ADR or Continuity. The mini-player holds the picture during the switch. Older streams with B-frames keep their previous stopping behavior.
 - A double-clicked shot (fork), in the VFX list, Cut List and Picture tabs: it plays into its last frame and stops there. In the Mac app and Safari it often stopped on the frame before for a moment, then showed the last; and if the computer froze as a shot ended it could run on into the next, in Chrome too. While it plays, the browser now has nothing after the shot to show. Videos made before 17 December 2026 can't be cut that way (their streams have B-frames): their shots stop as they used to, until they're processed again.

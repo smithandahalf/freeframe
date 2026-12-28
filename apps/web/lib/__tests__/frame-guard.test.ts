@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { attachFrameGuard, expectShotEnd, presentsWrongFrame, REPRESENT_AFTER, REPRESENT_AFTER_WEBKIT } from '@/lib/frame-guard'
 
 /**
@@ -246,55 +246,69 @@ describe('attachFrameGuard', () => {
     beforeEach(() => browser(SAFARI))
 
     it('returns to the original time once if an immediate correction still showed the old frame', () => {
-      vi.useFakeTimers()
-      try {
-        const { v, g } = setup()
-        v.ranges = [[0, 4]]
-        v.present = () => 0
-        v.currentTime = mid(60)
-        v.finishSeek()
-        v.finishSeek()
-        vi.advanceTimersByTime(130)
-        v.finishSeek()
-        vi.advanceTimersByTime(500)
-        expect(v.seeks).toEqual([mid(60), mid(60) + REPRESENT_AFTER_WEBKIT, mid(60)])
-        expect(g.stats.gaveUp).toBe(1)
-        g.detach()
-      } finally { vi.useRealTimers() }
+      const { v, g } = setup()
+      v.ranges = [[0, 4]]
+      v.present = () => 0
+      v.currentTime = mid(60)
+      v.finishSeek()
+      v.finishSeek()
+      refresh(2)
+      v.finishSeek()
+      refresh(10)
+      expect(v.seeks).toEqual([mid(60), mid(60) + REPRESENT_AFTER_WEBKIT, mid(60)])
+      expect(g.stats.gaveUp).toBe(1)
+      g.detach()
     })
 
     it('keeps the pending redraw across a duplicate no-op seek', () => {
-      vi.useFakeTimers()
-      try {
-        const { v, g } = setup()
-        v.ranges = [[0, 4]]
-        v.present = () => 0
-        v.currentTime = mid(60)
-        v.finishSeek()
-        v.finishSeek()
-        v.currentTime = mid(60) + REPRESENT_AFTER_WEBKIT
-        v.finishSeekSilently()
-        vi.advanceTimersByTime(150)
-        expect(v.currentTime).toBe(mid(60))
-        g.detach()
-      } finally { vi.useRealTimers() }
+      const { v, g } = setup()
+      v.ranges = [[0, 4]]
+      v.present = () => 0
+      v.currentTime = mid(60)
+      v.finishSeek()
+      v.finishSeek()
+      v.currentTime = mid(60) + REPRESENT_AFTER_WEBKIT
+      v.finishSeekSilently()
+      refresh(2)
+      expect(v.currentTime).toBe(mid(60))
+      g.detach()
     })
 
     it.each(['new seek', 'play', 'detach', 'unchanged'])('bounds clock echo retries on %s', action => {
-      vi.useFakeTimers()
-      try {
-        const { v, g } = setup()
-        v.ranges = [[0, 4]]
-        v.currentTime = mid(60)
+      const { v, g } = setup()
+      v.ranges = [[0, 4]]
+      v.currentTime = mid(60)
+      v.finishSeek()
+      if (action === 'new seek') v.currentTime = mid(20)
+      if (action === 'play') v.paused = false
+      if (action === 'detach') g.detach()
+      refresh(2)
+      if (action === 'unchanged') {
+        expect(v.currentTime).toBe(mid(60) + REPRESENT_AFTER_WEBKIT)
         v.finishSeek()
-        if (action === 'new seek') v.currentTime = mid(20)
-        if (action === 'play') v.paused = false
-        if (action === 'detach') g.detach()
-        vi.advanceTimersByTime(150)
-        expect(v.currentTime).toBe(action === 'new seek' ? mid(20) :
-          mid(60) + (action === 'unchanged' ? REPRESENT_AFTER_WEBKIT : 0))
-        g.detach()
-      } finally { vi.useRealTimers() }
+        v.finishSeek()
+        refresh()
+        expect(v.seeks).toHaveLength(3)
+      }
+      expect(v.currentTime).toBe(action === 'new seek' ? mid(20) : mid(60))
+      g.detach()
+    })
+
+    it.each([0, 1, 2])('protects the final scrub target after %i refreshes', frames => {
+      const { v, g } = setup()
+      v.ranges = [[0, 4]]
+      v.currentTime = mid(60)
+      v.finishSeek()
+      refresh(frames)
+      v.currentTime = mid(20)
+      v.finishSeek()
+      refresh(2)
+      expect(v.currentTime).toBe(mid(20) + REPRESENT_AFTER_WEBKIT)
+      v.finishSeek()
+      v.finishSeek()
+      refresh()
+      expect(v.seeks.slice(-3)).toEqual([mid(20), mid(20) + REPRESENT_AFTER_WEBKIT, mid(20)])
+      g.detach()
     })
 
     it('asks again, once, for a seek that finished without its data', () => {

@@ -4,6 +4,8 @@ This is a rollout proposal. Publishing #405 to the preview does not change the p
 
 ## Start with one development target
 
+For paused playback checks, scrub repeatedly immediately after playing. Verify both the visible final frame and the exact playhead time after the decoder settles. Check that starting playback cancels any pending redraw. WebKit can report the requested time while displaying an older frame, so use a numbered test clip.
+
 Use the workspace layout for new interface work now. Codex owns implementation, test coverage, fixes and integration on `codex/preview-workspace`. Keep the shared player, API and data model usable from both entry points through the transition. Limit legacy-only work to urgent regressions. Track unfinished playback branches separately and review their actual diffs before integration.
 
 Claude independently reviews a specific commit, reports reproducible findings with expected and actual frames, and checks the fixes on the next commit. Include the cut format, route, player engine, browser, frame rate, load conditions and timecode. Use synthetic fixtures in public reports. No parallel edits, pushes, merges or deployments from the reviewer. Michael approves promotion and deployment separately.

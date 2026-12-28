@@ -570,8 +570,19 @@ test('VFX follows a running film and only enters shot playback on deliberate sel
   // A stuck seek reports its requested time indefinitely. A fresh stream
   // clears the simulated fault. The original video must still be in place.
   await video.evaluate((v: HTMLVideoElement) => {
+    // The shot fence removes its own seeking getter as the stream reopens.
+    // Keep the simulated stall on this video through that transition too.
+    const proto = HTMLVideoElement.prototype
+    const previous = Object.getOwnPropertyDescriptor(proto, 'seeking')
+    const read = previous?.get ?? Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'seeking')!.get!
+    Object.defineProperty(proto, 'seeking', {
+      configurable: true,
+      get(this: HTMLVideoElement) { return this === v || read.call(this) },
+    })
     Object.defineProperty(v, 'seeking', {configurable:true, get:() => true})
     v.addEventListener('loadedmetadata', () => {
+      if (previous) Object.defineProperty(proto, 'seeking', previous)
+      else Reflect.deleteProperty(proto, 'seeking')
       Reflect.deleteProperty(v, 'seeking')
       v.dataset.recovered = 'yes'
     }, {once:true})
