@@ -8,7 +8,7 @@ import unittest
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from workspace_snapshot import inspect_copy, snapshot
+from workspace_snapshot import inspect_copy, snapshot, nightly
 
 
 class SnapshotTests(unittest.TestCase):
@@ -46,6 +46,28 @@ class SnapshotTests(unittest.TestCase):
         restored.write_bytes(out.getvalue()[:70])
         with self.assertRaises(sqlite3.DatabaseError):
             inspect_copy(restored, self.key.decrypt)
+
+    def test_nightly_rotation_preserves_manual_and_last_good_on_error(self):
+        from datetime import date
+        folder = self.path.parent
+        manual = folder / "characters.sqlite"
+        manual.write_bytes(b"manual")
+        self.add("voice1", dict(kind="voice", id="1"))
+        def save(day, key=self.key):
+            return nightly(self.path, folder, key.decrypt, date(2026, 12, day), 2)
+        for day in (1, 2, 2):
+            self.assertEqual(save(day)["voices"], 1)
+        with self.assertRaises(InvalidToken):
+            save(3, Fernet(Fernet.generate_key()))
+        self.assertEqual(len(list(folder.glob("characters-*.sqlite"))), 2)
+        self.assertFalse(list(folder.glob(".partial-*")))
+        save(3)
+        self.assertEqual(manual.read_bytes(), b"manual")
+        self.assertFalse((folder / "characters-2026-12-01.sqlite").exists())
+        for day in (2, 3):
+            f = folder / f"characters-2026-12-0{day}.sqlite"
+            self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(inspect_copy(f, self.key.decrypt)["voices"], 1)
 
     def test_missing_empty_or_unreadable_source_never_exports(self):
         out = io.BytesIO()

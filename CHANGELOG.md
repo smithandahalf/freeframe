@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The NAS Workspace preview installs nightly verified backups of the shared Character Lab library.
 - Character Lab’s **Advanced → Check saved work** verifies a local cut’s analysis, labels, decisions, wardrobe data and pairing without starting another scan. The NAS character library backup tool verifies an encrypted copy separately.
-- An opt-in root Workspace build shares the preview’s project services and Mac Studio queue. See [Workspace rollout](docs/workspace-rollout.md) for the backup checks and service dependency.
+- The opt-in root Workspace overlay runs its own private services and Studio queue. See [Workspace rollout](docs/workspace-rollout.md) for the backup checks and service dependency.
 
 - The workspace rebuild checks that the new image contains the transcription route and verifies that the running preview answers it before reporting readiness.
 
@@ -95,6 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **VFX delivery status and the tracker agree (fork).** The tracker follows the shot's best version that's Approved or Final. Taking an approval back moves it to the next approved version, or back to what it was before deliveries set it; a newer version in review leaves an older approval standing; moving a version to another shot recounts both shots. A status set by hand in the tracker is never overwritten (the version says so), and every change deliveries make is in the tracker's history, marked as from that delivery.
 
 ### Fixed
+
+- Workspace retries missed paused jumps in WebKit, keeps the previous picture during a Gang stall, and checks shot endings independently of separate audio packets. One uncertain out point no longer disables precise stops for the entire film.
 
 - **Cue sheet count when filtered (fork).** The count counted every cue while the length counted only the filtered ones. With a reel or picture-change filter on, it now reads like "1 of 58 cues · 1:07 filtered · 53:34 total".
 - **VFX delivery review lines the comp up with the shot (fork).** It assumed every comp had its handles. A comp delivered as just the shot now starts on the shot's first frame. A comp whose start can't be told from its length (handles at one end, uneven, or short) says so and starts from a guess, with −1/+1 to nudge it and Keep to save it for that version. A comp carrying its plate's timecode is lined up by it. Against the previous version, the two are lined up on the shot's first frame.

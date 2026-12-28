@@ -1,3 +1,4 @@
+import { workspaceEnabled } from '@/lib/workspace-mode'
 import { INTERNAL_API_URL } from '@/lib/server-api'
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
@@ -7,7 +8,7 @@ const failure = (status:number,detail:string)=>Response.json({detail},{status})
 // transcriber is a separate machine. As for character-scan/media, let the
 // internal API choose its default storage address and enforce editor access.
 export async function POST(req:Request) {
-  if(process.env.NEXT_PUBLIC_BASE_PATH!=='/workspace-preview')return new Response(null,{status:404})
+  if(!workspaceEnabled())return new Response(null,{status:404})
   const authorization=req.headers.get('authorization')
   if(!authorization?.startsWith('Bearer '))return failure(401,'Sign in to transcribe.')
   if(!req.headers.get('content-type')?.startsWith('application/json')||Number(req.headers.get('content-length'))>2048)

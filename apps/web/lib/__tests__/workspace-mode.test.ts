@@ -17,11 +17,11 @@ it.each([
   expect(workspaceEnabled()).toBe(active)
   for (const path of ['/character-scan', '/workspace-characters', '/workspace-speakers',
     '/workspace-music', '/workspace-transcription'] as const) {
-    expect(workspaceService(path)).toBe((active ? '/workspace-preview' : base) + '/api' + path)
+    expect(workspaceService(path)).toBe(base + '/api' + path)
   }
 })
 
-it('keeps one authenticated backend for the root UI without starting a second relay', async () => {
+it('routes the root UI to its own authenticated service with preview offline', async () => {
   vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '')
   vi.stubEnv('NEXT_PUBLIC_WORKSPACE', '1')
   vi.stubEnv('FF_WORKSPACE_SPEAKERS', '1')
@@ -29,8 +29,12 @@ it('keeps one authenticated backend for the root UI without starting a second re
   vi.stubGlobal('fetch', mock)
   for (const path of ['/workspace-characters', '/workspace-transcription', '/workspace-music']) {
     await api.post(path, {})
-    expect(mock.mock.calls.at(-1)?.[0]).toBe('/workspace-preview/api' + path)
+    expect(mock.mock.calls.at(-1)?.[0]).toBe('/api' + path)
   }
-  expect((await POST(new Request('https://example.invalid/api/workspace-characters'))).status).toBe(404)
+  expect((await POST(new Request('https://example.invalid/api/workspace-characters'))).status).toBe(401)
   expect(mock).toHaveBeenCalledTimes(3)
+  await POST(new Request('https://example.invalid/api/workspace-characters', {
+    method:'POST', headers:{ authorization:'Bearer test','content-type':'application/json' }, body:'{}',
+  }))
+  expect(mock.mock.calls.at(-1)?.[0]).toBe('http://workspace-private:8000/characters')
 })

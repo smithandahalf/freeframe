@@ -5,7 +5,7 @@ import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from '@/lib/
 
 /**
  * Frame guard (fork, #386): after a seek, check the picture actually
- * presented, and put it right once if it's the wrong frame.
+ * presented, and make bounded corrections if it is wrong.
  *
  * With hls.js (Media Source Extensions), a paused element asked to seek to a
  * time whose segment isn't buffered yet, while the segment after it is,
@@ -115,6 +115,33 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   let frameHandle: number | null = null
   let raf = 0
 
+  // Some versions of WebKit report the requested clock time even while
+  // displaying an earlier frame. Others drop an immediate second seek.
+  // Give the decoder a chance to settle, then make one distinct request.
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let retryAt = -1
+  let retried = false
+  let firstPaused = true
+  const onPlay = () => { cancelRetry(); firstPaused = true }
+  const cancelRetry = () => { clearTimeout(retry); retry = undefined }
+  const retryAfterPaint = () => {
+    if (retried || retry !== undefined || !v.paused || !silent) return false
+    const at = v.currentTime
+    retryAt = at
+    const id = gen
+    retry = setTimeout(() => {
+      retry = undefined
+      if (detached || id !== gen || !v.paused || v.seeking || !same(v.currentTime, at)) return
+      const next = correctedThisSeek ? target : target + REPRESENT_AFTER_WEBKIT
+      if (!covers(v.buffered, next) || same(next, at)) return
+      retried = correctedThisSeek = true
+      stats.corrected++
+      ownSeek = next
+      v.currentTime = next
+    }, 125)
+    return true
+  }
+
   const tryCorrect = () => {
     const p = pending
     if (!p) return
@@ -145,13 +172,19 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     if (wrong) {
       stats.wrong++
       if (correctedThisSeek) {
-        gaveUp = true
-        stats.gaveUp++
+        if (!retryAfterPaint()) {
+          gaveUp = true
+          stats.gaveUp++
+        }
       } else {
         pending = { gen: g, t }
         tryCorrect()
       }
     }
+    // A clock echo is ambiguous. Restrict this fallback to the first
+    // paused jump on a source or after playing.
+    if (!wrong && firstPaused && t > 0 && same(mediaTime, t)) retryAfterPaint()
+    if (v.paused && !wrong) firstPaused = false
     opts.onResult?.({ target: t, presented: mediaTime, wrong, corrected: correctedThisSeek, gaveUp })
   }
 
@@ -212,6 +245,11 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
       return
     }
     ownSeek = null
+    // A repeated request at the identical time is a no-op on WebKit.
+    // It can emit seeking/seeked without ever delivering another frame.
+    if (retry !== undefined && same(v.currentTime, retryAt)) return
+    cancelRetry()
+    retried = false
     gen++
     target = v.currentTime
     correctedThisSeek = false
@@ -227,6 +265,8 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     raf = requestAnimationFrame(waitQuiet)
   }
 
+  v.addEventListener('play', onPlay)
+  v.addEventListener('emptied', onPlay)
   v.addEventListener('seeking', onSeeking)
   v.addEventListener('seeked', onSeeked)
   const unsubscribe = opts.onBuffered(tryCorrect)
@@ -234,6 +274,9 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     stats,
     detach: () => {
       detached = true
+      cancelRetry()
+      v.removeEventListener('play', onPlay)
+      v.removeEventListener('emptied', onPlay)
       v.removeEventListener('seeking', onSeeking)
       v.removeEventListener('seeked', onSeeked)
       shotEnds.delete(v)

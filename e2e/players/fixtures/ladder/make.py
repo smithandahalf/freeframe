@@ -8,17 +8,26 @@ import os, subprocess, sys
 W, H, SECONDS = 384, 64, 12
 RATES = {'23976': (24000, 1001), '24': (24, 1), '25': (25, 1), '2997': (30000, 1001), '30': (30, 1), '5994': (60000, 1001), '60': (60, 1)}
 out_root = sys.argv[1]
+# For the optional shot timing pass, write a separate temporary ladder.
+audio = '--audio' in sys.argv[2:]
+if audio:
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'packages/transcoder'))
+    from sound_timing import fix_stream_headers
 for name, (num, den) in RATES.items():
     d = os.path.join(out_root, 'r' + name)
     for v in ('0', '1'):
         os.makedirs(os.path.join(d, v), exist_ok=True)
     n = (SECONDS * num) // den
     p = subprocess.Popen(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{W}x{H}', '-framerate', f'{num}/{den}', '-i', '-',
+        *(['-f', 'lavfi', '-i', 'sine=frequency=600:duration=12:sample_rate=48000'] if audio else []),
         '-filter_complex', '[0:v]split=2[a][b];[b]scale=192:32:flags=neighbor[b2]', '-map', '[a]', '-map', '[b2]',
+        *(['-map', '1:a', '-map', '1:a', '-c:a', 'aac', '-ar', '48000', '-ac', '2',
+           '-hls_segment_options', 'movflags=+negative_cts_offsets:use_editlist=0'] if audio else []),
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p', '-bf', '0', '-force_key_frames', 'expr:gte(t,n_forced*2)',
         '-b:v:0', '200k', '-b:v:1', '60k',
         '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4', '-hls_flags', 'independent_segments',
-        '-master_pl_name', 'master.m3u8', '-var_stream_map', 'v:0 v:1',
+        '-master_pl_name', 'master.m3u8', '-var_stream_map', 'v:0,a:0 v:1,a:1' if audio else 'v:0 v:1',
         '-hls_segment_filename', os.path.join(d, '%v', 'seg_%03d.m4s'), os.path.join(d, '%v', 'playlist.m3u8')], stdin=subprocess.PIPE)
     band = W // 12
     for f in range(n):
@@ -28,3 +37,5 @@ for name, (num, den) in RATES.items():
         p.stdin.write(bytes(row) * H)
     p.stdin.close(); assert p.wait() == 0
     print(name, n, 'frames')
+    if audio:
+        assert fix_stream_headers(Path(d), 1024 / 48000) == 2

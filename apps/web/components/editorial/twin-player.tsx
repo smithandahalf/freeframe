@@ -177,8 +177,11 @@ const Pane = React.forwardRef<
         const c = still.current
         if (!c) return false
         if (!v || v.readyState < 2 || !v.videoWidth) {
+          // Playing, and run dry: its picture is still on screen, and the copy
+          // taken in passing just before is of it, or a frame or two short.
+          const lately = !!v && !v.paused && taken.current !== null && Math.abs(taken.current - t) < 0.25
           // Nothing on it yet: black, rather than what it shows as it gets there.
-          if (before === undefined) {
+          if (before === undefined && !lately) {
             c.width = c.width || 16
             const g = c.getContext('2d')
             g?.fillRect(0, 0, c.width, c.height)

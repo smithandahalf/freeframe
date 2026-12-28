@@ -12,6 +12,7 @@ import { attachShotFence } from '@/lib/shot-fence'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
+import { redrawSeeks } from '@/lib/redraw-seeks'
 import { keepSeeks } from '@/lib/keep-seeks'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -599,6 +600,7 @@ export function useVideoPlayer(
       video.dataset.engine = 'file'
       video.src = src
     }
+    const stopRedrawing = video.dataset.engine === 'native' ? redrawSeeks(video) : null
     trackMedia(video, {hls:hlsRef.current, url:transferred?.url ?? src})
     if (transferred) {
       playbackRateRef.current = video.playbackRate
@@ -615,6 +617,7 @@ export function useVideoPlayer(
       // The element outlives this source, so a retry armed for it must not.
       cancelPlayRetry()
       stopKeeping()
+      stopRedrawing?.()
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('timeupdate', onTimeUpdate)
       video.removeEventListener('play', onPlay)

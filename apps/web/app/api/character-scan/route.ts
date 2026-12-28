@@ -1,3 +1,4 @@
+import { workspaceEnabled, workspaceBackend } from '@/lib/workspace-mode'
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -125,7 +126,7 @@ async function studioMedia(req: Request) {
 }
 
 export async function POST(req: Request) {
-  if (process.env.NEXT_PUBLIC_BASE_PATH !== '/workspace-preview') return empty(404)
+  if (!workspaceEnabled()) return empty(404)
   const channel = req.headers.get('x-channel') || ''
   const id = req.headers.get('x-scan') || ''
   const action = req.headers.get('x-action')
@@ -150,7 +151,7 @@ export async function POST(req: Request) {
     const project=req.headers.get('x-project')||''
     const generation=Number(req.headers.get('x-generation'))
     if(background&&(!Number.isSafeInteger(generation)||generation<1||!project))return empty(400)
-    const auth = await fetch(background?'http://freeframe-workspace-speakers:8000/characters':INTERNAL_API_URL + '/auth/me', {
+    const auth = await fetch(background?workspaceBackend()+'/characters':INTERNAL_API_URL + '/auth/me', {
       ...(background?{method:'POST',body:JSON.stringify({owner:req.headers.get('x-owner'),project})}:{}),
       headers: {authorization,'content-type':'application/json'}, cache:'no-store', redirect:'error', signal:AbortSignal.timeout(5000)
     }).catch(() => null)

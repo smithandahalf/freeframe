@@ -36,7 +36,15 @@ Start new interface work on the Workspace components. Test each change at both a
 
 The root build can opt into the Workspace integrations with the build argument `NEXT_PUBLIC_WORKSPACE=1` and an empty `NEXT_PUBLIC_BASE_PATH`. The default stays off. The existing preview remains enabled at `/workspace-preview`. Other prefixes keep their current behavior. The switch controls the integrations that used to depend on that prefix. It cannot reverse unrelated layout changes already on the branch. Keep the previous web image for rollback.
 
-During rehearsal, both web addresses must reach the same HTTPS origin and the existing private service through `/workspace-preview/api/`. The main `/api` goes to FastAPI. The Studio helper requires direct requests and rejects redirects. Leave the preview service, its private speaker service and both persistent volumes running. Maintain the existing authentication and editor checks. Never start two processes on the same Studio spool. Before retiring preview, separate the service from the staging UI, keep its existing endpoint and verify pending jobs on a restored copy.
+### Production rehearsal
+
+For a root rehearsal combine `docker-compose.prod.yml` and the opt-in `docker-compose.workspace.yml` overlay. Use an isolated copy of the existing `freeframe-workspace-library` volume and the same encryption settings. A missing external library should stop the rehearsal. The overlay enables the build flag, adds a private authenticated API built from the same checkout, and routes the five exact Workspace paths under `/api` to the web service. All other API traffic stays with FastAPI. Keep the preview and production project on the same origin for existing Review records.
+
+The official web service has its own Studio queue. Drain pending jobs and collect completed reports before switching. Keep the original preview spool intact for rollback. A priority 110 rule sends the existing Studio helper's exact `/workspace-preview/api/character-scan` address to that same official queue, stripping the prefix internally. This rule takes precedence over preview even when both interfaces are running. Never redirect a helper POST or run two web replicas on the same spool. Test with preview stopped, then repeat with preview running. To roll back, drain the official queue first, remove the overlay, restore the previous image and resume the preview. Keep both volumes.
+
+### Nightly character backups
+
+The NAS preview rebuild installs a separate `freeframe-character-backup` worker. It has no network and mounts the original character library read-only. At startup it catches up on a missed daily copy. It follows the API container's `TZ`, `BACKUP_HOUR` and `BACKUP_KEEP` when present, defaulting to Los Angeles time, 03:00 and 14 copies. It reopens the copy and decrypts every record before publishing under `backups/character-nightly`. Failed attempts retry every five minutes. Rotation applies only to the worker's dated files after verification. Removing the preview leaves the worker in place. After a rebuild check `sudo docker logs --tail 5 freeframe-character-backup` for a dated verification and counts. Include this folder in your protected off-device backup. Preserve the original encryption secret independently. Neither the pairing nor local Review data nor the Studio vault is stored in these files.
 
 ### Evidence to collect before switching
 
@@ -47,3 +55,9 @@ During rehearsal, both web addresses must reach the same HTTPS origin and the ex
 5. Keep the current interface available until these checks, independent review and rollback rehearsal are complete. No live data conversion is needed for a same-origin path change.
 
 For automated checks use the generated `workspace-preservation.spec.ts` with `WORKSPACE_PREFIX=/workspace-preview` or `WORKSPACE_ROOT=1` for a root build. It seeds a disposable browser profile, keeps private services offline and verifies the stored report bytes after reading the cut.
+
+### Playback acceptance checks
+
+Run the frame accuracy suite first with the usual silent ladders. For the second pass, use a separate disposable build with the playback harness enabled. From the repo root generate the numbered ladders in a new temporary directory with `AUDIO_DIR=$(mktemp -d) && python3 e2e/players/fixtures/ladder/make.py "$AUDIO_DIR" --audio`. Serve that output at `/harness/ladder` in the disposable build. Do not overwrite the checked-in fixtures.
+
+From `e2e`, with `E2E_BASE_URL` pointing to that build, run `SHOT_AUDIO=1 pnpm exec playwright test -c playwright.players.config.ts frame-accuracy.spec.ts --grep 'a double-clicked shot plays into its last' --retries=0`. The audio pass checks the master playlist for AAC and allows the raw playback clock to extend by one packet (1,024 samples at 48 kHz, about 21.33 ms). Both passes require the exact final picture and reject a displayed frame from the next shot. Timing checks do not measure sound at the speakers. Keep a separate listening check on real cuts.

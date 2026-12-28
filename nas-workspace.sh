@@ -98,6 +98,31 @@ user=pwd.getpwnam("appuser")
 os.chown("/library",user.pw_uid,user.pw_gid)'
 "${DOCKER[@]}" run --rm --network none --cap-drop ALL -v freeframe-workspace-library:/library \
   --entrypoint python "$API_IMAGE" -c 'import sqlite3,cryptography; sqlite3.connect("/library/characters.sqlite").close()'
+# Independent from either web container. A preview removal must not disable
+# backups. The library is read-only and this worker has no network.
+backup_name=freeframe-character-backup
+backup_dir="$PWD/backups/character-nightly"
+[[ ! -L "$PWD/backups" && ! -L "$backup_dir" ]] || fail "Expected local backup folders."
+(umask 077; mkdir -p "$backup_dir")
+backup_script=$(git show "$SHA:tools/workspace_snapshot.py")
+# Initialize only the new backup folder. Do not change parent permissions.
+"${DOCKER[@]}" run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add FOWNER \
+  -v "$backup_dir:/backups" --entrypoint python "$API_IMAGE" -c '
+import os,pwd
+u=pwd.getpwnam("appuser")
+os.chmod("/backups",0o700)
+os.chown("/backups",u.pw_uid,u.pw_gid)'
+if owned "$backup_name"; then "${DOCKER[@]}" rm -f "$backup_name" >/dev/null; fi
+"${DOCKER[@]}" inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$API" |
+  grep -E '^(JWT_SECRET|TZ|BACKUP_HOUR|BACKUP_KEEP)=' |
+  "${DOCKER[@]}" run -d --network none --cap-drop ALL --security-opt no-new-privileges:true \
+    --restart unless-stopped --name "$backup_name" --label freeframe.workspace-preview=yes \
+    -v freeframe-workspace-library:/library:ro -v "$backup_dir:/backups" \
+    -e FF_CAST_DB=/library/characters.sqlite --env-file /dev/stdin \
+    -e DATABASE_URL=postgresql://localhost/unused -e REDIS_URL=redis://localhost/0 \
+    --entrypoint python "$API_IMAGE" -B -c "$backup_script" nightly >/dev/null
+say "Nightly character backup worker started. Check its log for verification."
+
 say "Starting private speaker approval service."
 if owned "$SPEAKERS"; then "${DOCKER[@]}" rm -f "$SPEAKERS"; fi
 # Pass only the required settings through a pipe. Never log or persist an env file.

@@ -1,7 +1,7 @@
-// Only the NAS preview has the internal service. No client-supplied upstream URL.
+import { workspaceEnabled, workspaceBackend } from '@/lib/workspace-mode'
 export async function POST(req: Request) {
   const empty=(status:number)=>new Response(null,{status})
-  if(process.env.NEXT_PUBLIC_BASE_PATH!=='/workspace-preview'||process.env.FF_WORKSPACE_SPEAKERS!=='1')return empty(404)
+  if(!workspaceEnabled()||process.env.FF_WORKSPACE_SPEAKERS!=='1')return empty(404)
   const authorization=req.headers.get('authorization')
   if(!authorization?.startsWith('Bearer '))return empty(401)
   if(!req.headers.get('content-type')?.startsWith('application/json'))return empty(415)
@@ -10,7 +10,7 @@ export async function POST(req: Request) {
   const body=await req.arrayBuffer()
   if(body.byteLength>limit)return empty(413)
   try{
-    const result=await fetch('http://freeframe-workspace-speakers:8000/music',{
+    const result=await fetch(workspaceBackend()+'/music',{
       method:'POST',headers:{authorization,'content-type':'application/json'},body,
       redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)
     })

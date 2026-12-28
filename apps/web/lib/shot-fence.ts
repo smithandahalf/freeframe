@@ -1,5 +1,5 @@
 import type Hls from 'hls.js'
-import type { Events } from 'hls.js'
+import type { BufferCreatedData, Events } from 'hls.js'
 import { isWebKitOnly } from './hls-bandwidth'
 
 /**
@@ -38,7 +38,7 @@ export interface ShotFence {
   /** It has played to the end of what there is. */
   over: () => boolean
   /** This film's shots can't be cut out whole: not to be tried again. */
-  unfit: () => boolean
+  unfit: (end?: number) => boolean
   /** A seek of the section's own, past the shims. */
   seek: (t: number) => void
 }
@@ -49,8 +49,13 @@ const fences = new WeakMap<HTMLVideoElement, ShotFence>()
 /** The stream each plays, kept past a detach: a player can be handed from one
  *  view to another as it is, attached already. */
 const sources = new WeakMap<HTMLVideoElement, MediaSource>()
-/** Films found to have B-frames, by address. */
-const reordered = new Set<string>()
+// Separate AAC packets need not end at a video frame boundary. Never
+// relax the check for a video or multiplexed buffer.
+const audioBuffers = new WeakSet<SourceBuffer>()
+const muxedBuffers = new WeakSet<SourceBuffer>()
+// A single truncated buffer may be transient. Remember only that out point
+// until two different out points fail on the same MediaSource.
+const suspectEnds = new WeakMap<MediaSource, Set<number>>()
 export const shotFence = (video: HTMLVideoElement): ShotFence | null => fences.get(video) ?? null
 
 /** Removing starts this much before the next shot's first frame, s: its time
@@ -95,16 +100,16 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
 
   const buffers = () => (source ? Array.from(source.sourceBuffers) : [])
   const busy = () => buffers().some((b) => b.updating)
-  const tail = () => Math.max(0, ...buffers().map((b) => (b.buffered.length ? b.buffered.end(b.buffered.length - 1) : 0)))
+  const tail = (pictureOnly = false) => Math.max(0, ...buffers().filter(b => !pictureOnly || !audioBuffers.has(b)).map((b) => (b.buffered.length ? b.buffered.end(b.buffered.length - 1) : 0)))
   /** The shot is still there to its last frame, from where it is now. */
   const whole = (rest: number) => {
     const at = now() + 1e-3
     return buffers().every((b) => {
+      if (audioBuffers.has(b)) return true
       for (let i = 0; i < b.buffered.length; i++) if (b.buffered.start(i) <= at && at < b.buffered.end(i)) return b.buffered.end(i) >= rest
       return true
     })
   }
-  let unfit = false
   const tick = () => new Promise<void>((done) => {
     const c = new MessageChannel()
     c.port1.onmessage = () => {
@@ -162,7 +167,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     for (let i = 0; i < 4; i++) {
       // WebKit can discard the entire frame containing the removal point.
       // Starting even 1 µs early then loses the last picture and incorrectly
-      // marks this whole film as reordered. At fractional rates the boundary
+      // marks this out point as unsafe. At fractional rates the boundary
       // itself can round down (e.g. frame 196 at 24000/1001).
       const exactEdge = i < 2 && isWebKitOnly()
       const startOffset = exactEdge ? end + (i === 0 ? 1e-6 : 0) : end - HAIR
@@ -175,10 +180,18 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
       if (!clear) continue
       // A rounded timestamp can leave the next frame. In that case use
       // the original margin before allowing the browser to play.
-      if (exactEdge && tail() > end + 1e-9) continue
+      if (exactEdge && tail(true) > end + 1e-9) continue
+      // WebKit reports the intersection of the audio and video ranges
+      // until endOfStream. For a combined track this can be hundreds of
+      // milliseconds short even when the complete picture is buffered.
+      // Check the finalized range before deciding the shot is unusable.
+      if (isWebKitOnly() && buffers().some(b => muxedBuffers.has(b)) && source.readyState === 'open') {
+        try { source.endOfStream() } catch { continue }
+      }
       if (!whole(rest)) {
-        unfit = true
-        if (hls.url) reordered.add(hls.url)
+        const failed = suspectEnds.get(source) ?? new Set<number>()
+        failed.add(end)
+        suspectEnds.set(source, failed)
         break
       }
       try {
@@ -250,10 +263,15 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     opening = run()
   }
 
+  const onCreated = (_e: unknown, data: BufferCreatedData) => {
+    const combined = data.tracks.audiovideo?.buffer
+    if (combined) muxedBuffers.add(combined)
+    const sound = data.tracks.audio?.buffer
+    if (sound && sound !== data.tracks.video?.buffer) audioBuffers.add(sound)
+  }
   const onAttached = (_e: unknown, data: { mediaSource?: MediaSource | null }) => {
     source?.removeEventListener('sourceopen', onOpened)
     source = data.mediaSource ?? null
-    unfit = false
     if (source) sources.set(video, source)
     source?.addEventListener('sourceopen', onOpened)
   }
@@ -270,12 +288,16 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   }
   source?.addEventListener('sourceopen', onOpened)
   hls.on(events.MEDIA_ATTACHED, onAttached)
+  hls.on(events.BUFFER_CREATED, onCreated)
   video.addEventListener('ended', onEnded, true)
 
   const fence: ShotFence = {
     close,
     open,
-    unfit: () => unfit || (!!hls.url && reordered.has(hls.url)),
+    unfit: (end) => {
+      const failed = source && suspectEnds.get(source)
+      return !!failed && (failed.size >= 2 || (end === undefined ? failed.size > 0 : failed.has(end)))
+    },
     over: () => closed !== null && !opening && (finished.get!.call(video) as boolean),
     seek: move,
   }
@@ -288,6 +310,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     else gone = true
     if (fences.get(video) === fence) fences.delete(video)
     hls.off(events.MEDIA_ATTACHED, onAttached)
+    hls.off(events.BUFFER_CREATED, onCreated)
     source?.removeEventListener('sourceopen', onOpened)
     video.removeEventListener('ended', onEnded, true)
   }
@@ -319,7 +342,7 @@ export function sealShot(
   { from, to, rest, start, out, lost }: { from: number; to: number; rest: number; start: () => void; out: () => void; lost?: () => void },
 ): Sealed | null {
   const fence = shotFence(v)
-  if (!fence || fence.unfit()) return null
+  if (!fence || fence.unfit(to)) return null
   let on = false
   let over = false
   let done = false
@@ -368,12 +391,12 @@ export function sealShot(
       }
       // A long one can start: the rest is on its way.
       start()
-      if (!fence.unfit()) later()
+      if (!fence.unfit(to)) later()
       return
     }
-    if (fence.unfit()) return start()
+    if (fence.unfit(to)) return start()
     close((ok) => {
-      if (fence.unfit()) return begin()
+      if (fence.unfit(to)) return begin()
       // Nothing read ahead from before: the same frame, asked for again.
       if (!ok || !short) return start()
       v.addEventListener(

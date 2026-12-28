@@ -199,6 +199,8 @@ def test_base_prod_file_unchanged():
     assert args == {
         "NEXT_PUBLIC_API_URL": "/api",
         "NEXT_PUBLIC_BASE_PATH": "${NEXT_PUBLIC_BASE_PATH:-}",
+        # Workspace must remain opt-in for existing production deployments.
+        "NEXT_PUBLIC_WORKSPACE": "${NEXT_PUBLIC_WORKSPACE:-0}",
     }
 
 
@@ -349,3 +351,30 @@ def test_base_prod_worker_has_no_gpu():
     assert "deploy" not in worker
     assert "environment" not in worker
 
+
+
+def test_workspace_root_owns_its_services_without_a_preview_container():
+    overlay = yaml.safe_load((REPO_ROOT / "docker-compose.workspace.yml").read_text())
+    web = overlay["services"]["web"]
+    private = overlay["services"]["workspace-private"]
+    assert private["labels"]["traefik.enable"] == "false"
+    assert "ports" not in private
+    assert "character-library:/library" in private["volumes"]
+    assert overlay["volumes"]["character-library"] == {
+        "external": True, "name": "freeframe-workspace-library",
+    }
+    assert web["build"]["args"]["NEXT_PUBLIC_WORKSPACE"] == "1"
+    assert web["depends_on"] == {"workspace-private": {"condition": "service_healthy"}}
+    assert web["volumes"] == ["official-studio:/app/studio-spool"]
+    labels = dict(s.split("=", 1) for s in web["labels"])
+    paths = {"character-scan", "workspace-characters", "workspace-transcription",
+             "workspace-speakers", "workspace-music"}
+    for suffix in ("", "-secure"):
+        for name, rule in (
+            ("workspace-api", {f"Path(`/api/{p}`)" for p in paths}),
+            ("studio-compat", {"Path(`/workspace-preview/api/character-scan`)"}),
+        ):
+            router = f"traefik.http.routers.{name}{suffix}"
+            assert set(labels[router + ".rule"].split(" || ")) == rule
+            assert labels[router + ".service"] == "web"
+            assert int(labels[router + ".priority"]) > 100

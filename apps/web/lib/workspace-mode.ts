@@ -1,5 +1,3 @@
-// During the rollout both entry points share one private service and one
-// Studio queue. Studio requires a direct POST at its existing address.
 const prefix = '/workspace-preview'
 
 export function workspaceEnabled() {
@@ -11,7 +9,12 @@ type Service = '/character-scan' | '/workspace-characters' | '/workspace-speaker
   | '/workspace-transcription' | '/workspace-music'
 
 export function workspaceService(path: Service) {
-  // A disabled build must never connect to the preview on the same host.
-  const base = workspaceEnabled() ? prefix : process.env.NEXT_PUBLIC_BASE_PATH || ''
-  return base + '/api' + path
+  return (process.env.NEXT_PUBLIC_BASE_PATH || '') + '/api' + path
+}
+
+// Never derive the private destination from client headers.
+export function workspaceBackend() {
+  return process.env.NEXT_PUBLIC_BASE_PATH === prefix
+    ? 'http://freeframe-workspace-speakers:8000'
+    : 'http://workspace-private:8000'
 }

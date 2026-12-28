@@ -1,0 +1,65 @@
+# Opt-in NAS cutover only. Use with docker-compose.prod.yml at the root.
+# The live API, storage and database continue to serve the same project.
+services:
+  workspace-private:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile.prod
+    env_file: [.env.prod]
+    environment:
+      FF_CAST_DB: /library/characters.sqlite
+    volumes:
+      - character-library:/library
+    command: ["python", "-m", "uvicorn", "apps.api.workspace_speakers:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    labels:
+      traefik.enable: "false"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  web:
+    build:
+      args:
+        NEXT_PUBLIC_WORKSPACE: "1"
+    environment:
+      NEXT_PUBLIC_WORKSPACE: "1"
+      FF_WORKSPACE_SPEAKERS: "1"
+      FF_STUDIO_SPOOL: /app/studio-spool
+    depends_on:
+      workspace-private:
+        condition: service_healthy
+    volumes:
+      - official-studio:/app/studio-spool
+    labels:
+      - 'traefik.http.routers.workspace-api.rule=Path(`/api/workspace-characters`) || Path(`/api/workspace-music`) || Path(`/api/workspace-speakers`) || Path(`/api/workspace-transcription`) || Path(`/api/character-scan`)'
+      - traefik.http.routers.workspace-api.entrypoints=web
+      - traefik.http.routers.workspace-api.priority=110
+      - traefik.http.routers.workspace-api.service=web
+      - 'traefik.http.routers.workspace-api-secure.rule=Path(`/api/workspace-characters`) || Path(`/api/workspace-music`) || Path(`/api/workspace-speakers`) || Path(`/api/workspace-transcription`) || Path(`/api/character-scan`)'
+      - traefik.http.routers.workspace-api-secure.entrypoints=websecure
+      - traefik.http.routers.workspace-api-secure.tls=true
+      - traefik.http.routers.workspace-api-secure.priority=110
+      - traefik.http.routers.workspace-api-secure.service=web
+      # Existing Studio clients must reach the same queue, without a redirect.
+      - traefik.http.middlewares.studio-prefix.stripprefix.prefixes=/workspace-preview
+      - 'traefik.http.routers.studio-compat.rule=Path(`/workspace-preview/api/character-scan`)'
+      - traefik.http.routers.studio-compat.middlewares=studio-prefix
+      - traefik.http.routers.studio-compat.entrypoints=web
+      - traefik.http.routers.studio-compat.priority=110
+      - traefik.http.routers.studio-compat.service=web
+      - 'traefik.http.routers.studio-compat-secure.rule=Path(`/workspace-preview/api/character-scan`)'
+      - traefik.http.routers.studio-compat-secure.middlewares=studio-prefix
+      - traefik.http.routers.studio-compat-secure.entrypoints=websecure
+      - traefik.http.routers.studio-compat-secure.tls=true
+      - traefik.http.routers.studio-compat-secure.priority=110
+      - traefik.http.routers.studio-compat-secure.service=web
+volumes:
+  character-library:
+    external: true
+    name: freeframe-workspace-library
+  official-studio:

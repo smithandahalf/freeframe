@@ -56,9 +56,66 @@ def snapshot(source, output, decrypt):
         return counts
 
 
+def nightly(source, folder, decrypt, day, keep=14):
+    """Publish a complete, verified file before pruning our own daily copies."""
+    from tempfile import NamedTemporaryFile
+    import re
+    if keep < 1:
+        raise ValueError("Keep at least one snapshot")
+    final = folder / f"characters-{day.isoformat()}.sqlite"
+    if final.exists():
+        return inspect_copy(final, decrypt)
+    with NamedTemporaryFile(dir=folder, prefix=".partial-", delete=False) as out:
+        tmp = Path(out.name)
+        try:
+            counts = snapshot(source, out, decrypt)
+            out.flush()
+            os.fsync(out.fileno())
+            if inspect_copy(tmp, decrypt) != counts:
+                raise ValueError("Snapshot counts changed")
+            os.replace(tmp, final)
+        finally:
+            tmp.unlink(missing_ok=True)
+    files = sorted(p for p in folder.iterdir()
+                   if re.fullmatch(r"characters-\d{4}-\d{2}-\d{2}\.sqlite", p.name)
+                   and p.name < final.name and p.is_file() and not p.is_symlink())
+    for old in files[:max(0, len(files) + 1 - keep)]:
+        old.unlink()
+    return counts
+
+
+def run_nightly(decrypt):
+    from datetime import datetime, timedelta
+    import time
+    os.umask(0o077)
+    os.environ.setdefault("TZ", "America/Los_Angeles")
+    time.tzset()
+    source = Path(os.environ["FF_CAST_DB"])
+    folder = Path("/backups")
+    hour = int(os.getenv("BACKUP_HOUR", "3"))
+    keep = int(os.getenv("BACKUP_KEEP", "14"))
+    if not 0 <= hour <= 23 or keep < 1:
+        raise ValueError("Invalid schedule")
+    completed = None
+    while True:
+        day = (datetime.now() - timedelta(hours=hour)).date()
+        if completed != day:
+            try:
+                counts = nightly(source, folder, decrypt, day, keep)
+                print("Verified character backup", day, json.dumps(counts), flush=True)
+                completed = day
+            except Exception:
+                print("No verified character backup yet. Retrying in five minutes.", file=sys.stderr, flush=True)
+                time.sleep(300)
+                continue
+        time.sleep(60)
+
+
 def main():
     from apps.api.services.crypto_service import decrypt_password
-    if sys.argv[1:] == ["backup"] and not sys.stdout.isatty():
+    if sys.argv[1:] == ["nightly"]:
+        run_nightly(decrypt_password)
+    elif sys.argv[1:] == ["backup"] and not sys.stdout.isatty():
         snapshot(Path(os.environ["FF_CAST_DB"]), sys.stdout.buffer, decrypt_password)
     elif sys.argv[1:] == ["verify"]:
         with TemporaryDirectory() as folder:

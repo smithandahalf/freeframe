@@ -29,10 +29,10 @@ function setup() {
     startLoad: vi.fn(() => { film.end = 20 }),
   }
   const video = document.createElement('video')
-  const events = { MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
+  const events = { BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
   const detach = attachShotFence(video, hls as unknown as Hls, events)
   heard.attached.forEach((fn) => fn('attached', { mediaSource: source }))
-  return { film, hls, source, buffer, video, detach, fence: shotFence(video)! }
+  return { film, hls, source, buffer, video, detach, heard, fence: shotFence(video)! }
 }
 
 describe('nothing after the shot', () => {
@@ -53,6 +53,28 @@ describe('nothing after the shot', () => {
     return s
   }
   const settle = () => new Promise((r) => setTimeout(r, 30))
+
+  it.each([7.9787, 8.0213])('checks picture independently of the AAC packet ending at %s', async end => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
+    const { source, heard, film: f, hls, buffer, fence } = make()
+    const audio = { updating: false, buffered: { length: 1, start: () => 0, end: () => end } }
+    ;(source.sourceBuffers as unknown as unknown[]).push(audio)
+    heard.created.forEach(fn => fn('created', { tracks: { audio: { buffer: audio }, video: { buffer } } }))
+    hls.trigger.mockImplementation(() => { f.end = 8 })
+    expect(await fence.close(8, 7.98, () => {})).toBe(true)
+    expect(fence.unfit(8)).toBe(false)
+    expect(hls.trigger).toHaveBeenCalledTimes(1)
+  })
+
+  it('finalizes a combined WebKit stream before judging its temporarily short audio range', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
+    const { source, heard, film: f, hls, buffer, fence } = make()
+    heard.created.forEach(fn => fn('created', { tracks: { audiovideo: { buffer } } }))
+    hls.trigger.mockImplementation(() => { f.end = 7.6 })
+    source.endOfStream = () => { f.end = f.length = 8; f.state = 'ended' }
+    expect(await fence.close(8, 7.98, () => {})).toBe(true)
+    expect(fence.unfit(8)).toBe(false)
+  })
 
   it('keeps the last picture when WebKit removes any frame overlapping the request', async () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
@@ -124,7 +146,7 @@ describe('nothing after the shot', () => {
   it('a player handed on, attached already, is still known', async () => {
     const { hls, video, detach } = make()
     detach()
-    const events = { MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
+    const events = { BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
     attachShotFence(video, hls as unknown as Hls, events)
     expect(await shotFence(video)!.close(8, 7.98, () => {})).toBe(true)
   })
@@ -139,7 +161,11 @@ describe('nothing after the shot', () => {
     const { film: f, hls, fence } = make()
     hls.trigger.mockImplementation((_e: string, d: { startOffset: number }) => { f.end = Math.min(f.end, d.startOffset - 0.0834) })
     expect(await fence.close(8, 7.98, () => {})).toBe(false)
-    expect(fence.unfit()).toBe(true)
+    expect(fence.unfit(8)).toBe(true)
+    expect(fence.unfit(9)).toBe(false)
+    await settle()
+    expect(await fence.close(9, 8.98, () => {})).toBe(false)
+    expect(fence.unfit(10)).toBe(true)
     await settle()
     expect(f.state).toBe('open')
     expect(f.end).toBe(20)
