@@ -11,10 +11,11 @@ const hlsMock = vi.hoisted(() => {
   class FakeHls {
     static supported = false
     static isSupported() { return FakeHls.supported }
-    static Events = { MANIFEST_PARSED: 'manifestParsed', ERROR: 'error', LEVEL_SWITCHED: 'levelSwitched' }
+    static Events = { MANIFEST_PARSED: 'manifestParsed', ERROR: 'error', LEVEL_SWITCHED: 'levelSwitched', FRAG_BUFFERED: 'fragBuffered' }
     loadSource = vi.fn()
     attachMedia = vi.fn()
     on = vi.fn()
+    off = vi.fn()
     destroy = vi.fn()
     startLoad = vi.fn()
     constructor() { instances.push(this) }
@@ -45,8 +46,10 @@ const V2 = 'http://example.test/v2.m3u8'
 let player: UseVideoPlayerReturn
 
 function Harness({ src }: { src: string | null }) {
-  player = useVideoPlayer(src)
-  return <video ref={player.videoRef} data-testid="video" />
+  const instance = useVideoPlayer(src)
+  const { videoRef } = instance
+  React.useLayoutEffect(() => { player = instance })
+  return <video ref={videoRef} data-testid="video" />
 }
 
 type PlayImpl = () => Promise<void>
