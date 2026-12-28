@@ -978,3 +978,38 @@ for (const key of ['24', '23976', '25', '5994']) {
     expect(wrong, rows.join('\n')).toEqual([])
   })
 }
+
+// Safari's own player (the quick look's, and Music, ADR and Continuity's): played,
+// paused and sought, it kept the picture it was paused on while the timecode
+// moved, until the next seek. A fresh player for each, as it's the first that goes.
+for (const key of ['23976', '2997', '5994']) {
+  test(`${key}: Safari's own player: the first jump after playing is drawn`, async ({ browser, browserName }) => {
+    test.skip(browserName !== 'webkit', "Safari's engine only")
+    const r = rate(key)
+    const wrong: string[] = []
+    for (const [want, gap] of [[r.seg + 9, 0], [2 * r.seg - 1, 300], [2 * r.seg, 0], [7, 300], [-1, 300], [3 * r.seg + 4, 16]]) {
+      const ctx = await browser.newContext()
+      const page = await ctx.newPage()
+      await open(page, r, { steady: true })
+      await ready(page)
+      const to = await page.evaluate(async ([want, gap, num, den]) => {
+        const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+        v.muted = true
+        await v.play()
+        await new Promise((done) => setTimeout(done, 450))
+        v.pause()
+        if (gap) await new Promise((done) => setTimeout(done, gap))
+        // -1: a step on from where it stands.
+        const f = want < 0 ? Math.floor((v.currentTime * num) / den + 1e-3) + 1 : want
+        v.currentTime = ((f + 0.5) * den) / num
+        await new Promise((done) => setTimeout(done, 900))
+        return f
+      }, [want, gap, r.num, r.den])
+      const shows = await onScreen(page, 0)
+      if (shows !== to) wrong.push(`paused ${gap} ms, then to ${to}: shows ${shows}`)
+      await ctx.close()
+    }
+    log(browserName, `first jump after playing ${key}`, wrong)
+    expect(wrong).toEqual([])
+  })
+}
