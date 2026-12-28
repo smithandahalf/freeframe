@@ -54,9 +54,15 @@ services:
     restart: unless-stopped
     volumes:
       - ./live/mediamtx.yml:/mediamtx.yml:ro
+      # The folder, not the file: a file mounted by itself stays the old one
+      # after an update replaces it.
+      - ./live:/live:ro
     network_mode: host
     environment:
       MTX_WEBRTCADDITIONALHOSTS: ${LIVE_PUBLIC_HOST:?set LIVE_PUBLIC_HOST in .env.prod},${LIVE_LAN_HOST:-127.0.0.1}
+      # What makes the lighter copies when the API can't say (live/encode.sh):
+      # automatic, hardware or software. Settings > Instance decides otherwise.
+      LIVE_ENCODER: ${LIVE_ENCODER:-automatic}
     # Listens on the host: 8189 UDP+TCP (media, forwarded from the router),
     # 8889 (signalling, via live-http), 9997 (control API, needs the API's
     # credentials), 127.0.0.1:8554 (RTSP, Data saver encoder only).

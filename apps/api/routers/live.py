@@ -54,6 +54,7 @@ from ..models.user import User, UserStatus
 from ..services import live_upload
 from ..services.permissions import require_project_role
 from ..services.redis_service import get_redis
+from .users import require_admin
 
 logger = logging.getLogger(__name__)
 
@@ -1304,7 +1305,10 @@ def check_access(db: Session, body: dict) -> bool:
         # -cell). Anything else over RTSP is refused.
         if body.get("ip") not in _LOOPBACK or not m["program"]:
             return False
-        return (action == "read" and not m["lite"]) or (action == "publish" and bool(m["lite"]))
+        if action == "publish" and m["lite"]:
+            _note_encoder(body.get("path") or "", body)
+            return True
+        return action == "read" and not m["lite"]
     if action == "publish" and m["lite"]:
         return False  # only the encoder above makes the lighter copies
     token = _token_from(body)
@@ -1360,6 +1364,103 @@ def check_access(db: Session, body: dict) -> bool:
     except HTTPException:
         return False
     return True
+
+
+# ── What makes the lighter copies (fork) ──────────────────────────────────
+# live/encode.sh, in MediaMTX's container, makes Data saver and Cellular on
+# the Intel iGPU or in software. An admin's choice is kept in Redis (on disk,
+# in its own volume, like a host's fixed upload figure), so updates and
+# rebuilds leave it alone. The script says which way it went as it publishes
+# (?encoder=&why=), so what's shown is what's running.
+ENCODER_MODE_KEY = "live:encoder-mode"
+ENCODER_RUNNING_KEY = "live:encoder-running"  # path -> {encoder, why, at}
+ENCODER_LAST_KEY = "live:encoder-last"
+ENCODER_MODES = ("automatic", "hardware", "software")
+_ENCODERS = {"full", "encode", "software"}
+_ENCODER_WHYS = {"ok", "chosen", "no-device", "no-encoder", "failed"}
+
+
+def _encoder_mode() -> str:
+    try:
+        mode = get_redis().get(ENCODER_MODE_KEY)
+    except Exception:
+        mode = None
+    for m in (mode, settings.live_encoder.strip().lower()):
+        if m in ENCODER_MODES:
+            return m
+    return "automatic"
+
+
+def _note_encoder(path: str, body: dict) -> None:
+    """Which way a lighter copy is being made, as its encoder publishes it."""
+    q = parse_qs(body.get("query") or "")
+    encoder, why = (q.get("encoder") or [""])[0], (q.get("why") or [""])[0]
+    # (Some RTSP clients put their track after the query.)
+    encoder, why = encoder.split("/")[0], why.split("/")[0]
+    if encoder not in _ENCODERS:
+        return
+    value = json.dumps({"encoder": encoder, "why": why if why in _ENCODER_WHYS else None, "at": time.time()})
+    try:
+        r = get_redis()
+        r.hset(ENCODER_RUNNING_KEY, path, value)
+        r.expire(ENCODER_RUNNING_KEY, 7 * 86400)
+        r.set(ENCODER_LAST_KEY, value)
+    except Exception:
+        logger.warning("live: could not note the encoder", exc_info=True)
+
+
+@router.get("/live/encoder", include_in_schema=False)
+def live_encoder_mode(request: Request):
+    """The choice, as one word, for live/encode.sh on the host's loopback.
+    Not for the outside: anything that came through the proxy gets a 404."""
+    if not settings.live_enabled or request.headers.get("x-forwarded-for") or request.headers.get("cf-ray"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    return Response(_encoder_mode(), media_type="text/plain")
+
+
+def _encoder_answer() -> dict:
+    items, fresh = _path_items() if settings.live_enabled else ([], False)
+    raw, last = {}, None
+    try:
+        r = get_redis()
+        raw = r.hgetall(ENCODER_RUNNING_KEY) or {}
+        last = json.loads(r.get(ENCODER_LAST_KEY) or "null")
+    except Exception:
+        pass
+    running = []
+    for item in items or []:
+        m = _PATH.match(item.get("name", ""))
+        if not m or not m["lite"] or not item.get("ready"):
+            continue
+        try:
+            how = json.loads(raw.get(item["name"]) or "{}")
+        except (TypeError, ValueError):
+            how = {}
+        running.append({"copy": "lite" if m["lite"] == "-lite" else "cell", "encoder": how.get("encoder"), "why": how.get("why")})
+    running.sort(key=lambda e: (e["copy"] != "lite", str(e["encoder"])))
+    return {"enabled": settings.live_enabled, "mode": _encoder_mode(), "checked": fresh, "running": running, "last": last}
+
+
+class _EncoderSet(BaseModel):
+    mode: Literal["automatic", "hardware", "software"]
+
+
+@router.get("/instance/live-encoder")
+def get_live_encoder(user: User = Depends(require_admin)):
+    """Admins: how the Live Room's lighter copies are to be made, and how
+    each one on air is being made now (fork)."""
+    return _encoder_answer()
+
+
+@router.put("/instance/live-encoder")
+def set_live_encoder(body: _EncoderSet, user: User = Depends(require_admin)):
+    """Admins: Automatic, Hardware or Software (fork). A copy already on air
+    goes on as it is; the next one to start follows this."""
+    try:
+        get_redis().set(ENCODER_MODE_KEY, body.mode)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Couldn't save that just now") from exc
+    return _encoder_answer()
 
 
 @router.post("/live/auth", include_in_schema=False)

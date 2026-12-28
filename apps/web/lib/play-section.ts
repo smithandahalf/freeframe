@@ -91,8 +91,15 @@ export function playSection(
   let fence = exact ? shotFence(v) : null
   let sealed = false
   let sealTimer: ReturnType<typeof setTimeout> | undefined
+  // Sought away from by hand while it is: by the element's own time.
+  const onAway = () => {
+    if (!sealed || ended) return
+    const at = frameOf(v.currentTime)
+    if (at < 0 || at > lastFrame) end()
+  }
   const unseal = () => {
     clearTimeout(sealTimer)
+    v.removeEventListener('seeking', onAway)
     // Once: by the time it's told again, another shot can have it.
     fence?.open()
     fence = null
@@ -170,12 +177,14 @@ export function playSection(
     lastFrameAt = performance.now()
     const shown = presentedFrame(clock(meta.mediaTime))
     if (shown > 0) moved = true
-    // Seeked away by hand: leave it be.
-    if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
+    // Nothing to decide: it can't run on. (And on a stream handed from one
+    // tool to another Safari's engine can report every frame at 0.)
     if (sealed) {
       handle = requestFrame(v, onFrame)
       return
     }
+    // Seeked away by hand: leave it be.
+    if (shown < 0 || shown > lastFrame + Math.ceil(0.75 / f)) return end()
     if (prev !== null && shown > prev) {
       recent.push(shown - prev)
       if (recent.length > span) recent.shift()
@@ -286,6 +295,7 @@ export function playSection(
   const go = () => {
     if (ended || playing) return
     if (!fence || lastFrame === 0) return start()
+    v.addEventListener('seeking', onAway)
     playing = true
     v.removeEventListener('seeked', onSeeked)
     if (handle !== null) cancelFrame(v, handle)
