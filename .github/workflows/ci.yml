@@ -82,5 +82,4 @@ jobs:
           pnpm exec playwright install webkit chromium
           P="pnpm exec playwright test -c playwright.players.config.ts"
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
-          $P --retries=0 --project=webkit sustained.spec.ts || true
-          $P --retries=0 --project=chromium sustained.spec.ts || true
+          $P --retries=0 --project=webkit sustained.spec.ts -g "round and round" || true
