@@ -437,6 +437,7 @@ jobs:
               case $f in
                 apps/web/components/live/* | apps/web/lib/live* | apps/web/app/harness/live/* | \
                 e2e/live-room/* | e2e/playwright.live.config.ts | e2e/package.json | apps/web/package.json | \
+                live/* | docker-compose.live*.yml | deploy/live* | deploy/tests/live* | apps/api/routers/live.py | \
                 pnpm-lock.yaml | apps/web/pnpm-lock.yaml | .github/workflows/ci.yml)
                   echo "  $f (Live Room)"
                   run=true
@@ -515,6 +516,63 @@ jobs:
           path: e2e/test-results
           retention-days: 7
           if-no-files-found: ignore
+
+  # The lighter copies (Data saver, Cellular) made by live/encode.sh in a real
+  # MediaMTX with the real live/mediamtx.yml (fork): two viewers of each at
+  # once, and software taking over from hardware that can't start. There's no
+  # iGPU here: that part is `live-check.sh live` on the NAS.
+  live-encoder:
+    name: Live Room encoder (MediaMTX)
+    needs: live-room-changes
+    if: needs.live-room-changes.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MEDIAMTX_IMAGE: bluenviron/mediamtx:1.21.4-ffmpeg
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: MediaMTX with the Intel driver, the same version
+        run: |
+          docker pull -q "$MEDIAMTX_IMAGE"
+          echo "MEDIAMTX_IMAGE=$MEDIAMTX_IMAGE" > .env.prod
+          bash deploy/live-gpu-image.sh docker
+          rm .env.prod
+          docker run --rm --entrypoint sh freeframe-mediamtx-gpu:local -c 'ls /usr/lib/dri/iHD_drv_video.so'
+
+      - name: The Compose files with and without an iGPU
+        run: |
+          printf 'services:\n  api:\n    image: x\n' > /tmp/base.yml
+          export LIVE_PUBLIC_HOST=example.org
+          docker compose --project-directory . -f /tmp/base.yml -f docker-compose.live.yml config | tee /tmp/plain.yml | grep -A40 'mediamtx:'
+          if grep -q 'devices:' /tmp/plain.yml; then echo '::error::the plain Live Room asks for a device'; exit 1; fi
+          docker compose --project-directory . -f /tmp/base.yml -f docker-compose.live.yml -f docker-compose.live-gpu.yml config > /tmp/gpu.yml
+          grep -q 'c 226:128 rwm' /tmp/gpu.yml && grep -q 'freeframe-mediamtx-gpu:local' /tmp/gpu.yml
+          if grep -q 'devices:' /tmp/gpu.yml; then echo '::error::the Live Room would not start without its device'; exit 1; fi
+
+      # A NAS whose graphics device has gone: the container set up for it must
+      # start, and start again after a restart.
+      - name: It starts with no graphics device at all
+        run: |
+          export LIVE_PUBLIC_HOST=example.org
+          ls -l /dev/dri 2>/dev/null || echo "(no /dev/dri on this machine)"
+          dc() { docker compose --project-directory . -f /tmp/base.yml -f docker-compose.live.yml -f docker-compose.live-gpu.yml "$@"; }
+          dc up -d --no-deps mediamtx
+          sleep 4
+          dc restart mediamtx
+          sleep 4
+          dc ps --status running --services | grep -qx mediamtx || { dc logs mediamtx; exit 1; }
+          # What the script does there: allowed to make the node, and no other.
+          dc exec -T mediamtx sh -c 'mkdir -p /dev/dri && mknod /dev/dri/renderD128 c 226 128 && ls -l /dev/dri/renderD128'
+          if dc exec -T mediamtx sh -c 'mknod /tmp/sda b 8 0 && head -c1 /tmp/sda' 2>/dev/null | grep -q .; then
+            echo '::error::more than the graphics device can be opened'; exit 1
+          fi
+          dc down
+
+      - name: Watch every copy at once, in software and with hardware broken
+        run: |
+          docker run --rm --entrypoint sh -v "$PWD/live:/live:ro" -v "$PWD/deploy/live_hw_test.py:/live_hw_test.py:ro" \
+            freeframe-mediamtx-gpu:local -c 'apk add --no-cache python3 >/dev/null && python3 /live_hw_test.py --seconds 20 --hardware skip; rc=$?; tail -n 60 /tmp/live-hw/mediamtx.log; exit $rc'
 
   # ─── Docker Build ─────────────────────────────────────────────────────────────
   docker-build:
