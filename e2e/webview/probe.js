@@ -28,7 +28,7 @@
     v.currentTime = o.t
     await sleep(500)
     const a = read(v), s1 = await snap(v), at = v.currentTime
-    await sleep(750)
+    await sleep(o.long || 1500)
     const b = read(v), s2 = await snap(v)
     const ok = a === o.want && b === o.want && s2 === o.want
     let after = ''

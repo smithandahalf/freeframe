@@ -23,6 +23,8 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 
 // ../mock.ts
 var import_node_http = __toESM(require("node:http"));
+var import_node_fs = __toESM(require("node:fs"));
+var import_node_path = __toESM(require("node:path"));
 
 // e2e/players/workspace-world.ts
 var API = process.env.E2E_API_URL ?? "http://localhost:8000";
@@ -374,17 +376,17 @@ function b64url(s) {
   return Buffer.from(s).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 var TOKEN = `${b64url('{"alg":"HS256","typ":"JWT"}')}.${b64url(JSON.stringify({ sub: ME, exp: 4102444800, type: "access" }))}.sig`;
-function answer(w2, method, path, q) {
+function answer(w2, method, path2, q) {
   const versionOf = (id) => w2.versions.find((v) => v.id === id);
   if (method !== "GET") {
-    if (path === "/auth/refresh") return { access_token: TOKEN, token_type: "bearer" };
-    w2.writes.push(`${method} ${path}`);
-    if (path.endsWith("/presence") || path.includes("/views") || path.includes("/seen")) return {};
+    if (path2 === "/auth/refresh") return { access_token: TOKEN, token_type: "bearer" };
+    w2.writes.push(`${method} ${path2}`);
+    if (path2.endsWith("/presence") || path2.includes("/views") || path2.includes("/seen")) return {};
     return void 0;
   }
   const alternate = { ...w2.versions[0], id: "peer-v1", asset_id: "alternate" };
   const peer = { ...w2.asset, name: "Alternate cut.mov", id: "alternate", latest_version: alternate };
-  switch (path) {
+  switch (path2) {
     case "/setup/status":
       return { needs_setup: false };
     case "/auth/me":
@@ -503,14 +505,14 @@ function answer(w2, method, path, q) {
       return w2.sheet(w2.cuts[1], "v2", 2, "NL_104_DC_v2.aaf");
     case "/notifications":
     case "/notifications/unread-count":
-      return path.endsWith("count") ? { count: 0 } : [];
+      return path2.endsWith("count") ? { count: 0 } : [];
     case "/chat/channels":
       return [];
     case `/projects/${P}/chat`:
       return { id: "ch-nl", name: "Northern Lights" };
   }
-  if (/^\/assets\/[^/]+\/versions\/v\d\/timecode$/.test(path)) return { start_tc: "01:00:00:00", fps: FPS, drop_frame: false, sync_offset: 0 };
-  const tr = /^\/assets\/[^/]+\/versions\/(v\d)\/transcript$/.exec(path);
+  if (/^\/assets\/[^/]+\/versions\/v\d\/timecode$/.test(path2)) return { start_tc: "01:00:00:00", fps: FPS, drop_frame: false, sync_offset: 0 };
+  const tr = /^\/assets\/[^/]+\/versions\/(v\d)\/transcript$/.exec(path2);
   if (tr) return w2.transcript(tr[1]);
   return void 0;
 }
@@ -530,12 +532,12 @@ async function serveApi(page, w2) {
   await page.route(`${API}/**`, async (route) => {
     const req = route.request();
     const url = new URL(req.url());
-    const path = url.pathname;
-    w2.requests.push(`${req.method()} ${path}${url.search}`);
+    const path2 = url.pathname;
+    w2.requests.push(`${req.method()} ${path2}${url.search}`);
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors(req.headers()["origin"]) });
-    const body = answer(w2, req.method(), path, url.searchParams);
+    const body = answer(w2, req.method(), path2, url.searchParams);
     if (body === void 0) {
-      w2.unhandled.push(`${req.method()} ${path}`);
+      w2.unhandled.push(`${req.method()} ${path2}`);
       return route.fulfill({ status: 404, headers: { ...cors(req.headers()["origin"]), "content-type": "application/json" }, body: '{"detail":"Not found"}' });
     }
     return route.fulfill({ status: 200, headers: { ...cors(req.headers()["origin"]), "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -554,6 +556,9 @@ function cors(origin) {
 var w = makeWorld();
 var handler;
 var token = "";
+var delay = 0;
+var trickle = 0;
+var FILM = import_node_path.default.resolve(process.argv[2] ?? ".");
 void serveApi({ context: () => ({ addCookies: async () => {
 } }), addInitScript: async (_f, t) => {
   token = t;
@@ -562,13 +567,43 @@ void serveApi({ context: () => ({ addCookies: async () => {
 } }, w).then(() => {
   import_node_http.default.createServer((q, s) => {
     if (q.url === "/__token") return void s.end(token);
+    const u = new URL(q.url ?? "/", "http://x");
+    if (u.pathname === "/__set") {
+      delay = +(u.searchParams.get("delay") ?? 0);
+      trickle = +(u.searchParams.get("trickle") ?? 0);
+      return void s.end("ok");
+    }
+    if (u.pathname.startsWith("/__clip/")) {
+      const f = import_node_path.default.join(FILM, u.pathname.slice(8).replace(/\.\./g, ""));
+      const all = { "access-control-allow-origin": "*", "cache-control": "no-store", "content-type": f.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp4" };
+      if (q.method === "OPTIONS") {
+        s.writeHead(204, { ...all, "access-control-allow-headers": "range" });
+        return void s.end();
+      }
+      if (!import_node_fs.default.existsSync(f)) {
+        s.writeHead(404, all);
+        return void s.end();
+      }
+      const body = import_node_fs.default.readFileSync(f);
+      const slow = f.endsWith(".m4s");
+      return void setTimeout(async () => {
+        s.writeHead(200, { ...all, "content-length": body.length });
+        if (!slow || !trickle) return void s.end(body);
+        const n = 12;
+        for (let i = 0; i < n; i++) {
+          s.write(body.subarray(Math.floor(i * body.length / n), Math.floor((i + 1) * body.length / n)));
+          await new Promise((r) => setTimeout(r, trickle / n));
+        }
+        s.end();
+      }, slow ? delay : 0);
+    }
     void handler({
       request: () => ({ url: () => `http://localhost:8000${q.url}`, method: () => q.method, headers: () => q.headers }),
       fulfill: async (r) => {
         const h = { ...r.headers };
         if (q.headers["access-control-request-headers"]) h["access-control-allow-headers"] = String(q.headers["access-control-request-headers"]);
         s.writeHead(r.status, h);
-        s.end(r.body);
+        s.end(r.body?.replaceAll("http://localhost:3000/harness/", "http://localhost:8000/__clip/"));
       }
     });
   }).listen(8e3);

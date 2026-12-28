@@ -3,8 +3,10 @@ import WebKit
 let token = CommandLine.arguments[1], script = try! String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8), label = CommandLine.arguments[3]
 struct Trial { let name: String; let wait: Int; let play: Bool; let f: Int; let k: Int }
 var trials: [Trial] = []
-for (n, w, p) in [("paused+450", 450, false), ("paused+0", 0, false), ("paused+150", 150, false), ("paused+1500", 1500, false), ("played450", 450, true)] {
-  for k in 0..<12 { trials.append(Trial(name: "\(label) \(n)", wait: w, play: p, f: [60, 60, 60, 95, 144, 200][k % 6], k: k)) }
+for d in ["delay=150", "delay=400", "delay=1000", "trickle=500"] {
+  for (n, w, p) in [("paused+450", 450, false), ("paused+0", 0, false), ("played450", 450, true)] {
+    for k in 0..<10 { trials.append(Trial(name: "\(label) \(d) \(n)", wait: w, play: p, f: [60, 60, 60, 95, 144][k % 5], k: k)) }
+  }
 }
 class H: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
   func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage) { print(m.body); fflush(stdout); if m.webView === web { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { next() } } }
@@ -43,6 +45,7 @@ func next() {
   c.userContentController.addScriptMessageHandler(h, contentWorld: .page, name: "snap")
   let o = "window.__probe={token:'\(token)',name:'\(t.name)',wait:\(t.wait),play:\(t.play),want:\(t.f),k:\(t.k),t:\((Double(t.f) + 0.5) * 1001 / 24000)};"
   c.userContentController.addUserScript(WKUserScript(source: o + script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+  _ = try? String(contentsOf: URL(string: "http://localhost:8000/__set?\(t.name.split(separator: " ")[1])")!, encoding: .utf8)
   web = WKWebView(frame: win.contentView!.bounds, configuration: c)
   web.navigationDelegate = h
   win.contentView!.addSubview(web)
