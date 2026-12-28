@@ -10,6 +10,7 @@ import { accentVars } from "@/lib/accent";
 import { withBasePath } from "@/lib/base-path";
 import { logoUrlFromApi } from "@/lib/branding-logo";
 import { serverUploadConcurrency } from "@/lib/runtime-config";
+import { PlaybackDiagnosticsPill } from "@/components/shared/playback-diagnostics-pill";
 import "./globals.css";
 
 // Rendered per request so the container's environment is read when the server
@@ -106,6 +107,7 @@ export default async function RootLayout({
           <BrandingHead />
           <ToastProvider>{children}</ToastProvider>
         </BrandingProvider>
+        <PlaybackDiagnosticsPill />
       </body>
     </html>
   );

@@ -17,16 +17,31 @@ import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { SpareVideo } from '@/components/editorial/spare-video'
+import { KEPT, KeptPicture, KeptSpare } from '@/components/editorial/kept-video'
+import { keepFrom } from '@/lib/film-loader'
+import { FilmPieces } from '@/lib/film-pieces'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { useClipInfo } from '@/lib/clip-info'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { recordFrame, type Sync } from '@/lib/gang'
+import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { makeLinks, match, NOTE, other, type Link, type Which } from '@/lib/twin-links'
 import { makeTransport, type TwinState } from '@/lib/twin-transport'
 
 /** Ganged, and no change map to go by. */
 export const NO_MAP: Sync = []
+
+/** One to start with the leader, two to take turns (lib/twin-relay). Only in
+ *  Safari's engine, the Mac app's: in Chrome the one player holds for a tenth
+ *  of a second at an edit, and more of them gain little. */
+const SPARES = 3
+
+/** Players kept from one visit to the next (lib/video-pool): none, the
+ *  further ones, or those and the earlier cut's own. Being tried: none unless
+ *  asked. The later cut's isn't this one's to keep: the workspace carries it. */
+export type Keep = 'none' | 'spares' | 'earlier'
 
 export interface TwinSide {
   assetId: string
@@ -80,6 +95,12 @@ type PaneHandle = {
   grab: (t: number, before?: number) => boolean
   cover: () => void
   uncover: () => void
+  /** Its players, the pane's own first; and the one to show. */
+  decks: () => HTMLVideoElement[]
+  front: (i: number) => void
+  /** Keep a copy of what's seen, still or player; put that copy up. */
+  keep: () => void
+  putKept: () => void
 }
 
 const Pane = React.forwardRef<
@@ -106,9 +127,15 @@ const Pane = React.forwardRef<
     selected?: boolean | null
     /** The picture's height set by hand (fork), px. */
     stageHeight?: number | null
+    /** Further players of this cut, to take turns (lib/twin-relay). */
+    spares?: number
+    onSpare?: () => void
+    /** Its own player, and its further ones, from lib/video-pool. */
+    own?: keyof typeof KEPT | null
+    keptSpares?: boolean
   }
 >(
-  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight }, ref) {
+  function Pane({ side, muted, onToggleMute, onClick, range, marks, showInfo, onRec, onBar, note, selected = null, stageHeight, spares = 0, onSpare, own: from = null, keptSpares = false }, ref) {
     const own = useAssetStream(side.src === undefined ? streamPath(side.assetId, side.versionId) : null)
     const src = side.src !== undefined ? side.src : own.url
     // The universal playhead (fork): this cut's own place, or where the
@@ -116,7 +143,19 @@ const Pane = React.forwardRef<
     const placeKey = side.remember && side.src === undefined ? playheadKey(side.assetId, side.versionId) : null
     const sideStart = side.startAt ?? null
     const startAt = React.useCallback(() => sideStart ?? (placeKey ? rememberedSeconds(placeKey) : null), [sideStart, placeKey])
-    const { videoRef, error } = useVideoPlayer(src, { detached: true, startAt })
+    const { videoRef, hlsRef, error, currentQuality } = useVideoPlayer(src, { detached: true, startAt, stream: from ? KEPT[from] : undefined })
+    // What its players have fetched of the film, for one another.
+    const [pieces] = React.useState(() => new FilmPieces())
+    React.useEffect(() => {
+      if (spares) keepFrom(hlsRef.current, pieces)
+    })
+    React.useEffect(() => () => pieces.clear(), [src, pieces])
+    const spare = React.useRef<(HTMLVideoElement | null)[]>([])
+    const shown = React.useRef(0)
+    const quiet = React.useRef(muted)
+    const all = React.useCallback(() => [videoRef.current, ...spare.current].filter((v): v is HTMLVideoElement => !!v), [videoRef])
+    /** The one on screen. */
+    const onTop = React.useCallback(() => all()[shown.current] ?? videoRef.current, [all, videoRef])
     useStreamRecovery(own, videoRef, error)
     usePlayheadMemory(videoRef, placeKey, side.pictureFps || side.fps || 24, src)
     const [now, setNow] = React.useState(0)
@@ -128,16 +167,31 @@ const Pane = React.forwardRef<
     // seen, and so the one the timecode and the map's line name.
     const held = React.useRef<number | null>(null)
     const taken = React.useRef<number | null>(null)
+    const kept = React.useRef<{ of: HTMLCanvasElement; t: number | null } | null>(null)
     const showRef = React.useRef(() => {})
+    const movingRef = React.useRef<(on: boolean) => unknown>(() => {})
     React.useImperativeHandle(ref, () => ({
       video: () => videoRef.current,
+      decks: all,
+      front: (i) => {
+        shown.current = i
+        all().forEach((v, k) => {
+          v.style.zIndex = k === i ? '' : '-1'
+          v.muted = quiet.current || k !== i
+        })
+        movingRef.current(i > 0)
+        showRef.current()
+      },
       grab: (t, before) => {
-        const v = videoRef.current
+        const v = onTop()
         const c = still.current
         if (!c) return false
         if (!v || v.readyState < 2 || !v.videoWidth) {
+          // Playing, and run dry: its picture is still on screen, and the copy
+          // taken in passing just before is of it, or a frame or two short.
+          const lately = !!v && !v.paused && taken.current !== null && Math.abs(taken.current - t) < 0.25
           // Nothing on it yet: black, rather than what it shows as it gets there.
-          if (before === undefined) {
+          if (before === undefined && !lately) {
             c.width = c.width || 16
             const g = c.getContext('2d')
             g?.fillRect(0, 0, c.width, c.height)
@@ -176,7 +230,36 @@ const Pane = React.forwardRef<
         held.current = null
         showRef.current()
       },
+      keep: () => {
+        const v = onTop()
+        const c = still.current
+        const up = c?.style.visibility === 'visible'
+        if (!v || !c || (!up && (v.readyState < 2 || !v.videoWidth))) return
+        const k = (kept.current ??= { of: document.createElement('canvas'), t: null })
+        const [width, height] = up ? [c.width, c.height] : [v.videoWidth, v.videoHeight]
+        if (k.of.width !== width || k.of.height !== height) Object.assign(k.of, { width, height })
+        k.of.getContext('2d')?.drawImage(up ? c : v, 0, 0, width, height)
+        k.t = up ? held.current : v.currentTime
+      },
+      putKept: () => {
+        const c = still.current
+        const k = kept.current
+        if (!c || !k) return
+        if (c.width !== k.of.width || c.height !== k.of.height) Object.assign(c, { width: k.of.width, height: k.of.height })
+        c.getContext('2d')?.drawImage(k.of, 0, 0)
+        c.style.visibility = 'visible'
+        held.current = taken.current = k.t
+      },
     }))
+    // Its picture is given back as it goes: Safari's engine keeps a canvas's
+    // memory (8 MB at 1080p) until it next clears up, which can be long after.
+    React.useEffect(() => {
+      const c = still.current
+      return () => {
+        if (c) c.width = c.height = 0
+        if (kept.current) kept.current.of.width = kept.current.of.height = 0
+      }
+    }, [])
     // The latest side and listener, for the video's own events.
     const latest = React.useRef({ side, onRec })
     React.useEffect(() => {
@@ -186,24 +269,34 @@ const Pane = React.forwardRef<
       const v = videoRef.current
       if (!v) return
       const tick = () => {
-        const t = held.current ?? v.currentTime
+        const t = held.current ?? (onTop() ?? v).currentTime
         setNow(t)
         const { side: s, onRec: report } = latest.current
         report?.(recordFrame(s, t))
       }
       showRef.current = tick
       // While playing, the map's line moves every frame, not four times a second.
+      // (Whichever of its players is up; only its own says when it moves on.)
       let raf = 0
-      const frame = () => {
+      let last = 0
+      const frame = (at: number) => {
         const { side: s, onRec: report } = latest.current
-        report?.(recordFrame(s, held.current ?? v.currentTime))
+        const t = held.current ?? (onTop() ?? v).currentTime
+        report?.(recordFrame(s, t))
+        if (shown.current && at - last > 250) {
+          last = at
+          setNow(t)
+        }
         raf = requestAnimationFrame(frame)
       }
       const onPlay = () => {
         cancelAnimationFrame(raf)
         raf = requestAnimationFrame(frame)
       }
-      const onStop = () => cancelAnimationFrame(raf)
+      movingRef.current = (on) => (on ? onPlay() : v.paused && cancelAnimationFrame(raf))
+      const onStop = () => {
+        if (!shown.current) cancelAnimationFrame(raf)
+      }
       v.addEventListener('play', onPlay)
       v.addEventListener('pause', onStop)
       v.addEventListener('ended', onStop)
@@ -222,7 +315,7 @@ const Pane = React.forwardRef<
         v.removeEventListener('loadedmetadata', meta)
         v.removeEventListener('durationchange', meta)
       }
-    }, [videoRef, src])
+    }, [videoRef, src, onTop])
     const sec = (rec: number) => (rec - side.startFrame + side.frameOffset) / (side.fps || 24)
     const pct = (t: number) => (dur ? Math.max(0, Math.min(100, (t / dur) * 100)) : 0)
     const at = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -236,18 +329,43 @@ const Pane = React.forwardRef<
     }
     const recAt = (t: number) => recordFrame(side, t)
     React.useEffect(() => {
-      if (videoRef.current) videoRef.current.muted = muted
-    }, [videoRef, muted, src])
+      quiet.current = muted
+      const top = onTop()
+      for (const v of all()) v.muted = muted || v !== top
+    }, [all, onTop, muted, src])
     // The frame it's in: parked at its middle, rounding read the next one.
     const rec = recAt(now)
+    const Spare = keptSpares ? KeptSpare : SpareVideo
     return (
       <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', (selected ?? !muted) ? 'border-accent ring-1 ring-accent/50' : 'border-border')} data-selected={selected ?? undefined}>
         <div
           data-stage=""
-          className="relative mx-auto aspect-video max-h-[34vh] w-full bg-black"
+          className="relative isolate mx-auto aspect-video max-h-[34vh] w-full bg-black"
           style={stageHeight ? { maxHeight: stageHeight, height: stageHeight } : undefined}
         >
-          <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          {from ? (
+            <KeptPicture kind={from} videoRef={videoRef} onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          ) : (
+            <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
+          )}
+          {src && Array.from({ length: spares }, (_, i) => (
+            <Spare
+              key={`${src}-${i}`}
+              ref={(v) => {
+                spare.current[i] = v
+              }}
+              src={src}
+              level={currentQuality}
+              // (The first keeps its sound: it starts with the leader, on the beat.)
+              silent={i > 0}
+              pieces={pieces}
+              onReady={() => onSpare?.()}
+              onClick={onClick}
+            />
+          ))}
+          {/* Between its own player and the further ones: should that be faded or
+              empty for a moment, what they wait on isn't seen through it. */}
+          {spares > 0 && <span className="pointer-events-none absolute inset-0 bg-black" style={{ zIndex: -1 }} />}
           <canvas ref={still} data-still="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" style={{ visibility: 'hidden' }} />
           {note && (
             <span role="status" className="pointer-events-none absolute right-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur">
@@ -361,8 +479,15 @@ export const TwinPlayer = React.forwardRef<
     onShot?: (ranges: { old: RecRange; new: RecRange }) => void
     /** The pictures' height set by hand (fork, lib/stage-height), px. */
     stageHeight?: number | null
+    /** Further players for the cut that follows (lib/twin-relay). */
+    spares?: number
+    keep?: Keep
+    /** For measurements: the later cut's player kept too, standing in for the
+     *  workspace's own carrying of it (#405). */
+    carried?: boolean
   }
->(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, onShot, stageHeight }, ref) {
+>(function TwinPlayer({ from: fromCut, to: toCut, preroll = 2, marks, onRecs, gang = NO_MAP, links, onShot, stageHeight, spares: asked, keep = 'none', carried = false }, ref) {
+  const spares = asked ?? (isWebKitOnly() ? SPARES : 0)
   // Each side at its picture's exact rate (fork): a 23.976 cut's AAF says
   // "24", and counting its frames at 24 would drift 3.6 s an hour.
   const cutOf = (s: TwinSide) => ({ fps: s.fps, start_frame: s.startFrame, cut_points: s.shots?.map((x) => x[0]) })
@@ -395,6 +520,8 @@ export const TwinPlayer = React.forwardRef<
   React.useLayoutEffect(() => {
     sides.current = { from, to, muteA, muteB }
   })
+  // Where the loop starts in each cut, while it's on.
+  const looped = React.useRef<Record<Which, [number, number] | null>>({ old: null, new: null })
   const [transport] = React.useState(() => {
     const pane = (w: Which) => (w === 'old' ? a : b).current
     return makeTransport({
@@ -407,10 +534,25 @@ export const TwinPlayer = React.forwardRef<
       grab: (w, t, before) => pane(w)?.grab(t, before) ?? false,
       cover: (w) => pane(w)?.cover(),
       uncover: (w) => pane(w)?.uncover(),
+      decks: (w) => pane(w)?.decks() ?? [],
+      front: (w, i) => pane(w)?.front(i),
+      loop: (w) => looped.current[w]?.[0] ?? null,
+      loopEnd: (w) => looped.current[w]?.[1] ?? null,
+      keep: (w) => pane(w)?.keep(),
+      putKept: (w) => pane(w)?.putKept(),
       changed: setMoving,
+      // Preview only: the lab tries both ways.
+      trims: () => (window as unknown as { __ffTrims?: boolean }).__ffTrims,
+      without: (part) => (window as unknown as { __ffWithout?: string[] }).__ffWithout?.includes(part),
+      told: (what) => (window as unknown as { __ffTold?: string[] }).__ffTold?.push(`${Math.round(performance.now())} ${what}`),
     })
   })
   const pairs = React.useMemo(() => (gang === null ? null : makeLinks(links, gang)), [gang, links])
+  // Which cut has further players: the silent one, in Gang. They're kept while
+  // it's let go, so that they're there as it comes back.
+  const [spared, setSpared] = React.useState<Which | null>(null)
+  const sparing: Which | null = !pairs ? spared : pairs.length < 2 ? null : muteA ? 'old' : muteB ? 'new' : null
+  if (sparing !== spared) setSpared(sparing)
   React.useEffect(() => {
     if (pairs) transport.setLinks(pairs, pairs.length > 0)
     transport.setGang(pairs !== null)
@@ -477,7 +619,9 @@ export const TwinPlayer = React.forwardRef<
   // latest state is read from a ref, so the loop isn't restarted each render.
   const watch = React.useRef({ loop, ab, ra: region(from, ranges.old), rb: region(to, ranges.new) })
   React.useEffect(() => {
-    watch.current = { loop, ab, ra: region(from, ranges.old), rb: region(to, ranges.new) }
+    const [ra, rb] = [region(from, ranges.old), region(to, ranges.new)]
+    watch.current = { loop, ab, ra, rb }
+    looped.current = loop && !ab ? { old: ra, new: rb } : { old: null, new: null }
   })
   React.useEffect(() => {
     if (!playing) return
@@ -652,8 +796,8 @@ export const TwinPlayer = React.forwardRef<
   return (
     <div className="rounded-xl border border-border bg-bg-secondary p-2">
       <div className="flex flex-col gap-2 md:flex-row">
-        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} />
-        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} />
+        <Pane ref={a} side={from} muted={muteA} onToggleMute={() => hear('a')} onClick={press('old')} note={ab ? null : NOTE[moving.shows.old]} selected={ganged ? null : moving.active === 'old'} range={ranges.old} marks={marks?.old ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('old', r))} onBar={bar('old')} stageHeight={stageHeight} spares={spared === 'old' ? spares : 0} onSpare={transport.look} own={keep === 'earlier' ? 'earlier' : null} keptSpares={keep !== 'none'} />
+        <Pane ref={b} side={to} muted={muteB} onToggleMute={() => hear('b')} onClick={press('new')} note={ab ? null : NOTE[moving.shows.new]} selected={ganged ? null : moving.active === 'new'} range={ranges.new} marks={marks?.new ?? []} showInfo={showInfo} onRec={onRecs && ((r) => onRecs('new', r))} onBar={bar('new')} stageHeight={stageHeight} spares={spared === 'new' ? spares : 0} onSpare={transport.look} own={carried ? 'carried' : null} keptSpares={keep !== 'none'} />
       </div>
       <div className="mt-2 flex items-center gap-2 px-1 text-xs text-text-tertiary">
         <button

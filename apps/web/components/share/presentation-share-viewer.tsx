@@ -107,7 +107,7 @@ function StageVideo({ src, audio, autoPlay, onEnded }: { src: string; audio?: bo
           const hls = new Hls({ enableWorker: true, ...hlsStartConfig() })
           hls.loadSource(src)
           hls.attachMedia(media)
-          const unguard = guardHls(media, hls, Hls.Events.FRAG_BUFFERED)
+          const unguard = guardHls(media, hls, Hls.Events)
           hls.on(Hls.Events.MANIFEST_PARSED, play)
           destroy = () => {
             unguard()

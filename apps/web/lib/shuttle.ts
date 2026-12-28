@@ -7,6 +7,12 @@
 const RATES = [1, 2, 4, 8]
 const next = (r: number) => RATES.find((x) => x > r) ?? RATES[RATES.length - 1]
 
+/** The most one step back makes up for, s: after a wait for loading, or a
+ *  page that was held up, it goes on from there rather than leaping. */
+const LONGEST = 0.5
+/** Further than this from where it was put, s: moved by hand. */
+const MOVED = 0.1
+
 type State = { dir: 0 | 1 | -1; rate: number; raf: number; last: number }
 const states = new WeakMap<HTMLVideoElement[], State>()
 let current: { videos: HTMLVideoElement[]; st: State } | null = null
@@ -44,16 +50,32 @@ export function shuttle(videos: HTMLVideoElement[], dir: 1 | -1 | 0) {
   }
   for (const v of videos) v.pause()
   st.last = performance.now()
+  const sources = videos.map((v) => v.currentSrc)
+  /** Where each was last put. */
+  let put: number[] | null = null
   const tick = (now: number) => {
-    const dt = (now - st.last) / 1000
-    st.last = now
-    let atStart = true
-    for (const v of videos) {
-      if (v.seeking) continue
-      v.currentTime = Math.max(0, v.currentTime - dt * st.rate)
-      if (v.currentTime > 0) atStart = false
+    // Something else has it now (played, moved by hand, another film, closed)
+    // or nobody is looking: leave it where it is.
+    const taken = videos.some((v, i) => !v.paused || !v.isConnected || v.currentSrc !== sources[i] || !!v.error || (put && Math.abs(v.currentTime - put[i]) > MOVED))
+    if (taken || document.hidden) {
+      st.dir = 0
+      st.rate = 1
+      return
     }
-    if (atStart) return stop(st, videos)
+    // A step still under way: wait for it, all of them together, and make up
+    // the time with the next. (It isn't the start of the film: taken for that,
+    // J went back a frame and stopped.)
+    if (!videos.some((v) => v.seeking)) {
+      const dt = Math.min(LONGEST, Math.max(0, (now - st.last) / 1000))
+      st.last = now
+      if (dt > 0) {
+        put = videos.map((v) => Math.max(0, v.currentTime - dt * st.rate))
+        videos.forEach((v, i) => {
+          if (v.currentTime > 0) v.currentTime = put![i]
+        })
+        if (put.every((t) => t === 0)) return stop(st, videos)
+      }
+    }
     st.raf = requestAnimationFrame(tick)
   }
   st.raf = requestAnimationFrame(tick)

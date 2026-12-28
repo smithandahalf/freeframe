@@ -44,6 +44,9 @@ export interface PreviewShot {
   frames?: number
 }
 
+/** The page's clock, ms. Read by what a key, a click or the video sets off, never while rendering. */
+const timeNow = () => performance.now()
+
 export function ShotPreview({
   assetId,
   versionId,
@@ -248,6 +251,8 @@ export function ShotPreview({
   const lastFrameRef = React.useRef(0)
   // When the cover went on (0: off), for the watchdog below.
   const coveredSince = React.useRef(0)
+  // Playing again, uncovered: the picture on screen is a frame of this shot.
+  const keeping = React.useRef(false)
   const cover = React.useCallback((on: boolean) => {
     const opacity = on ? '1' : '0'
     if (coverRef.current && coverRef.current.style.opacity !== opacity) coverRef.current.style.opacity = opacity
@@ -265,6 +270,7 @@ export function ShotPreview({
   // Where the user has gone (the bar, a step, I/O) while it was still covered:
   // uncovered once it's there, not on the picture it's leaving.
   const uncoverThere = (v: HTMLVideoElement) => {
+    keeping.current = false
     if (!coveredSince.current) return
     const there = () => {
       if (v.seeking) return
@@ -285,7 +291,7 @@ export function ShotPreview({
    * uncover on the first frame reported while playing, which in Safari (the
    * Mac app) was mostly the shot's second: the first went by under the cover.
    * Now it goes there paused, uncovers once that frame is on screen, and only
-   * then plays.
+   * then plays. Played again, it isn't covered at all: see `keeping`.
    */
   const begin = React.useCallback(() => {
     const v = videoRef.current
@@ -294,14 +300,22 @@ export function ShotPreview({
     // since still holds.
     if (!opening.current) thenPlay.current = true
     interrupt()
-    cover(true)
-    lastFrameRef.current = performance.now()
+    lastFrameRef.current = timeNow()
     const f = 1 / (fpsRef.current || 24)
     const target = Math.max(0, shotRef.current.start - padRef.current)
+    // Played again (R, Space, the loop; R again before it's there): what's on
+    // screen is a frame of this very shot, uncovered, and stays until its first
+    // one is there (also while seeking, when Chrome has it down as not ready). Covered,
+    // every replay went black for a sixth of a second. Anything else (just
+    // opened, another shot, a handle, a seek elsewhere) is covered.
+    const t = v.currentTime
+    const inside = v.seeking ? keeping.current : v.readyState >= 2 && t >= target - f / 2 && t < shotRef.current.end + padRef.current
+    keeping.current = !coveredSince.current && inside
+    if (!keeping.current) cover(true)
     const single = shotRef.current.end + padRef.current - target < f
     // Nothing on screen yet (just opened): no older picture to wait out.
     const blank = v.readyState < 2
-    openedAt.current = performance.now()
+    openedAt.current = timeNow()
     if (!v.paused) v.pause()
     steps.current = { prev: null, recent: [] }
     starting.current = true
@@ -321,6 +335,7 @@ export function ShotPreview({
     let raf = 0
     let refreshes = 0
     const go = () => {
+      keeping.current = false
       cancelStart.current()
       cover(false)
       lastFrameRef.current = performance.now()

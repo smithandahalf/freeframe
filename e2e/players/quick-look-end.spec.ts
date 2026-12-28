@@ -66,9 +66,9 @@ test.afterAll(() => {
 })
 
 /** Watches from now until the picture has been still for `rest` ms. */
-async function watch(page: Page, rest: number, cap = 20_000): Promise<{ seen: Sample[]; worst: number; engine: string }> {
+async function watch(page: Page, rest: number, cap = 20_000, again = false): Promise<{ seen: Sample[]; worst: number; engine: string }> {
   return page.evaluate(
-    ({ rest, cap }) =>
+    ({ rest, cap, again }) =>
       new Promise<{ seen: Sample[]; worst: number; engine: string }>((resolve) => {
         const c = document.createElement('canvas')
         c.width = 384
@@ -83,7 +83,14 @@ async function watch(page: Page, rest: number, cap = 20_000): Promise<{ seen: Sa
           const v = document.querySelector<HTMLVideoElement>('[role="dialog"] video')
           const cover = v?.nextElementSibling as HTMLElement | null
           let n = -1
-          if (v && v.readyState >= 2 && Number(cover?.style.opacity || 0) < 0.5) {
+          const open = Number(cover?.style.opacity || 0) < 0.5
+          // Played again, Chrome isn't "ready" during the seek, with the picture
+          // before still up: nothing to read, and not black. Covered is.
+          if (again && v && open && v.readyState < 2) {
+            requestAnimationFrame(tick)
+            return
+          }
+          if (v && v.readyState >= 2 && open) {
             g.drawImage(v, 0, 0, 384, 64)
             const px = g.getImageData(0, 24, 384, 1).data
             n = 0
@@ -99,7 +106,7 @@ async function watch(page: Page, rest: number, cap = 20_000): Promise<{ seen: Sa
         }
         requestAnimationFrame(tick)
       }),
-    { rest, cap },
+    { rest, cap, again },
   )
 }
 
@@ -177,5 +184,35 @@ for (const pref of ['best', '64', '32', 'auto'] as const) {
     // The rung picked, in every picture of every play; Auto is the player's own choice.
     if (pref !== 'auto') expect([...new Set(heights)], rows.join('\n')).toEqual([pref === '32' ? 32 : 64])
     if (pref !== 'auto') await expect(page.getByLabel('Quality')).toHaveValue(pref)
+  })
+}
+
+for (const key of ['24', '23976'] as const) {
+  test(`${key}: played again, a quick look never goes black`, async ({ page, browserName }) => {
+    const r = RATES[key]
+    const [a, z] = [2 * r.seg - 5, 2 * r.seg + 18]
+    await open(page, key, a, z)
+    await watch(page, 500)
+    const press = async (keys: string[], gap: number) => {
+      const seeing = watch(page, 700, 20_000, true)
+      for (const k of keys) {
+        await page.keyboard.press(k)
+        if (gap) await page.waitForTimeout(gap)
+      }
+      return (await seeing).seen
+    }
+    const rows: string[] = []
+    const wrong: string[] = []
+    for (const [name, keys, gap] of [['R', ['r'], 0], ['R again', ['r'], 0], ['Space', [' '], 0], ['R three times at once', ['r', 'r', 'r'], 0], ['R while it plays', ['r', 'r', 'r'], 300], ['R, paused while it starts', ['r', ' '], 0]] as const) {
+      const seen = await press([...keys], gap)
+      const t = seen[0].at
+      const row = `${name}: ${seen.map((s) => `${s.n}@${Math.round(s.at - t)}`).join(' ')}`
+      rows.push(row)
+      const stopped = name.startsWith('R, paused')
+      const first = seen.findIndex((s) => s.n === a)
+      if (seen.some((s) => s.n < a || s.n > z) || first < 0 || first > 1 || (!stopped && seen[seen.length - 1].n !== z) || (stopped && seen[seen.length - 1].n > a + 2)) wrong.push(row)
+    }
+    console.log(`AGAIN [${browserName}] ${key}\n  ${rows.join('\n  ')}`)
+    expect(wrong, rows.join('\n')).toEqual([])
   })
 }
