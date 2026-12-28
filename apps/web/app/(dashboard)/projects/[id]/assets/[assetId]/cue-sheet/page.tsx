@@ -62,6 +62,7 @@ import {
 import { cn } from '@/lib/utils'
 import { CueWaveform, ListenButton, MusicStrip } from '@/components/editorial/music-strip'
 import { AudioClock, useHear } from '@/lib/music-solo'
+import { TrackerRows } from '@/components/editorial/tracker-rows'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { usePlayheadRows } from '@/hooks/use-playhead-rows'
 import { playheadKey, writePlayhead } from '@/lib/playhead'
@@ -555,7 +556,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                 </tr>
               </thead>
               <tbody>
-                {cues.map((c, i) => (
+                <TrackerRows rows={cues} list={playListRef} selector="tr[data-cue-row]" estimate={62}
+                  pinned={(c, i) => c.id === picked || listen?.id === c.id || playLiveKeys.has(c.id) || playSelector === `[data-cue-row="${i}"]`}
+                  anchor={(c, i, height) => <tr key={c.id} data-cue-row={i} data-collab-row={c.id} aria-hidden="true" style={{ height: rowH.get(c.id) ?? height }}><td className="p-0" /></tr>}>
+                  {(c, i) => (
                   <React.Fragment key={c.id}>
                   <ContextMenuArea items={cueMenu(c, i)}>
                   <tr
@@ -728,8 +732,9 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     </tr>
                   )}
                   </React.Fragment>
-                ))}
-              </tbody>
+                )}
+              </TrackerRows>
+            </tbody>
             </table>
             <BackToPlayhead listRef={playListRef} selector={playSelector} />
           </div>

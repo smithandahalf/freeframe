@@ -29,6 +29,7 @@ import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { adjacentRow, edgeTime } from '@/lib/tracker-navigation'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
+import { TrackerRows } from '@/components/editorial/tracker-rows'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { followingPlayhead, playheadKey } from '@/lib/playhead'
 import { revealIn, useHandsOn } from '@/lib/scroll-follow'
@@ -533,7 +534,10 @@ export function ContinuitySheet({
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, i) => {
+              <TrackerRows rows={rows} list={sceneListRef} selector="tr[id^='crow-']" estimate={73}
+                pinned={r => r.id === open || r.id === dragId || r.id === liveScene}
+                anchor={(r, _, height) => <tr key={r.id} id={`crow-${r.id}`} aria-hidden="true" style={{ height }}><td className="p-0" /></tr>}>
+                  {(r, i) => {
                 const shots = sheet.shots.filter((s) => (s.a + s.b) / 2 >= r.start && (s.a + s.b) / 2 < r.end)
                 const isOpen = open === r.id
                 const match = evidence.get(r.id)
@@ -793,7 +797,8 @@ export function ContinuitySheet({
                     )}
                   </React.Fragment>
                 )
-              })}
+              }}
+              </TrackerRows>
             </tbody>
           </table>
           <BackToPlayhead listRef={sceneListRef} selector={liveScene ? `#crow-${liveScene}` : null} />
