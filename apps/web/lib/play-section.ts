@@ -35,7 +35,7 @@ import { shotFence } from '@/lib/shot-fence'
  * the end. So there, where there's time for it, it plays into the last frame
  * and pauses on it by the clock (rideIn in lib/quick-look-seek).
  *
- * With hls.js in Chrome none of that is needed as a rule: while the shot plays
+ * With hls.js none of that is needed as a rule: while the shot plays
  * there's nothing after it for the browser to show, and it stops on the last
  * frame by itself (lib/shot-fence). What's above is for until that's in place,
  * and where it can't be.
@@ -82,8 +82,8 @@ export function playSection(
   let playing = false
   // hls.js or a file: the presented frames' times are on the element's clock.
   const exact = !isPlaylistSrc(v)
-  // What's after the shot, kept from the browser (Chrome): `sealed` once it is.
-  let fence = exact && !isWebKitOnly() ? shotFence(v) : null
+  // What's after the shot, kept from the browser: `sealed` once it is.
+  let fence = exact ? shotFence(v) : null
   let sealed = false
   let sealTimer: ReturnType<typeof setTimeout> | undefined
   const unseal = () => {

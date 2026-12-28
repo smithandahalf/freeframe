@@ -508,7 +508,8 @@ export function useVideoPlayer(
         ...hlsStartConfig(),
         ...(startAt !== null && startAt > 0 ? { startPosition: startAt } : {}),
       })
-      unfence = attachShotFence(video, hls, Hls.Events)
+      // (Not on the previous path, kept as it was.)
+      if (engine !== 'previous') unfence = attachShotFence(video, hls, Hls.Events)
       hlsRef.current = hls
       hls.loadSource(src)
       hls.attachMedia(video)
