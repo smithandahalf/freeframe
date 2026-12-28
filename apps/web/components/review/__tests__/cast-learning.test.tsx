@@ -30,5 +30,8 @@ it('refreshes on opening and editing, ignores a stale match after undo and does 
   view.rerender({...undo,stored:[]})
   await act(()=>vi.advanceTimersByTimeAsync(2000))
   expect(studio).toHaveBeenCalledTimes(2)
+  act(()=>view.result.current.retry())
+  await act(()=>vi.advanceTimersByTimeAsync(1))
+  expect(studio).toHaveBeenCalledTimes(3)
   view.unmount()
 })

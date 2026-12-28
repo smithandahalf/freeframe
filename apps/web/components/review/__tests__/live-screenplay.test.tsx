@@ -85,3 +85,27 @@ it.each([true,false])('matches transcript speaker colors in screenplay (inline %
     expect(cue).toHaveStyle({color:speakerColor(name)})
   }
 })
+
+it('keeps the exact distant scene and speaker editable without mounting an entire feature', () => {
+  vi.stubGlobal('IntersectionObserver',class { observe(){} disconnect(){} unobserve(){} })
+  try {
+    const segments=Array.from({length:1000},(_,i)=>({start:i*3,end:i*3+2,text:'Line '+i,speaker:'Guide'}))
+    const rows=segments.map((line,i)=>({...line,id:String(i),location:'Place '+i,number:String(i),description:'Action '+i}))
+    const change=vi.fn()
+    const {container}=render(<SWRConfig value={{provider:()=>new Map(),revalidateOnMount:false,
+      fallback:{'/assets/film/continuity/sheet':{version_id:'cut',rows}}}}>
+      <CharacterLab inline={{change,highlight:text=>text}} initialView="Screenplay" project="project" asset="film"
+        version="cut" revision="1" segments={segments} close={vi.fn()} approve={vi.fn()} audition={vi.fn()} canSave={false}/>
+    </SWRConfig>)
+    move(2701)
+    expect(container.querySelector('[data-active-scene]')).toHaveTextContent('Action 900')
+    expect(container.querySelector('[data-reading="900"]')).toHaveAttribute('aria-current','time')
+    expect(container.querySelectorAll('[data-reading]').length).toBeLessThan(64)
+    const speaker=screen.getByLabelText('Speaker of line 901')
+    fireEvent.focus(speaker)
+    fireEvent.change(speaker,{target:{value:'__none'}})
+    expect(change).toHaveBeenCalledWith(900,'__none')
+    move(4)
+    expect(container.querySelector('[data-reading="1"]')).toHaveAttribute('aria-current','time')
+  }finally{vi.unstubAllGlobals()}
+})

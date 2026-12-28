@@ -37,6 +37,7 @@ import { exportAsset } from '@/lib/tracker-export'
 import { ImportAafButton, TrackPicker } from '@/components/editorial/edit-import-controls'
 import { RowGrip, RowHeight, onRowEdge, useRowHeights } from '@/lib/row-heights'
 import { shotStartup, type ShotStartup } from '@/lib/shot-startup'
+import { TrackerRows } from '@/components/editorial/tracker-rows'
 import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { frameToSeconds, recordClock, recordFrameAt, timecode, reelTimecode } from '@/lib/cue-sheet'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
@@ -831,7 +832,13 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                 </tr>
               </thead>
               <tbody>
-                {shots.map((s, i) => (
+                <TrackerRows rows={shots} list={playListRef} selector="tr[data-shot-row]" estimate={72}
+                  pinned={(s, i) => s.key === picked || i === preview || playLiveKeys.has(s.key) || playSelector === `[data-shot-row="${i}"]`}
+                  anchor={(s, i, height) => (
+                    <tr key={s.key} data-shot-row={i} data-collab-row={s.key} aria-hidden="true"
+                      style={{ height: rowH.get(s.key) ?? height }}><td className="p-0" /></tr>
+                  )}>
+                  {(s, i) => (
                   <ContextMenuArea key={s.key} items={rowMenu(s, i)}>
                   <tr
                     // Right-click in a field keeps the browser's own menu (copy, paste).
@@ -888,7 +895,8 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                     </RowHeight.Provider>
                   </tr>
                   </ContextMenuArea>
-                ))}
+                  )}
+                </TrackerRows>
               </tbody>
             </table>
             <BackToPlayhead listRef={playListRef} selector={playSelector} />

@@ -12,6 +12,7 @@ type Props={owner?:string;project:string;archiveId:string;lab:Lab|null;connectio
 
 export function useCastLearning({owner,project,archiveId,lab,connection,stored,history,excluded,enabled}:Props){
   const [attempt,retry]=React.useReducer(n=>n+1,0)
+  const manual = React.useRef(false)
   const [state,set]=React.useState<State>()
   const report=lab?.report,labels=lab?.labels,stamp=lab?.archive?.savedAt
   const ready=enabled&&owner&&lab?.archive&&history&&stored&&report&&labels&&
@@ -65,8 +66,10 @@ export function useCastLearning({owner,project,archiveId,lab,connection,stored,h
     const start=(secondTry:boolean)=>void refresh(secondTry).catch(()=>{
       if(!signal.aborted)set({revision,blocked,failed:true,note:'Could not update matches. Your saved decisions are unchanged.'})
     })
-    const timer=window.setTimeout(()=>start(false),1200)
+    const delay = manual.current ? 0 : 450
+    manual.current = false
+    const timer=window.setTimeout(()=>start(false),delay)
     return ()=>{window.clearTimeout(timer);window.clearTimeout(retryTimer);controller.abort()}
   },[owner,archiveId,project,revision,connection,report,labels,history,inputs])
-  return {result:state?.revision===revision?state:undefined,retry:()=>{cache.current=null;retry()}}
+  return {result:state?.revision===revision?state:undefined,retry:()=>{cache.current=null;manual.current=true;retry()}}
 }

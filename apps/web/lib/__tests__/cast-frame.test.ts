@@ -45,3 +45,41 @@ it('retries temporary failures without blocking other frames or repeating permis
   await expect(castFrame('film','v',6,signal)).rejects.toMatchObject({status:403})
   expect(post).toHaveBeenCalledTimes(5)
 })
+
+it('reuses a precise frame across cards and Find face, but respects retries, accounts and expiry',async()=>{
+  vi.useFakeTimers()
+  const {signal}=new AbortController()
+  const account=(sub:string)=>localStorage.setItem('ff_access_token','x.'+btoa(JSON.stringify({sub}))+'.x')
+  post.mockResolvedValue(jpeg)
+  try {
+    account('one')
+    await castFrame('film','v',100,signal)
+    for(let i=0;i<20;i++)await still(report,100,signal)
+    expect(post).toHaveBeenCalledTimes(1)
+    await castFrame('film','v',100.001,signal)
+    await castFrame('film','other',100,signal)
+    await castFrame('film','v',100,signal,true)
+    expect(post).toHaveBeenCalledTimes(4)
+    account('two')
+    await castFrame('film','v',100,signal)
+    await vi.advanceTimersByTimeAsync(120001)
+    await castFrame('film','v',100,signal)
+    expect(post).toHaveBeenCalledTimes(6)
+  }finally{localStorage.removeItem('ff_access_token')}
+})
+
+it('evicts old pictures and never queues a pre-cancelled preview',async()=>{
+  const controller=new AbortController()
+  const frame=(time:number)=>castFrame('film','large',time,controller.signal)
+  localStorage.setItem('ff_access_token','x.'+btoa(JSON.stringify({sub:'viewer'}))+'.x')
+  try{
+    post.mockResolvedValue(jpeg)
+    for(let t=0;t<49;t++)await frame(t)
+    await frame(48)
+    expect(post).toHaveBeenCalledTimes(49)
+    await frame(0)
+    expect(post).toHaveBeenCalledTimes(50)
+    controller.abort()
+    await expect(frame(48)).rejects.toMatchObject({name:'AbortError'})
+  }finally{localStorage.removeItem('ff_access_token')}
+})

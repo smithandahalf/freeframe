@@ -1,7 +1,6 @@
 'use client'
 
 import * as React from 'react'
-import useSWR from 'swr'
 import { castFrame } from '@/lib/cast-frame'
 import { SampleTools } from './face-assignment'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
@@ -71,15 +70,15 @@ function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:s
     observer.observe(ref.current)
     return ()=>observer.disconnect()
   },[ready])
-  const {data:url,mutate}=useSWR<string>(visible?['cast-preview',asset,version,target]:null,null,{keepPreviousData:false})
+  const [url,setUrl]=React.useState('')
   const displayed=!!url&&ready===url
   const unavailable=failed
   React.useEffect(()=>{
     if(!visible||url||failed)return
     const controller=new AbortController()
     const {signal}=controller
-    void castFrame(asset,version,target,signal).then(image=>{
-      if(!signal.aborted)void mutate(image,{revalidate:false})
+    void castFrame(asset,version,target,signal,attempt>0).then(image=>{
+      if(!signal.aborted)setUrl(image)
     },error=>{
       if(signal.aborted)return
       const status=error?.status
@@ -88,9 +87,9 @@ function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:s
       fail(true)
     })
     return ()=>controller.abort()
-  },[asset,version,target,visible,url,failed,attempt,mutate])
+  },[asset,version,target,visible,url,failed,attempt])
   function reload(){
-    void mutate(undefined,{revalidate:false})
+    setUrl('')
     loaded('')
     explain('')
     fail(false)

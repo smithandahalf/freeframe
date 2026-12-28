@@ -6,6 +6,7 @@ import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import { SampleTranscript } from './sample-media'
 import * as React from 'react'
 import { flushSync } from 'react-dom'
+import { TranscriptRows } from './transcript-rows'
 import { CharacterPasses } from './character-passes'
 import { positioned, positionRequest } from '@/lib/face-positions'
 import { castPortraits, type CastPortraits, readPositions, writePositions, saveMatch } from '@/lib/character-archive'
@@ -335,8 +336,14 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const lines=React.useMemo(()=>{
     if(mode!=='Screenplay')return []
     const text=segments.map((s,i)=>({start:s.start,i,scene:null as SheetRow|null}))
-    return [...text,...scenes.map(scene=>({start:scene.start,i:-1,scene}))].sort((a,b)=>a.start-b.start || a.i-b.i)
+    // Keep original transcript indices for edits and search. Each heading
+    // gets its own negative index so following one never mounts every scene.
+    return [...text,...scenes.map((scene,index)=>({start:scene.start,i:-1-index,scene}))].sort((a,b)=>a.start-b.start || (a.scene && b.scene ? 0 : a.i-b.i))
   },[segments,scenes,mode])
+  const lineFilter = inline?.visible
+  const readingRows = React.useMemo(() => lineFilter
+    ? lines.filter(row => !row.scene && lineFilter.has(row.i))
+    : lines, [lines, lineFilter])
   const sceneIndex = useReviewStore(state => {
     if (mode !== 'Screenplay') return -1
     const time = state.playheadTime
@@ -907,11 +914,13 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         {!scenes.length&&<span>Dialogue only · no matching scene sheet loaded</span>}
       </div>
       <ReadingTimer line={segments[active]} scene={currentScene} />
-      <div ref={script} onWheel={()=>{manual.current=Date.now()+5000}} onTouchStart={()=>{manual.current=Date.now()+5000}}
+      <div ref={script} data-reading-scroll="" onWheel={()=>{manual.current=Date.now()+5000}} onTouchStart={()=>{manual.current=Date.now()+5000}}
         className={'relative min-h-0 flex-1 overflow-y-auto rounded-md font-mono text-sm leading-relaxed '+(paper?'bg-[#f6f2eb] text-[#242321]':'bg-bg-secondary text-text-primary')}>
         <article className="mx-auto max-w-[72ch] px-[6%] py-8">
           {inline?.visible?.size===0&&<p className="text-center">Nothing matches.</p>}
-          {lines.map(({scene:r,i,start})=>inline?.visible&&!inline.visible.has(i)?null:r?<section key={'scene-'+r.id} data-active-scene={r===currentScene || undefined}
+          <TranscriptRows rows={readingRows} hasSpeakers
+            pinned={[reading >= 0 ? reading : null, sceneIndex >= 0 ? -1 - sceneIndex : null]}>
+          {({scene:r,i,start})=>r?<section key={'scene-'+r.id} data-active-scene={r===currentScene || undefined}
             className={'mb-4 mt-7 rounded border-l-[3px] px-3 py-2 '+(r===currentScene
               ? paper?'border-teal-700 bg-teal-100/80':'border-teal-400 bg-teal-400/10'
               :'border-transparent')}>
@@ -934,7 +943,8 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
             {times&&<span className="block text-[11px] opacity-60">{tc(start)}</span>}
             {!inline&&<span style={speakerStyle(segments[i].speaker,paper,segments[i].speaker_confidence)} className={'block text-center uppercase '+(active===i?'font-bold':'')}>{segments[i].speaker||'Unknown'}</span>}
             {inline?.visible?inline.highlight(segments[i].text):active===i&&words?<LiveWords line={segments[i]} />:segments[i].text}
-          </button></div>)}
+          </button></div>}
+          </TranscriptRows>
         </article>
       </div>
     </>:mode==='Groups'&&!lab?<div className="mx-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center">
