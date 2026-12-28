@@ -23,7 +23,10 @@ export function useCastLearning({owner,project,archiveId,lab,connection,stored,h
   const revision=React.useMemo(()=>ready?JSON.stringify([archiveId,stamp,connection?.channel,labels,history,inputs,attempt]):'',
     [ready,archiveId,stamp,connection,labels,history,inputs,attempt])
   const cache=React.useRef<{id:string;rows:Awaited<ReturnType<typeof previousExamples>>}|null>(null)
+  // New copies of the same decisions should not restart a Studio job.
+  const decisions=React.useEffectEvent(()=>({labels,history}))
   React.useEffect(()=>{
+    const {labels,history}=decisions()
     if(!revision||!owner||!report||!labels||!history)return
     const controller=new AbortController()
     const {signal}=controller
@@ -31,9 +34,10 @@ export function useCastLearning({owner,project,archiveId,lab,connection,stored,h
     let retryTimer:number|undefined
     async function refresh(secondTry=false){
       const [links,removed]:[CastLink[],string[]]=JSON.parse(inputs)
-      const previous=cache.current?.id===archiveId?cache.current.rows:await previousExamples(owner!,project,archiveId,signal)
+      const id=JSON.stringify([owner,project,archiveId])
+      const previous=cache.current?.id===id?cache.current.rows:await previousExamples(owner!,project,archiveId,signal)
       if(signal.aborted)return
-      cache.current={id:archiveId,rows:previous}
+      cache.current={id,rows:previous}
       const current=groupEvidence(report!,labels!,history!)
       const plan=await makePlan(project,previous,current,links,removed)
       if(signal.aborted)return
@@ -70,6 +74,6 @@ export function useCastLearning({owner,project,archiveId,lab,connection,stored,h
     manual.current = false
     const timer=window.setTimeout(()=>start(false),delay)
     return ()=>{window.clearTimeout(timer);window.clearTimeout(retryTimer);controller.abort()}
-  },[owner,archiveId,project,revision,connection,report,labels,history,inputs])
+  },[owner,archiveId,project,revision,connection,report,inputs])
   return {result:state?.revision===revision?state:undefined,retry:()=>{cache.current=null;manual.current=true;retry()}}
 }

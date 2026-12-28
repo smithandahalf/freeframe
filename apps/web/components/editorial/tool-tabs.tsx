@@ -7,6 +7,8 @@
  * can show one.
  */
 import * as React from 'react'
+import { WorkspacePerformance } from './workspace-performance'
+import { startSwitch } from '@/lib/workspace-performance'
 import { PoweredByBadge } from '@/components/shared/powered-by-badge'
 import { Search, FolderOpen } from 'lucide-react'
 import Link from 'next/link'
@@ -391,6 +393,7 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
         return
       }
       if (!href) return
+      if (t && t.seg !== here) startSwitch(t.seg)
       if (!review && t && t.seg !== here) carryPicture(t.seg, assetId)
       if (review && t) review.open(TAB_TOOL[t.seg])
       else if (fromReview) router.replace(href)
@@ -432,6 +435,7 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
         const tab = (e.target as Element).closest<HTMLElement>('button[data-tab],a[data-tab]')?.dataset.tab
         if ((e.target as Element).closest('[data-setup]')) return
+        if (tab && tab !== active) startSwitch(tab)
         if (!review && tab && tab !== active) carryPicture(tab, assetId)
       }}
       className="grid grid-cols-[minmax(max-content,1fr)_max-content_minmax(max-content,1fr)] shrink-0 items-center overflow-x-auto border-b border-border bg-bg-primary px-2 sm:px-3 [scrollbar-width:thin] print:hidden">
@@ -449,6 +453,7 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
         </div>
       </dialog>
       <div className="flex items-center gap-1 pr-2 text-xs text-text-tertiary">
+        {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&<WorkspacePerformance tool={here}/>}
         {!review && <>
           <PoweredByBadge className="mr-2 hidden xl:flex" />
           <Link href={`/projects/${projectId}`} className="rounded p-2 hover:bg-bg-hover" aria-label="Open project" title="Open project"><FolderOpen size={15} /></Link>

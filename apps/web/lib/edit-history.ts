@@ -83,7 +83,7 @@ export function pairUse(cut: string, use: string, match: string | null) {
 }
 
 export function useEditHistory(projectId: string | undefined) {
-  const { data } = useSWR<CutInfo[]>(projectId ? `/projects/${projectId}/edit-history` : null, (k: string) => api.get<CutInfo[]>(k))
+  const { data } = useSWR<CutInfo[]>(projectId ? `/projects/${projectId}/edit-history` : null, (k: string) => api.get<CutInfo[]>(k), { dedupingInterval: 5000 })
   return data
 }
 

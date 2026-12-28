@@ -27,7 +27,7 @@ it('refreshes on opening and editing, ignores a stale match after undo and does 
   expect(studio.mock.calls[0][2].aborted).toBe(true)
   await act(async()=>{first.resolve({matches:new Map([['F1','Guide']]),missing:0,unavailable:0});await vi.advanceTimersByTimeAsync(1400)})
   expect(view.result.current.result?.matches?.size).toBe(0)
-  view.rerender({...undo,stored:[]})
+  view.rerender({...undo,stored:[],history:[],lab:{...undo.lab,labels:{}}})
   await act(()=>vi.advanceTimersByTimeAsync(2000))
   expect(studio).toHaveBeenCalledTimes(2)
   act(()=>view.result.current.retry())

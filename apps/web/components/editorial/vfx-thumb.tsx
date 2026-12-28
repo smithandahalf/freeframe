@@ -26,7 +26,7 @@ export function VfxThumb({
     if (!el || typeof IntersectionObserver === 'undefined') return
     const io = new IntersectionObserver((entries) => {
       if (entries.length) setVisible(entries[entries.length - 1].isIntersecting)
-    }, { rootMargin: '80px' })
+    })
     io.observe(el)
     return () => io.disconnect()
   }, [])
@@ -44,7 +44,7 @@ export function VfxThumb({
       })
     }
     // Do not extract rows that only flash by during scrolling.
-    timer = setTimeout(() => load(true), 100)
+    timer = setTimeout(() => load(true), 60)
     return () => { clearTimeout(timer); cancel?.() }
   }, [key, data?.url, mutate])
   return (

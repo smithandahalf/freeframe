@@ -14,7 +14,7 @@ export function entryTime(key: string | null, video?: HTMLVideoElement | null) {
 }
 
 // Keep the browsing position in this tab only, and only when Follow is off.
-const browsing = new Map<string,number>()
+const browsing = new Map<string,{top:number;left:number}>()
 
 // Center once per visit. Don't keep chasing playback, change selection, or
 // scroll the page. Recheck geometry briefly as data and wrapped rows settle.
@@ -41,7 +41,7 @@ export function useEntryCenter(
       (list.querySelector('[data-seg]') ? 'dialogue' : list.querySelector('[data-nav-key]')?.getAttribute('data-nav-key') ?? '')
     const save = () => {
       if (!list.clientHeight || followingPlayhead()) return
-      browsing.set(area, list.scrollTop)
+      browsing.set(area, {top:list.scrollTop,left:list.scrollLeft})
       if (browsing.size > 40) browsing.delete(browsing.keys().next().value!)
     }
     list.addEventListener('scroll',save,{passive:true})
@@ -61,8 +61,12 @@ export function useEntryCenter(
     const align = (initial = false) => {
       if (done || !list.isConnected || !list.clientHeight) return
       if (!followingPlayhead() && !explicit) {
-        const y = browsing.get(area)
-        if (y !== undefined && list.scrollHeight > list.clientHeight) list.scrollTop = y
+        const position = browsing.get(area)
+        if (position) {
+          if (position.top && list.scrollHeight <= list.clientHeight && !list.childElementCount) return
+          list.scrollTop = position.top
+          list.scrollLeft = position.left
+        }
         return stop()
       }
       const row = latest.current(list)

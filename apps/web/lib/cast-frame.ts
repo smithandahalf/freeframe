@@ -40,6 +40,7 @@ type Job={
   resolve:(url:string)=>void
   reject:(reason:unknown)=>void
   request:()=>Promise<{url:string}>
+  nearby:boolean
   retries:number
 }
 const jobs=new Map<string,Job>()
@@ -52,7 +53,10 @@ function stale(job:Job){
 
 function pump(){
   while(active<2&&queue.length){
-    const job=queue.shift()!
+    // Only one speculative extraction. Leave a slot free for the current card.
+    const index=queue.findIndex(item=>!item.nearby)
+    if(index<0 && active>0)return
+    const [job]=queue.splice(Math.max(0,index),1)
     if(stale(job)||!Array.from(job.signals).some(signal=>!signal.aborted)){
       jobs.delete(job.key)
       job.reject(new DOMException('Frame no longer needed','AbortError'))
@@ -86,7 +90,7 @@ async function extract(job:Job){
   }
 }
 
-export function castFrame(asset:string,version:string,target:number,signal:AbortSignal,reload=false){
+export function castFrame(asset:string,version:string,target:number,signal:AbortSignal,reload=false,nearby=false){
   if(signal.aborted)return Promise.reject(signal.reason)
   const owner=currentSubject()
   if(owner && !watching){
@@ -107,15 +111,23 @@ export function castFrame(asset:string,version:string,target:number,signal:Abort
   const existing=jobs.get(key)
   if(existing){
     existing.signals.add(signal)
+    if(!nearby&&existing.nearby){
+      existing.nearby=false
+      pump()
+    }
     return existing.promise
   }
   let resolve!:(url:string)=>void,reject!:(reason:unknown)=>void
   const promise=new Promise<string>((ok,fail)=>{resolve=ok;reject=fail})
   const request=()=>api.post<{url:string}>('/workspace-characters',{asset,version,target},
     {headers:{'x-character-frame':'1'},signal:AbortSignal.timeout(35000)})
-  const job={key,owner,generation,signals:new Set([signal]),resolve,reject,request,retries:0,promise}
+  const job={nearby,key,owner,generation,signals:new Set([signal]),resolve,reject,request,retries:0,promise}
   jobs.set(key,job)
   queue.push(job)
   pump()
   return promise
+}
+
+export function frameLoad(){
+  return {active,waiting:jobs.size-active,cached:recent.size}
 }

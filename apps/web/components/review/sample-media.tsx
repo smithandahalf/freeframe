@@ -58,6 +58,7 @@ function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:s
   const crop=React.useRef<HTMLCanvasElement>(null)
   const ref=React.useRef<HTMLDivElement>(null)
   const [visible,show]=React.useState(typeof IntersectionObserver==='undefined')
+  const [nearby,warm]=React.useState(false)
   const [attempt,retry]=React.useReducer(n=>n+1,0)
   const [ready,loaded]=React.useState('')
   const [failed,fail]=React.useState(false)
@@ -66,18 +67,22 @@ function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:s
     if(!ref.current||ready||typeof IntersectionObserver==='undefined')return
     const observer=new IntersectionObserver(entries=>{
       if(entries.length)show(entries[entries.length-1].isIntersecting)
-    },{rootMargin:'150px'})
+    })
+    const next=new IntersectionObserver(entries=>{
+      if(entries.length)warm(entries[entries.length-1].isIntersecting)
+    },{rootMargin:'0px 0px 200px 0px'})
     observer.observe(ref.current)
-    return ()=>observer.disconnect()
+    next.observe(ref.current)
+    return ()=>{observer.disconnect();next.disconnect()}
   },[ready])
   const [url,setUrl]=React.useState('')
   const displayed=!!url&&ready===url
   const unavailable=failed
   React.useEffect(()=>{
-    if(!visible||url||failed)return
+    if((!visible&&!nearby)||url||failed)return
     const controller=new AbortController()
     const {signal}=controller
-    void castFrame(asset,version,target,signal,attempt>0).then(image=>{
+    const load=()=>void castFrame(asset,version,target,signal,attempt>0,!visible).then(image=>{
       if(!signal.aborted)setUrl(image)
     },error=>{
       if(signal.aborted)return
@@ -86,8 +91,10 @@ function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:s
         status?'Preview request failed ('+status+')':'Could not load frame')
       fail(true)
     })
-    return ()=>controller.abort()
-  },[asset,version,target,visible,url,failed,attempt])
+    if(visible)load()
+    const timer=visible?undefined:window.setTimeout(()=>{if(!document.hidden)load()},250)
+    return ()=>{window.clearTimeout(timer);controller.abort()}
+  },[asset,version,target,visible,nearby,url,failed,attempt])
   function reload(){
     setUrl('')
     loaded('')

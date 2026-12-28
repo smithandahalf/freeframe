@@ -17,6 +17,7 @@ import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import { WorkspaceLoading } from '@/components/editorial/workspace-loading'
 import * as React from 'react'
+import { useToolValue } from '@/hooks/use-tool-value'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import Link from 'next/link'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
@@ -210,7 +211,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     clock.play()
   }
   const [previewOrigin, setPreviewOrigin] = React.useState<ZoomOrigin>(null)
-  const [picked, setPicked] = React.useState<string | null>(null)
+  const [picked, setPicked] = useToolValue<string | null>(mediaVersion ? 'picked:'+ mediaVersion : null, null)
   const sourceBase = useSourceBase(mediaAsset, mediaVersion, sheet?.import ?? null)
 
   // The universal playhead (fork): the rows at the shared frame, every
@@ -317,12 +318,12 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     if (!picked) return
     function onDown(e: MouseEvent) {
       const t = e.target as HTMLElement
-      if (t.closest('.ff-monitor, [data-cue-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      if (t.closest('[data-workspace-tabs], .ff-monitor, [data-cue-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
       setPicked(null)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
-  }, [picked])
+  }, [picked, setPicked])
   const openPreview = (i: number, from?: Element | null) => {
     keepPlayhead()
     listen?.clock.pause()

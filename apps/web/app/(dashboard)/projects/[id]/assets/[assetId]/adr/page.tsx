@@ -11,6 +11,7 @@ import { entryTime, nearestSpan, useEntryCenter } from '@/hooks/use-entry-center
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
 import * as React from 'react'
+import { useToolValue } from '@/hooks/use-tool-value'
 import { CutBadge } from '@/components/editorial/cut-badge'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import useSWR from 'swr'
@@ -90,7 +91,7 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
   const [stageH, setStageH] = useStageHeight('adr')
   const stageRef = React.useRef<HTMLDivElement>(null)
   const [marks, setMarks] = React.useState<Marks>({ in: null, out: null })
-  const [picked, setPicked] = React.useState<string | null>(null)
+  const [picked, setPicked] = useToolValue<string | null>(versionId ? 'picked:'+ versionId : null, null)
   const [preview, setPreview] = React.useState<number | null>(null)
   const [origin, setOrigin] = React.useState<ZoomOrigin>(null)
   const [error, setError] = React.useState<string | null>(null)

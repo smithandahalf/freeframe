@@ -85,7 +85,7 @@ function ScanProgress({progress}:{progress:Progress}){
       <span role="status">{progress.message}{progress.percent!=null?' · '+progress.percent+'%':''}</span>
       <span className="tabular-nums">{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span>
     </div>
-    <progress className="block h-1.5 w-full accent-accent" aria-label={progress.message} max={100} value={progress.percent}/>
+    <progress data-workspace-job="Character Lab" className="block h-1.5 w-full accent-accent" aria-label={progress.message} max={100} value={progress.percent}/>
   </div>
 }
 
@@ -159,11 +159,11 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const tc=(t:number)=>formatTimecode(t,fps)
   const active=useReviewStore(s=>improving||mode==='Groups'?-1:segmentAt(segments,s.playheadTime))
   const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>(!archiveOnly&&(mode==='Screenplay'||mode==='Characters'||advanced==='references')?'/assets/'+asset+'/continuity/sheet':null,
-    (k:string)=>api.get<SceneSheet>(k),{revalidateOnFocus:false})
+    (k:string)=>api.get<SceneSheet>(k),{dedupingInterval:5000,revalidateOnFocus:false})
   const hasSheet = sheet?.version_id === version && (sheet.rows.length > 0 || !!sheet.proposed_at)
   const useMap = !archiveOnly && !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || advanced === 'references')
   const {data:map}=useSWR<MapState>((useMap||mode==='Characters'&&!archiveOnly) && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
-    (url:string)=>api.get<MapState>(url), {refreshInterval: result => result?.status === 'running' ? 3000 : 0})
+    (url:string)=>api.get<MapState>(url), {dedupingInterval:2800,refreshInterval: result => result?.status === 'running' ? 3000 : 0})
   const sourceRows=React.useMemo(()=>hasSheet ? [...sheet.rows].sort((a,b)=>a.start-b.start) : mappedScenes(map),[hasSheet,sheet,map])
   const { resolve: identify,picture,clock } = useSceneIdentity(project, asset, sourceRows.length || (lab && mode==='Characters'&&!archiveOnly) ? version : null, sheet ?? null, segments)
   const evidenceByScene = React.useMemo(() => new Map(sourceRows.map(row =>
@@ -195,7 +195,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const [studio,setStudio]=React.useState<{user:string; connection?:StudioConnection; temporary?:boolean}>()
   const paired=studio?.user===user ? studio?.connection : undefined
   const castKey=user&&typeof indexedDB!=='undefined'?['local-project-cast',user,project] as const:null
-  const {data:stored,mutate:updateCast,error:castError}=useSWR(castKey,([,owner,p])=>projectCast(owner,p))
+  const {data:stored,mutate:updateCast,error:castError}=useSWR(castKey,([,owner,p])=>projectCast(owner,p),{dedupingInterval:5000})
   const links=React.useMemo(()=>stored?.filter(l=>l.name&&!l.paused),[stored])
   async function applyStatus(status:LibraryStatus){
     if(!user)return

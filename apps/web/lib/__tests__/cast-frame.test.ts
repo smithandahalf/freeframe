@@ -83,3 +83,23 @@ it('evicts old pictures and never queues a pre-cancelled preview',async()=>{
     await expect(frame(48)).rejects.toMatchObject({name:'AbortError'})
   }finally{localStorage.removeItem('ff_access_token')}
 })
+
+it('reserves a slot for visible work and promotes a waiting preload',async()=>{
+  const signal=new AbortController().signal
+  const release:(()=>void)[]=[]
+  post.mockImplementation(()=>new Promise(resolve=>release.push(()=>resolve(jpeg))))
+  const first=castFrame('near','v',1,signal,false,true)
+  const second=castFrame('near','v',2,signal,false,true)
+  const third=castFrame('near','v',3,signal,false,true)
+  expect(post).toHaveBeenCalledTimes(1)
+  const visible=castFrame('near','v',3,signal)
+  expect(post.mock.calls[1][1]).toMatchObject({target:3})
+  release[1]()
+  await Promise.all([third,visible])
+  expect(post).toHaveBeenCalledTimes(2)
+  release[0]()
+  await first
+  expect(post.mock.calls[2][1]).toMatchObject({target:2})
+  release[2]()
+  await second
+})
