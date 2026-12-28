@@ -289,7 +289,8 @@ test('looped, both go round together; Old then new plays one after the other', a
       [OLD + a, OLD + b, NEW + c, NEW + d],
     )
   await range(60, 100, 60, 92)
-  await still(page)
+  // (Marking may leave both cuts where they are.)
+  await scrub(page, 'new', 60)
   await exact(page, 'new', 'marked')
   await page.keyboard.press('\\')
   await watch(page, true)
