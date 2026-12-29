@@ -43,7 +43,9 @@ test.beforeAll(async ({}, info) => {
     }
     const name = url.pathname.replace(/^\/harness\//, '')
     try {
-      const body = await readFile(path.join(root, name))
+      const body = await readFile(process.env.SHOT_B_FRAME_LADDER
+        ? path.join(process.env.SHOT_B_FRAME_LADDER, name.slice('ladder/'.length))
+        : path.join(root, name))
       asked.push(name.replace(/^ladder\/r\d+\//, ''))
       res.setHeader('Content-Type', name.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp4')
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '')
@@ -134,7 +136,10 @@ for (const end of ['ride', 'early'] as const) {
       const rows: string[] = []
       const outside: string[] = []
       const slow: string[] = []
-      for (const [a, z] of [[r.seg, r.seg + 35], [2 * r.seg - 20, 2 * r.seg + 14]]) {
+      const shots = [[r.seg, r.seg + 35], [2 * r.seg - 20, 2 * r.seg + 14]]
+      // Start inside the second and third fragments, with AAC ahead of video.
+      if (process.env.SHOT_B_FRAME_LADDER && r.seg === 48) shots.push([72, 95], [120, 143])
+      for (const [a, z] of shots) {
         await open(page, key, a, z, end === 'early' ? { 'ff-end': 'early' } : {})
         for (let play = 0; play < 4; play++) {
           if (play) await replay(page)

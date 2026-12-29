@@ -101,7 +101,7 @@ describe('nothing after the shot', () => {
     ])
   })
 
-  it('never trims combined WebKit audio for an audible inline shot', () => {
+  it('keeps combined WebKit audio intact even when starting muted', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
     const { video, heard, buffer, hls } = make()
     heard.created.forEach(fn => fn('created', { tracks: { audiovideo: { buffer } } }))
@@ -109,9 +109,8 @@ describe('nothing after the shot', () => {
     expect(sealShot(video, options)).toBeNull()
     expect(hls.stopLoad).not.toHaveBeenCalled()
     video.muted = true
-    const silent = sealShot(video, options)
-    expect(silent).not.toBeNull()
-    silent?.release()
+    expect(sealShot(video, options)).toBeNull()
+    expect(hls.stopLoad).not.toHaveBeenCalled()
   })
 
   it('finalizes a combined WebKit stream before judging its temporarily short audio range', async () => {
@@ -230,6 +229,26 @@ describe('nothing after the shot', () => {
     heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
     expect(hls.startLoad).toHaveBeenCalledWith(6.25)
     expect(hls.startLoad).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops trying to trim a source that reopens after every close', async () => {
+    const { video, fence } = make()
+    Object.defineProperty(video, 'buffered', { value: {length: 1, start: () => 0, end: () => 20} })
+    const close = vi.spyOn(fence, 'close').mockResolvedValue(true)
+    const lost = vi.fn()
+    const seal = sealShot(video, { from: 5, to: 8, rest: 7.98, start: vi.fn(), out: vi.fn(), lost })!
+    try {
+      await settle()
+      close.mock.calls[0][2]()
+      await settle()
+      close.mock.calls[1][2]()
+      await settle()
+      expect(lost).toHaveBeenCalledTimes(2)
+      expect(close).toHaveBeenCalledTimes(2)
+      expect(seal.on()).toBe(false)
+    } finally {
+      seal.release()
+    }
   })
 
   it('re-enables the section clock without re-trimming a reset to zero', async () => {

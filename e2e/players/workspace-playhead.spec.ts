@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { makeWorld, review, serveApi } from './workspace-world'
+import { FPS, makeWorld, review, serveApi } from './workspace-world'
 
 test('same paused picture across live tracker controls and Review handoff', async ({page}) => {
   test.setTimeout(120000)
@@ -138,7 +138,16 @@ test('list width follows the tool, preserves the picture and resets', async ({pa
   const picture = page.locator('[data-workspace-picture] [data-stage] video')
   await expect.poll(() => picture.evaluate((v:HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2)
   const video = await picture.elementHandle()
-  const time = await video.evaluate((v:HTMLVideoElement) => v.currentTime)
+  // WebKit briefly seeks 1.5 ms ahead during its initial redraw. Require
+  // the exact starting time on both sides of the drag after that seek.
+  const settledTime = () => video.evaluate((v: HTMLVideoElement) =>
+    v.isConnected && v.paused && !v.seeking ? v.currentTime : -1)
+  await page.locator('[data-cut-row="2"]').click()
+  let time = -1
+  await expect.poll(async () => {
+    time = await settledTime()
+    return time
+  }).toBeCloseTo(18.5 / FPS, 6)
   const initial = await width()
   const box = (await grip.boundingBox())!
   await page.mouse.move(box.x+6,box.y+40)
@@ -146,7 +155,7 @@ test('list width follows the tool, preserves the picture and resets', async ({pa
   await page.mouse.move(box.x-74,box.y+40,{steps:5})
   await page.mouse.up()
   await expect.poll(width).toBe(initial+80)
-  expect(await video.evaluate((v:HTMLVideoElement) => v.isConnected && v.paused && v.currentTime)).toBe(time)
+  await expect.poll(settledTime).toBe(time)
   await page.locator('a[data-tab="transcript"]').click()
   await expect(page.locator('.ff-trans-split')).toBeVisible()
   expect(await width()).not.toBe(initial+80)

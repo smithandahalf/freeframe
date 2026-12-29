@@ -57,14 +57,14 @@ const muxedBuffers = new WeakSet<SourceBuffer>()
 // Read only fMP4 box headers, never scan the encoded media payload. A trun
 // with sample composition offsets is enough to prefer the clock stop.
 const reordered = new WeakSet<MediaSource>()
-function hasOffsets(data: Uint8Array): boolean {
+export function hasOffsets(data: Uint8Array, signedOnly = false): boolean {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   function boxes(start: number, end: number, depth: number): boolean {
     for (let i = start; i + 8 <= end;) {
       const size = view.getUint32(i)
       if (size < 8 || i + size > end) break
       const type = view.getUint32(i + 4)
-      if (type === 0x7472756e && size >= 16 && (view.getUint32(i + 8) & 0x800)) return true // trun
+      if (type === 0x7472756e && size >= 16 && (!signedOnly || view.getUint8(i + 8) === 1) && (view.getUint32(i + 8) & 0x800)) return true // trun
       if (depth < 2 && (type === 0x6d6f6f66 || type === 0x74726166) && // moof or traf
           boxes(i + 8, i + size, depth + 1)) return true
       i += size
@@ -412,8 +412,8 @@ export function sealShot(
   // In WebKit, removing the tail of a combined fMP4 buffer can drop
   // hundreds of milliseconds of AAC. endOfStream then extends the reported
   // range to the picture end without restoring the missing sound. The inline
-  // monitor can protect the last picture while the untrimmed audio finishes.
-  if (inline && !v.muted && isWebKitOnly()) {
+  // monitor can be unmuted mid-shot, so always protect the last picture while the untrimmed audio finishes.
+  if (inline && isWebKitOnly()) {
     const source = sources.get(v)
     if (source && Array.from(source.sourceBuffers).some(b => muxedBuffers.has(b))) return null
   }
@@ -428,12 +428,17 @@ export function sealShot(
     for (let i = 0; i < b.length; i++) if (b.start(i) <= t && b.end(i) >= rest) return true
     return false
   }
-  const close = (then: (ok: boolean) => void) =>
+  // A reopened source can immediately signal another loss. Limit each
+  // play to one recovery attempt, then let its clock stop take over.
+  let attempts = 0
+  const close = (then: (ok: boolean) => void) => {
+    if (++attempts > 2) return then(false)
     void fence.close(to, rest, dropped).then((ok) => {
       if (done) return
       on = ok
       then(ok)
     })
+  }
   const dropped = () => {
     if (done) return
     on = false

@@ -53,7 +53,7 @@ interface Row {
 async function open(page: Page, rate: string, gang = true) {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(`/harness/twin?rate=${rate}${gang ? '' : '&gang=0'}`)
+  await page.goto(`${process.env.WORKSPACE_PREFIX ?? ''}/harness/twin?rate=${rate}${gang ? '' : '&gang=0'}`)
   await page.waitForFunction(() => {
     const v = Array.from(document.querySelectorAll('video'))
     return v.length === 2 && v.every((x) => x.readyState >= 3 && !x.seeking)
@@ -289,6 +289,8 @@ test('looped, both go round together; Old then new plays one after the other', a
       [OLD + a, OLD + b, NEW + c, NEW + d],
     )
   await range(60, 100, 60, 92)
+  // Marking a range leaves both playheads alone. Start playback at In.
+  await scrub(page, 'new', 60)
   await still(page)
   await exact(page, 'new', 'marked')
   await page.keyboard.press('\\')

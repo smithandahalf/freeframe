@@ -8,6 +8,7 @@ import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/
 import { trackMedia, releaseMedia, takeMedia } from '@/lib/workspace-transfer'
 import { frameClock } from '@/lib/frame-time'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
+import { ReviewHls } from '@/lib/review-hls'
 import { attachShotFence } from '@/lib/shot-fence'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
@@ -508,7 +509,7 @@ export function useVideoPlayer(
     if (transferred?.hls || (!transferred && isHlsSource && !native)) {
       video.dataset.engine = 'hlsjs'
       const startAt = startAtRef.current?.() ?? null
-      const hls = transferred?.hls ?? new Hls({
+      const hls = transferred?.hls ?? new ReviewHls({
         // FreeFrame VOD has no ad breaks. The interstitials controller
         // otherwise replays a cancelled section after a decoder reset.
         interstitialsController: undefined,

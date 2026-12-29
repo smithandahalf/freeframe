@@ -1,5 +1,9 @@
 # Checking VFX shot endings in Review
 
+Start muted, turn sound on halfway through a shot, then replay. Check that the end is audible and the picture stays in range. A stream reset can retry the trim once. If that fails, the player uses the playback clock to stop.
+
+To check older combined streams, generate a temporary ladder with `python3 e2e/players/fixtures/ladder/make.py "$OUT" --audio --b-frames` from the repository root. Set `SHOT_B_FRAME_LADDER` to that absolute output directory when running the Chromium Quick Look ending tests at 24 and 23.976 fps. On first play and replay, check frames 72–95 and 120–143 inclusive. Opening partway through the film must give the same frames as playing from zero.
+
 With Clip info enabled, watch the source name, timecodes and selected row through the end of playback. They should stay on the last picture until you step forward. Press Right once and verify that the next clip appears immediately.
 
 In Cut List, Opticals and Related, turn sound on before double-clicking a row. Compare the ending with continuous playback from the same first frame. Try a seven-frame shot, a 71-frame shot and a replay. The picture should stop at the last frame of each shot. A manual pause or a jump to another row should cancel the previous stop.
