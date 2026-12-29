@@ -10,6 +10,7 @@
  * controls go to the cut last selected. How they move is lib/twin-transport.
  */
 import { TimelineRuler } from './timeline-ruler'
+import { whenPicturesReady } from '@/lib/pending-change'
 import { PlaybackRetry } from '@/components/review/playback-retry'
 import * as React from 'react'
 import { ChevronLeft, ChevronRight, Info, Pause, Play, Repeat, Volume2, VolumeX } from 'lucide-react'
@@ -338,7 +339,7 @@ const Pane = React.forwardRef<
               onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
           ) : <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />}
           <canvas ref={still} data-still="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" style={{ visibility: 'hidden' }} />
-          {own.openingError && own.retryOpening && <PlaybackRetry message={own.openingError} retry={own.retryOpening} />}
+          {side.src === undefined && own.retryOpening && <PlaybackRetry key={side.assetId + '/' + side.versionId} message={own.openingError} failure={error} automatic={!!own.url?.includes("/api/workspace-playback/") || !!own.openingError} retry={own.retryOpening} />}
           {note && (
             <span role="status" className="pointer-events-none absolute right-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur">
               {note}
@@ -554,12 +555,16 @@ export const TwinPlayer = React.forwardRef<
     }
     return transport.close
   }, [transport])
+  const cancelPending = React.useRef<() => void>(() => {})
+  React.useLayoutEffect(() => () => cancelPending.current(),
+    [from.assetId, from.versionId, from.src, to.assetId, to.versionId, to.src])
   const videos = () => [a.current?.video(), b.current?.video()] as const
 
   const markBar = (side: Which) => barMarker
     ? (start: number, end: number, phase: 'move' | 'end' | 'cancel') => barMarker.current?.(side, start, end, phase)
     : undefined
   const play = (on: boolean) => {
+    cancelPending.current()
     if (ab) {
       transport.release()
       setAb(null)
@@ -593,6 +598,7 @@ export const TwinPlayer = React.forwardRef<
     transport.select(side === 'a' ? 'old' : 'new')
   }
   const bar = (w: Which) => (phase: 'move' | 'end', t: number) => {
+    cancelPending.current()
     if (phase === 'end') return transport.scrubEnd()
     if (ab) {
       transport.release()
@@ -666,6 +672,7 @@ export const TwinPlayer = React.forwardRef<
     return () => cancelAnimationFrame(raf)
   }, [playing, transport])
   const step = (frames: number) => {
+    cancelPending.current()
     if (ab) {
       transport.release()
       setAb(null)
@@ -684,6 +691,7 @@ export const TwinPlayer = React.forwardRef<
     return { in: s.shots[i][0], out: Math.max(s.shots[i][0] + 1, end) }
   }
   const toEdge = (end: boolean) => {
+    cancelPending.current()
     setAb(null)
     const [va, vb] = videos()
     // Independent, only the selected cut goes.
@@ -728,12 +736,21 @@ export const TwinPlayer = React.forwardRef<
       const only = exact && !!pairs?.length && oldRec != null && newRec != null
         && match(pairs, 'old', oldRec).what === 'none' && match(pairs, 'new', newRec).frame !== oldRec
       const by: Which = alone ?? (only || newRec == null ? 'old' : oldRec == null ? 'new' : transport.heard())
-      transport.put(
-        { ...(oldRec != null ? { old: at(from, oldRec) } : {}), ...(newRec != null ? { new: at(to, newRec) } : {}) },
-        ganged ? by : null,
-        ganged && (alone !== null || only),
-      )
-      if (start) transport.play()
+      cancelPending.current()
+      const [earlier, later] = videos()
+      const needed = [ganged || oldRec != null ? earlier : null, ganged || newRec != null ? later : null]
+        .filter((v): v is HTMLVideoElement => !!v)
+      const waiting = needed.some(v => v.readyState < 2 || v.error)
+      if (waiting) transport.pause()
+      cancelPending.current = whenPicturesReady(needed, () => {
+        transport.put(
+          { ...(oldRec != null ? { old: at(from, oldRec) } : {}), ...(newRec != null ? { new: at(to, newRec) } : {}) },
+          ganged ? by : null,
+          ganged && (alone !== null || only),
+        )
+        // Never start audio unexpectedly when an outage ends.
+        if (start && !waiting) transport.play()
+      })
     },
     mark: (r) => {
       if (playing) play(false)
@@ -747,6 +764,7 @@ export const TwinPlayer = React.forwardRef<
       setPadded(true)
     },
     scrub: (oldRec, newRec, by) => {
+      cancelPending.current()
       setAb(null)
       const at = (s: TwinSide, rec: number) => secOf(s, rec) + 0.5 / (s.fps || 24)
       const w: Which = by ?? (newRec == null ? 'old' : 'new')
@@ -763,6 +781,7 @@ export const TwinPlayer = React.forwardRef<
   }))
 
   const shuttle = (dir: 1 | -1) => {
+    cancelPending.current()
     if (ab) {
       transport.release()
       setAb(null)

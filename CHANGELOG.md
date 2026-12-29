@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Workspace players offer **Retry playback** and a **Playback health** report when protected streams fail to open. Picture Changes remembers the last change selected while waiting for video and returns to it paused once both pictures load.
+
 - Workspace shows a retry action when playback cannot open and picks up restored access even if no picture loaded. A lost stream pauses a bounded shot on reconnect. Repeated backward seeks during a shot reload keep the latest target.
 
 - In Picture Changes, Gang prepares both cuts before playback in Review and Safari. When there is room within a matched shot, the muted cut starts behind a still so the two pictures can move together.

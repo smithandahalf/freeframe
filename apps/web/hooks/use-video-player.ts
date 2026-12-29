@@ -421,7 +421,7 @@ export function useVideoPlayer(
     retryPlace.current = null
     let failed = false
     let fatalHls = false
-    const unsubscribeLease = onPlaybackRenewed(src, () => {
+    const unsubscribeLease = onPlaybackRenewed(src.split("#")[0], () => {
       // Healthy players sharing the cookie must never move. Read the clock
       // after the reply so a seek or pause during the outage wins.
       if (!failed || videoRef.current !== video) return
@@ -594,11 +594,13 @@ export function useVideoPlayer(
         setIsLoading(false)
       }
 
-      const fatal = (_event: unknown, data: {fatal:boolean; type:string}) => {
+      const fatal = (_event: unknown, data: {fatal:boolean; type:string; details?:string}) => {
         if (data.fatal) {
           fatalHls = true
           failed = true
-          setError(`HLS error: ${data.type}`)
+          const stage = /^(manifest|level)/.test(data.details ?? '') ? 'Playlist'
+            : /^frag/.test(data.details ?? '') ? 'Segment' : 'HLS'
+          setError(`${stage} error: ${data.type}`)
           setIsLoading(false)
         }
       }

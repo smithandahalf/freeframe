@@ -725,8 +725,13 @@ export function VideoPlayer({
         )}
 
         {/* Error state */}
-        {openingError && !streamUrl && <PlaybackRetry message={openingError} retry={retryOpening} />}
-        {error && !openingError && (
+        {!initialStreamUrl && protectedPlayback && versionId ? (
+          <PlaybackRetry key={assetId + '/' + versionId} message={openingError} failure={error} automatic
+            retry={() => {
+              if (!streamUrl) retryOpening()
+              else void lease(assetId, versionId).catch(() => undefined)
+            }} />
+        ) : openingError ? <PlaybackRetry message={openingError} retry={retryOpening} /> : error && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/60">
             <p className="text-red-400 text-sm">{error}</p>
           </div>

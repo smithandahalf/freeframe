@@ -6,6 +6,12 @@ In Picture Changes, open **Review changes** and select VFX. **Verify handles** m
 
 When testing Gang, switch sound during playback and across an edit. A speed adjustment on the silent side should end before you hear that side. Compare visible alignment and the time spent showing stills separately. A still during a removed shot may be intentional.
 
+## Recovering a viewer
+
+If a protected stream fails to open, Review tries again automatically. Choose **Retry playback** to try immediately. Open **Playback health** on the affected viewer to see where loading failed and how many retries it made. **Copy report** copies the stage and retry counts without file names or playback addresses.
+
+In Picture Changes, select a change while the viewers reconnect. The latest selection replaces any earlier one. When both pictures are available they land together, paused. Press Play when ready.
+
 ## Review with another editor
 
 Open the same project and cut version, then choose **Characters → Saved identifications for this cut**. Use **Refresh project** if the other editor has just saved. The list also refreshes when the window regains focus. Each analysis has its own list. Search by name or switch to Faces or Voices. Select a time to jump to a face or play a saved voice interval.

@@ -392,7 +392,7 @@ export const MarkPlayer = React.forwardRef<
             className="h-full w-full cursor-pointer object-contain" />
         ) : <video ref={videoRef} playsInline onClick={toggle} className="h-full w-full cursor-pointer object-contain" />}
         <canvas ref={still} data-changeover="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" style={{ visibility: 'hidden' }} />
-        {!shotMode && own.openingError && own.retryOpening && <PlaybackRetry message={own.openingError} retry={own.retryOpening} />}
+        {!shotMode && given === undefined && own.retryOpening && <PlaybackRetry key={assetId + '/' + versionId} message={own.openingError} failure={player.error} automatic={!!own.url?.includes("/api/workspace-playback/") || !!own.openingError} retry={own.retryOpening} />}
         {(!src || player.isLoading) && (
           <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />
         )}
