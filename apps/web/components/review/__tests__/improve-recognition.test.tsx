@@ -47,7 +47,7 @@ it('omits just the selected occurrence and separates whole-group choices',()=>{
   render(<ImproveRecognition items={[{...face,rows}]} history={[]} change={change}
     link={vi.fn()} audition={vi.fn()} tc={String} names={[]} busy={false}/>)
   fireEvent.click(screen.getByLabelText('Next appearance'))
-  fireEvent.click(screen.getByText('Ignore this appearance'))
+  fireEvent.click(screen.getByText('Exclude this appearance'))
   expect(change).toHaveBeenCalledWith([expect.objectContaining({id:'F0',action:'omit',sample:[4,4.5]})])
   expect(recognitionQueue([face],change.mock.calls[0][0])).toEqual([face])
   fireEvent.click(screen.getByText('Ignore entire group (3)'))

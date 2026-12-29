@@ -73,7 +73,8 @@ import { VfxThumb } from '@/components/editorial/vfx-thumb'
 import { shotSeconds, trackerEdge, useSourceBase } from '@/lib/vfx'
 import { originOf, type ZoomOrigin } from '@/lib/zoom-origin'
 import { SceneLookup } from '@/components/editorial/scene-lookup'
-import { MusicFilesCell } from '@/components/editorial/music-files'
+import { SongPreview, SongStrip } from '@/components/editorial/song-preview'
+import { MusicFilesCell, stopLibraryMusic, type MusicSlot, type MusicFile } from '@/components/editorial/music-files'
 import { ResizableTh, useTableColumns } from '@/lib/table-columns'
 
 const CUE_COLUMNS = {
@@ -197,11 +198,17 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const mediaVersion = cutId ? sheet?.cut?.version_id ?? undefined : sheet?.import?.newer_video_without_aaf ? sheet.import.version_id : asset?.latest_version?.id
   const [preview, setPreview] = React.useState<number | null>(null)
   // A cue heard on its own from its row (fork): which, and its clock.
-  const [listen, setListen] = React.useState<{ id: string; clock: AudioClock } | null>(null)
+  const [activeListen, setListen] = React.useState<{ id: string; clock: AudioClock; full?: false } | { id: string; clock: SongPreview; full: true } | null>(null)
+  const full = activeListen?.full ? activeListen : null
+  const currentFile = full ? cues.find(c => c.id === full.id)?.files?.[full.clock.slot] : undefined
+  const listen = full && (full.clock.asset !== assetId || currentFile?.name !== full.clock.file ||
+    currentFile?.at !== full.clock.revision) ? null : activeListen
+  React.useEffect(() => () => listen?.clock.pause(), [listen])
   const [hear, setHear] = useHear()
   const listenTo = (c: { id: string; record_in: number; record_out: number }) => {
+    stopLibraryMusic()
     monitor.current?.video()?.pause()
-    if (listen?.id === c.id) {
+    if (listen?.id === c.id && !listen.full) {
       if (listen.clock.paused) listen.clock.play()
       else listen.clock.pause()
       return
@@ -249,6 +256,27 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   const playToSoon = (r: { record_in: number; record_out: number }) => {
     window.clearTimeout(playTimer.current)
     playTimer.current = window.setTimeout(() => { playTimer.current = 0; playTo(r) }, 280)
+  }
+  function startSong(c:Cue,slot:MusicSlot,file:MusicFile,compare=false) {
+    stopLibraryMusic()
+    keepPlayhead()
+    monitor.current?.video()?.pause()
+    if(listen?.id===c.id&&listen.full&&listen.clock.slot===slot&&listen.clock.file===file.name&&listen.clock.revision===file.at){
+      void listen.clock.toggle()
+      return
+    }
+    const previous = compare && listen?.full && listen.id===c.id ? listen.clock : null
+    const offset = previous?.position ?? 0
+    const resume = previous?.playing ?? true
+    listen?.clock.pause()
+    const clock=new SongPreview(assetId,c.source_name,slot,file.name,file.at)
+    setListen({id:c.id,clock,full:true})
+    void clock.toggle(offset,resume)
+  }
+  function compareSong(c:Cue,clock:SongPreview) {
+    const slot = clock.slot==='temp'?'master':'temp'
+    const file = c.files?.[slot]
+    return file && !file.link ? ()=>startSong(c,slot,file,true) : undefined
   }
   const keepPlayhead = () => {
     window.clearTimeout(playTimer.current)
@@ -384,7 +412,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     <nav aria-label="Music views" className="mx-3 mt-2 flex w-fit shrink-0 rounded-lg bg-bg-secondary p-1 text-xs print:hidden">
       {['Cue Sheet','Project Music','Browse Library'].map(view=><button key={view} aria-pressed={view===musicView}
         className="rounded-md px-3 py-1.5 text-text-secondary hover:bg-bg-hover aria-pressed:bg-accent-muted aria-pressed:text-text-primary"
-        onClick={()=>{listen?.clock.pause();setMusicView(view);if(view==='Cue Sheet')void mutate()}}>{view}</button>)}
+        onClick={()=>{listen?.clock.pause();stopLibraryMusic();setMusicView(view);if(view==='Cue Sheet')void mutate()}}>{view}</button>)}
     </nav>
   )
   if(views && musicView !== 'Cue Sheet')return <div className="absolute inset-0 flex flex-col">
@@ -619,7 +647,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                         {/* Hear it on its own (fork): the music as the cut plays it. */}
                         {!cutId && (c.files?.temp || c.files?.master) && (
                           <ListenButton
-                            clock={listen?.id === c.id ? listen.clock : null}
+                            clock={listen?.id === c.id && !listen.full ? listen.clock : null}
                             onStart={() => listenTo(c)}
                             label={`Hear ${c.cue_number}'s music on its own`}
                           />
@@ -654,7 +682,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                       ),
                         music: (
                       <td key="music" className="py-1">
-                        <MusicFilesCell assetId={assetId} source={c.source_name} files={c.files} canEdit={canEdit} onChanged={() => void mutate()} />
+                        <MusicFilesCell assetId={assetId} source={c.source_name} audition={{
+                          song:listen?.id===c.id&&listen.full?listen.clock:undefined,
+                          start:(slot,file)=>startSong(c,slot,file),
+                        }} files={c.files} canEdit={canEdit} onChanged={() => void mutate()} />
                       </td>
                       ),
                         composer: (
@@ -719,7 +750,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                   {listen?.id === c.id && (
                     <tr className="print:hidden">
                       <td colSpan={cueCols.length + 1} className="px-3 pb-3 pt-1">
-                        <MusicStrip
+                        {listen.full ? <SongStrip key={JSON.stringify([c.id,listen.clock.slot,listen.clock.file,listen.clock.revision])}
+                          song={listen.clock} cueId={cutId?null:c.id} compare={compareSong(c,listen.clock)} close={()=>{listen.clock.pause();setListen(null)}}/> : <><strong className="text-xs">Edited cue</strong><MusicStrip
                           assetId={assetId}
                           cueId={c.id}
                           clock={listen.clock}
@@ -729,7 +761,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                           onHear={setHear}
                           muted={false}
                           noCut
-                        />
+                        /></>}
                       </td>
                     </tr>
                   )}

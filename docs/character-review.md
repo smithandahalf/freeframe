@@ -2,10 +2,22 @@
 
 Open **Transcript → Characters**. Start with **Unidentified** to work through the remaining groups. Choose **All faces** or **All voices** to revisit a match. A group can contain several appearances or clips.
 
-- For a face, check the outline. For a voice, play the selected clip. The arrow beside **Identify** assigns only that sample. Open the full picker to check more evidence before choosing a name. Use **Entire group** only if every sample belongs to the same character.
+- For a face, check the outline. For a voice, play the selected clip. The arrow beside **Identify** assigns only that sample. Open the full picker to check more evidence before choosing a name. Choose **All** with the displayed count only if every sample belongs to the same character.
+- The checkbox beside a face selects all appearances on its card. Check several cards to assign them together. **Preview appearances** shows each timecode and frame before you save. Uncheck a card to remove it from the selection. To assign just one appearance, use **Identify** instead.
+- In the shot or scene review window, click anywhere on a loaded tile to check or uncheck that one appearance. You can also focus its checkbox and press Space.
+- **Skip for now** moves to the next sample without changing its name or status. Reopen the same list in this window to resume. The counts cover face appearances and voice clips, so a group can contribute several samples.
+- **Undo exclusion** restores the item you just excluded. You can also restore older exclusions from **Ignored**.
 - Use **Undo match** to reverse the last name change. Review transcript speaker changes separately under **Review**.
 - In **Wardrobe**, filter by character or status. Check the face before confirming a suggestion. To correct a name, choose another character and save the face. This changes one appearance. Choose **Unlink face** to clear its name.
 - **Ignore outfit** excludes a clothing example from matching on this device and keeps the identity. Choose **Ignored → Restore outfit** to use it again. Clothing can support a guess even when several characters wear similar clothes. A sample count includes saved examples, including ignored ones.
+
+## Reviewing voice clips during music
+
+In **All voices** or **Unidentified**, choose **Review music overlaps**. Pick a cue from this version’s synced AAF. This uses the music edits and saved voice clip times. You do not need a song upload or another scan.
+
+Use **Listen** to check for dialogue over music. **Select full overlaps without speaker hints** selects clips contained in a music edit and leaves clips with possible speakers, conflicting evidence or partial overlap unchecked. You can adjust each selection. A cue tells you where music plays. It cannot establish that the voice is singing.
+
+**Exclude selected clips** hides those clips from matching. Use **Undo exclusion** immediately to bring back the batch, or restore individual clips later from **Ignored**. Saved names, voice analysis and transcript lines stay intact.
 
 ## Finding and confirming suggestions
 
@@ -23,7 +35,9 @@ If another sample in the group has a different confirmed name, Review suggestion
 
 ## When a frame has no box
 
-The count is appearances without a saved face location. One person may appear many times. A missing box can occur even when the character has a name. Skip unclear frames.
+The count is appearances without a saved face location. One person may appear many times. A missing box can occur even when the character has a name. In **Review unresolved**, **Skip to next** moves to another item without saving when there are multiple items. For one item, use **Cancel** to leave it unchanged.
+
+**Mark face only** saves the outline and keeps the existing name. **Mark face & assign character** saves the outline and opens the picker for that appearance. **Exclude this appearance** hides it until you use **Ignored → Restore**.
 
 Open **Analysis tools** if you want to fill gaps. Start with **Find all unmarked faces**. Keep Characters open while the Studio checks individual frames. A clear single face can be marked automatically. Check **Review unresolved** for uncertain cases, or use **Find face** on a single appearance.
 

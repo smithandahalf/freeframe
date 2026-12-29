@@ -78,6 +78,11 @@ it('only submits checked decoded appearances once, including across groups',asyn
       Object.defineProperties(img,{naturalWidth:{value:480},naturalHeight:{value:270}})
       fireEvent.load(img)
     }
+    const first=dialog.getAllByRole('checkbox')[0]
+    fireEvent.click(dialog.getAllByLabelText('Selected face')[0])
+    expect(first).toBeChecked()
+    fireEvent.click(dialog.getAllByLabelText('Frame with selected face outlined')[0])
+    expect(first).not.toBeChecked()
     fireEvent.click(dialog.getByText('Select all loaded (3)'))
     const checks=dialog.getAllByRole('checkbox')
     expect(checks[3]).toBeDisabled()

@@ -22,7 +22,12 @@ type Tab = keyof typeof tabs
 const button = 'shrink-0 rounded px-2 py-1.5 hover:bg-bg-hover disabled:opacity-40'
 const field = 'h-8 min-w-0 flex-1 rounded border border-border bg-bg-primary px-2 text-text-primary'
 const pageSize = 40
+type ReviewTab = 'Voices'|'Faces'|'All'
+const reviewTabs = new Map<string,ReviewTab>()
 type Props = {
+  musicReview?:React.ReactNode
+  reviewKey?:string
+  excludedCount?:number
   excluded?:string[]
   photos?:CastPortraits
   choosePhoto?:(name:string,photo?:CastPortraits[string])=>void
@@ -53,7 +58,7 @@ function SampleDetails({label,children}:{label:string;children:React.ReactNode})
 }
 function label(p:Profile) { return p.name || 'Unassigned' }
 
-export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,choices,dismiss,ignored=[],restore,startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,scriptNames,link,save,audition,correct}:Props) {
+export function CharacterDirectory({musicReview,reviewKey,excludedCount,excluded,photos,choosePhoto,reviewDecision,choices,dismiss,ignored=[],restore,startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,scriptNames,link,save,audition,correct}:Props) {
   const allProfiles = React.useMemo(()=>directory(segments,scenes,lab?.index.appearances??[],{
     ...Object.fromEntries(candidates.filter(c=>!c.voice&&c.automatic).map(c=>[c.id,c.name])),...lab?.labels},[...projectNames,...scriptNames??[],...candidates.map(c=>c.name||c.suggestion)]),[segments,scenes,lab,projectNames,scriptNames,candidates])
   const profiles=React.useMemo(()=>{
@@ -72,10 +77,11 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
   const [ignoredView,setIgnoredView]=React.useState(false)
   const suggestedControls=React.useRef<((index:number)=>void)|null>(null)
   const pictureControls=React.useRef<((index:number)=>void)|null>(null)
-  const [unknown,setUnknown]=React.useState(startFaces)
-  const [includeLinked,setIncludeLinked]=React.useState(startFaces)
+  const [initial]=React.useState(()=>startFaces?'Faces':reviewKey?reviewTabs.get(reviewKey):undefined)
+  const [unknown,setUnknown]=React.useState(!!initial)
+  const [includeLinked,setIncludeLinked]=React.useState(!!initial&&initial!=='All')
   const [moreGroups,findMore]=React.useState(false)
-  const [kind,setKind]=React.useState<'Voices'|'Faces'|'All'>(startFaces?'Faces':'All')
+  const [kind,setKind]=React.useState<'Voices'|'Faces'|'All'>(initial??'All')
   const byName=React.useMemo(()=>{
     const lookup=new Map<string,Candidate[]>()
     for(const c of candidates){
@@ -93,6 +99,15 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
     return group&&pinned?{...pinned,group:Number(group.id.slice(1))}:items.find(c=>c.linked&&c.photo)?.photo??items.find(c=>c.photo)?.photo
   }
   const pending=candidates.filter(c=>!c.linked&&!c.carried&&(c.voice||!c.automatic))
+  const progress=React.useMemo(()=>{
+    let confirmed=0,unidentified=0,other=0
+    for(const c of candidates){
+      if(c.linked)confirmed+=c.rows.length
+      else if(c.carried||(!c.voice&&c.automatic))other+=c.rows.length
+      else unidentified+=c.rows.length
+    }
+    return {confirmed,unidentified,other}
+  },[candidates])
   const unidentified=(includeLinked?candidates:pending).filter(c=>kind==='All'||c.voice===(kind==='Voices'))
   const [chosen,choose] = React.useState<string|null>(null)
   const [matching,match]=React.useState<'voice'|'face'|null>(null)
@@ -190,11 +205,16 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
   function openGroups(next:'Faces'|'Voices'|'All'){
     reset()
     setIgnoredView(false)
+    if(reviewKey){
+      if(reviewTabs.size>=30)reviewTabs.delete(reviewTabs.keys().next().value!)
+      reviewTabs.set(reviewKey,next)
+    }
     setKind(next)
     setIncludeLinked(next!=='All')
     setUnknown(true)
   }
   function cast(){
+    if(reviewKey)reviewTabs.delete(reviewKey)
     reset()
     setUnknown(false)
     setIgnoredView(false)
@@ -267,6 +287,7 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
       </>}
     </div>
     {unknown&&<div className="flex flex-wrap items-center gap-1">
+      {kind!=='Faces'&&musicReview}
       {!includeLinked&&(['All','Voices','Faces'] as const).map(k=>
         <button key={k} className={nav} aria-pressed={kind===k} onClick={()=>setKind(k)}>{k}</button>)}
       <input type="search" className={field} value={filter} aria-label="Find a group" placeholder="Name or group number" onChange={e=>search(e.target.value)}/>
@@ -282,6 +303,9 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
       </>}
     </div>}
     <datalist id={names}>{(choices??profiles.map(p=>p.name).filter(Boolean)).map(name=><option key={name} value={name}/>)}</datalist>
+    {lab&&excludedCount!=null&&<div className="text-xs text-text-secondary tabular-nums" aria-label="Face appearances and voice clips">
+      {progress.confirmed} confirmed · {progress.unidentified} unidentified · {excludedCount} excluded{progress.other?' · '+progress.other+' automatic or carried':''}
+    </div>}
     <div key={JSON.stringify([selected?.name,matching,tab,start,unknown?'':filter,unknown,kind,includeLinked])} className="min-h-0 flex-1 overflow-y-auto">
       {lab&&unknown&&<>
         {!!groupList.length&&<p className="mb-2 text-text-secondary">
@@ -290,13 +314,13 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
             'Start with a face or voice you recognize. Suggestions need your confirmation.'}
           {' '}Use the arrow beside Identify to name just one {kind==='Voices'?'clip':kind==='Faces'?'appearance':'sample'}.
         </p>}
-        <CastSamples {...common} items={groupList} />
+        <CastSamples {...common} reviewKey={!query&&reviewKey?reviewKey+':'+kind+':'+includeLinked:undefined} items={groupList} />
         {!groupList.length&&<p className="p-2">{query?'No matching groups.':includeLinked?'This report has no samples in this category.':'No unidentified samples here.'}</p>}
       </>}
       {linking&&selected&&<>
         <p className="mb-2">{matching==='voice'
           ? 'Listen first. Link each voice that belongs to '+selected.name+'. To change transcript speakers, open Review.'
-          : 'Choose a face to edit one appearance. Use Entire group only if every appearance is the same person.'}</p>
+          : 'Choose a face to edit one appearance. Check a card to select all its appearances. Preview them before assigning a name.'}</p>
         {(matching==='voice'?voices:faces).length>0&&<button className={button+' text-accent'} aria-expanded={moreGroups}
           onClick={()=>findMore(!moreGroups)}>{moreGroups?'Hide other groups':matching==='voice'?'Find other voices':'Find more appearances'}</button>}
         {showingOthers&&!(matching==='voice'?otherVoices:possible).length&&<p>No other unlinked groups.</p>}

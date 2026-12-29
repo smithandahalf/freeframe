@@ -54,7 +54,7 @@ it('checks all gaps serially and opens ambiguous results without repeating a Stu
   expect(saved?.patch?.boxes).toHaveLength(1)
   fireEvent.click(screen.getByText('Skip to next'))
   fireEvent.click(await screen.findByText('Face 2'))
-  fireEvent.click(screen.getByText('Save position'))
+  fireEvent.click(screen.getByText('Mark face only'))
   await screen.findByText(/No faces found/)
   expect(findFaces).toHaveBeenCalledTimes(3)
   expect(saved?.patch?.boxes[1]).toEqual({index:2,box:[.55,.2,.2,.2],manual:true})

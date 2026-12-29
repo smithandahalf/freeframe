@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
+import { AppearancePreview, appearanceCount } from './appearance-preview'
 import { ChevronDown, Expand } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {ambiguous,faceKey,type Guess,type ReviewFace} from '@/lib/face-review'
@@ -117,9 +118,10 @@ export function SampleAssignment({item,start,target,only,tc,names,close,save,bus
         {!only&&count>1&&<div className="flex gap-1 rounded-lg bg-bg-primary p-1 text-xs">
           {[false,true].map(value=><button key={String(value)} aria-pressed={all===value}
             className="flex-1 rounded py-2 aria-pressed:bg-accent-muted" onClick={()=>setAll(value)}>
-            {value?'Entire group ('+count+')':'This '+unit}
+            {value?'All '+count+' '+unit+'s':'This '+unit}
           </button>)}
         </div>}
+        {all&&!item.voice&&<AppearancePreview items={[item]} tc={tc}/>}
         {tools}
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();if(name&&!busy)save(name,group)}}>
           {ranked?.map(g=><button key={g.name} type="button" className={button+' block w-full text-left aria-pressed:bg-accent-muted'}
@@ -137,7 +139,7 @@ export function SampleAssignment({item,start,target,only,tc,names,close,save,bus
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <button className={button+' bg-accent-muted'} disabled={busy||!name||item.linked&&name===item.name}>
-              {all?'Assign all '+count:'Assign this '+unit}{name?' to '+name:''}
+              {all?'Assign '+(item.voice?count+' clips':appearanceCount(count)):'Assign this '+unit}{name?' to '+name:''}
             </button>
             {(item.linked||item.automatic)&&<button type="button" className={button} disabled={busy} onClick={()=>save('',group)}>
               {all?'Unlink all '+count:'Unlink this '+unit}

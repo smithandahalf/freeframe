@@ -66,8 +66,15 @@ export function BatchDialog({rows,seed,name,tc,busy,confirm,manual=false}:{
         </div>}
         {missing&&<p className="text-xs text-text-secondary">{missing}</p>}
         <div key={scope} className="grid min-h-0 grid-cols-1 gap-3 overflow-auto sm:grid-cols-2">
-          {visible.map(r=><div key={r.key} className={'rounded-lg border p-2 text-xs '+(picked.has(r.key)?'border-teal-400 bg-teal-400/10':'border-border')}>
-            <label className="mb-2 flex items-center gap-2">
+          {visible.map(r=><div key={r.key}
+            className={'rounded-lg border p-2 text-xs focus-within:ring-2 focus-within:ring-teal-400 '+
+              (!busy&&ready.has(r.key)?'cursor-pointer hover:border-teal-400/60 ':'')+
+              (picked.has(r.key)?'border-teal-400 bg-teal-400/10':'border-border')}
+            onClick={event=>{
+              if((event.target as Element).closest('label,input,button,a,select,textarea'))return
+              event.currentTarget.querySelector<HTMLInputElement>('input[type=checkbox]')?.click()
+            }}>
+            <label className="mb-2 flex cursor-inherit items-center gap-2">
               <input type="checkbox" disabled={busy||!ready.has(r.key)} checked={picked.has(r.key)} onChange={()=>pick(old=>{
                 const next=new Set(old)
                 if(next.has(r.key))next.delete(r.key);else next.add(r.key)

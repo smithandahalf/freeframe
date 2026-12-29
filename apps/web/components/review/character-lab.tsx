@@ -29,6 +29,7 @@ import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-
 import { carryProjectMatches, identifyFaces, castEvidence, type Candidate } from '@/lib/cast-evidence'
 import { SpeakerTools, SampleTools, assignmentNames, EditSample, SampleAssignment, type SampleSelection } from './face-assignment'
 import type { Audition } from './cast-samples'
+import { MusicVoices } from './music-voices'
 import { CharacterDirectory } from './character-directory'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { menuContentClass, menuItemClass } from '@/components/shared/item-menu'
@@ -318,6 +319,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       }
       if(feedback)await setHistory(feedback.after,{revalidate:false})
       if(cast)await updateCast(after,{revalidate:false})
+      setRecent({})
       setMessage(undo?'Match undone.':'')
       return true
     }catch{
@@ -626,13 +628,21 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     }catch{setError('Stopped saving. Check the current transcript before retrying.')}
     finally{setMessage('Confirmed '+count+' of '+strong.length+' speaker assignments.');setBusy(false)}
   }
-  async function decide(next:Decision[]){
-    if(!archive||busy)return
+  const reviewKey=archive&&archiveId?JSON.stringify([archiveId,archive.savedAt]):undefined
+  const [recent,setRecent]=React.useState<{cut?:string;decisions?:Decision[]}>({})
+  const originalCount=React.useMemo(()=>sourceReport&&mode==='Characters'?
+    indexReport({...sourceReport,job:{...sourceReport.job,spans:[]}}).appearances.length:0,[sourceReport,mode])
+  const excludedCount=Math.max(0,originalCount-(lab?.index.appearances.length??0))
+  async function decide(next:Decision[],decisions?:Decision[]){
+    if(!archive||busy||!history||!saved)return false
     setBusy(true)
     setMessage('')
     try{
-      await setHistory(await recognitionHistory(archiveId,archive,next),{revalidate:false})
-    }catch{setError('Could not save this decision. Reopen the cut and try again.')}
+      await saveMatch(archiveId,archive,saved.labels,saved.labels,undefined,{before:history,after:next})
+      await setHistory(next,{revalidate:false})
+      setRecent({cut:reviewKey,decisions})
+      return true
+    }catch{setError('Could not save this decision. Reopen the cut and try again.');return false}
     finally{setBusy(false)}
   }
   async function forgetPerson(name:string){
@@ -659,7 +669,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const dismiss:Dismiss|undefined=archive&&history?(item,reason,sample)=>{
     if(!sample&&item.linked)return
     const decision=ignoreDecision(item.id,reason,sample)
-    void decide([decision,...history])
+    void decide([decision,...history],[decision])
   }:undefined
   const inspectDecision=React.useCallback((d:Decision)=>{
     const current=candidates.find(c=>c.id===d.id)
@@ -778,13 +788,27 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const sync=user&&workspaceEnabled()&&typeof indexedDB!=='undefined'&&
     <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
       paired={paired} busy={busy||writing||restoring} seek={t=>seek(t,true)} tc={tc}/></div>
-  const undoBar=lastMatch&&<div className="flex shrink-0 items-center gap-2 border-t border-border pt-1.5">
+  const justExcluded=React.useMemo(()=>{
+    if(!history||!recent.decisions||recent.cut!==reviewKey)return []
+    const keys=new Set(recent.decisions.map(d=>JSON.stringify(d)))
+    return history.filter(d=>keys.has(JSON.stringify(d)))
+  },[history,recent,reviewKey])
+  const latest=justExcluded[0]
+  const musicReview=archive&&history&&activeLinks&&!castError&&!archiveOnly&&
+    <MusicVoices key={reviewKey} asset={asset} version={version} base={clock} items={candidates}
+      lines={segments} audition={audition} tc={tc} busy={busy||writing||restoring}
+      exclude={rows=>decide([...rows,...history],rows)}/>
+  const notice='flex shrink-0 items-center gap-2 rounded-md bg-teal-400/10 p-1.5 text-text-primary'
+  const undoBar=<>{latest&&<div className={notice}>
+    <button className={control} disabled={busy||writing||restoring} onClick={()=>history&&void decide(history.filter(d=>!justExcluded.includes(d)))}>Undo exclusion</button>
+    <span role="status">{justExcluded.length>1?justExcluded.length+' voice clips':latest.action==='ignore'?'Group':latest.id.startsWith('V')?'Voice clip':'Appearance'} excluded</span>
+  </div>}{lastMatch&&<div className={notice}>
     <button className={control+' bg-accent-muted text-text-primary'} disabled={busy||writing||restoring} title={'Undo · '+lastMatch.description}
       onClick={()=>void changeMatch(lastMatch.description,{},[],lastMatch)}><span aria-hidden>↶</span> Undo match</button>
     {followUp&&<BatchDialog key={JSON.stringify([asset,version,followUp.seed.key,followUp.name,followUp.rows.map(r=>[r.key,r.at,r.row.box??r.row.located?.box,r.shot?.a,r.scene?.start])])}
       {...followUp} manual tc={tc} busy={busy||writing||restoring} confirm={(rows,name)=>confirmFaces(rows,name,true)}/>}
     <span role="status" className="min-w-0 flex-1 truncate pr-20" title={lastMatch.description}>{lastMatch.description}</span>
-  </div>
+  </div>}</>
   const recognition=user&&mode==='Characters'&&<>
     {(lookError||priorLookError)&&<p role="alert">Some wardrobe samples could not be opened. Your saved analysis is unchanged.</p>}
     {positionError&&<p role="alert">Could not open added face positions. Your original analysis is intact.</p>}
@@ -862,7 +886,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     {restoring?<p>Checking for saved analysis…</p>:lab?<>
       <p>Saved faces and voices · Dialogue matches will return when transcription finishes.</p>
       {recognition}
-      {!inGuide&&<CharacterDirectory excluded={excluded} photos={photos} choosePhoto={choosePhoto} reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
+      {!inGuide&&<CharacterDirectory musicReview={musicReview} key={reviewKey} reviewKey={reviewKey} excludedCount={excludedCount} excluded={excluded} photos={photos} choosePhoto={choosePhoto} reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
         startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
         candidates={candidates} projectNames={projectNames} scriptNames={scriptNames} link={link}/>}
       {undoBar}
@@ -943,7 +967,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       <input className={field} ref={password} type="password" autoComplete="off" aria-label="Report unlock code" placeholder="Report key" />
       <button className={control} disabled={busy} onClick={()=>void open()}>Open report</button>
       <p>The report and group names are saved on this device for this cut. Only speakers you explicitly save change the project.</p>
-    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory excluded={excluded} photos={photos} choosePhoto={choosePhoto} reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
+    </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory musicReview={musicReview} key={reviewKey} reviewKey={reviewKey} excludedCount={excludedCount} excluded={excluded} photos={photos} choosePhoto={choosePhoto} reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
       candidates={candidates} projectNames={projectNames} scriptNames={scriptNames} link={link} />}{undoBar}</>:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">

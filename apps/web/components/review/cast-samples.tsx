@@ -2,6 +2,7 @@
 
 import { faceKey, ambiguous } from '@/lib/face-review'
 import { FaceLocator } from './find-face'
+import { AppearancePreview, appearanceCount } from './appearance-preview'
 import { FaceBatch } from './face-batch'
 import { EditSample, IdentifyButton, SampleTools } from './face-assignment'
 import * as React from 'react'
@@ -25,34 +26,47 @@ export function Portrait({photo}:{photo:Candidate['photo']}) {
   return photo?<img alt="" width={44} height={44} className="size-14 shrink-0 rounded-lg object-cover" src={'data:image/jpeg;base64,'+photo.jpeg}/>:null
 }
 
-export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,busy,tc,target,dialogue}:{
+// Keep just the last sample per list in this window. Never store names or frames.
+const places=new Map<string,{id:string;at:number}>()
+export function CastSamples({reviewKey,dismiss,stepGroup,guide,items,link,audition,names,busy,tc,target,dialogue}:{
+  reviewKey?:string
   stepGroup?:(direction:number)=>void
   guide?:boolean;dismiss?:Dismiss
   dialogue?:{start:number;end:number}[];target?:string;items:Candidate[];link:(c:Candidate|Candidate[],name:string)=>void;audition:Audition;names:string;busy:boolean;tc:(n:number)=>string
 }){
   const editSample=React.useContext(EditSample)
   const tools=React.useContext(SampleTools)
-  const [limit,more]=React.useState(target?8:3)
+  const [place]=React.useState(()=>reviewKey?places.get(reviewKey):undefined)
+  const [resume]=React.useState(()=>Math.max(0,items.findIndex(c=>c.id===place?.id)))
+  const [first,begin]=React.useState(Math.max(0,resume-2))
+  const [limit,more]=React.useState(resume+(target?8:3))
+  function remember(id:string,at:number){
+    if(!reviewKey)return
+    if(places.size>=90)places.delete(places.keys().next().value!)
+    places.set(reviewKey,{id,at})
+  }
   const [editing,edit]=React.useState('')
   const [draft,type]=React.useState('')
   const [checked,check]=React.useState<string[]>([])
   const [batchName,setBatchName]=React.useState('')
   const destination=target||batchName.trim()
   const selected=items.filter(c=>!c.linked&&!c.voice&&checked.includes(c.id))
-  const cards=React.useRef(new Map<string,()=>void>())
-  const pending=React.useRef<string|null>(null)
+  const total=selected.reduce((count,c)=>count+c.rows.length,0)
+  const cards=React.useRef(new Map<string,(quiet?:boolean)=>void>())
+  const pending=React.useRef<{id:string;quiet:boolean}|null>(null)
   React.useLayoutEffect(()=>{
-    if(pending.current)cards.current.get(pending.current)?.()
+    if(pending.current)cards.current.get(pending.current.id)?.(pending.current.quiet)
     pending.current=null
   })
-  function moveGroup(index:number,direction:number){
+  function moveGroup(index:number,direction:number,quiet=false){
     if(stepGroup){stop();stepGroup(direction);return}
     const next=items[index+direction]
     if(!next)return
-    if(index+direction>=limit){
-      pending.current=next.id
-      more(limit+10)
-    }else cards.current.get(next.id)?.()
+    if(index+direction>=limit||index+direction<first){
+      pending.current={id:next.id,quiet}
+      if(index+direction<first)begin(Math.max(0,index+direction-9))
+      else more(limit+10)
+    }else cards.current.get(next.id)?.(quiet)
   }
   const halt=React.useRef<(()=>void)|null>(null)
   function stop(){halt.current?.();halt.current=null}
@@ -66,19 +80,25 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
         link(selected,destination)
         setBatchName('')
         check([])
-      }}>Link {selected.length} face {selected.length===1?'group':'groups'}{destination?' to '+destination:''}</button>
+      }}>Assign {appearanceCount(total)}{destination?' to '+destination:''}</button>
       <button className={button} onClick={()=>{check([]);setBatchName('')}}>Clear</button>
+      <AppearancePreview items={selected} tc={tc}/>
     </div>}
     {!items.length&&!!dialogue?.length&&<Moments rows={dialogue} voice title="Dialogue" tc={tc} stop={stop} register={register} audition={audition} dialogue/>}
-    {items.slice(0,limit).map((c,index)=>{
+    {first>0&&<button className={button} onClick={()=>begin(Math.max(0,first-10))}>Show earlier matches</button>}
+    {items.slice(first,limit).map((c,i)=>{
+      const index=first+i
       const proposed=c.name||c.suggestion
       const title=c.rows[0]?.sourceGroup!=null?(c.voice?'Separate clip':'Separate appearance'):(c.voice?'Voice ':'Face ')+(Number(c.id.slice(1))+1)
       const match=target||proposed
-      return <div key={c.id} className="mb-2 flex items-center gap-3 rounded-lg border border-border bg-bg-primary p-2">
-        {!c.linked&&!c.voice&&items.length>1&&<input type="checkbox" aria-label={'Select '+title} disabled={busy}
-          checked={checked.includes(c.id)} onChange={e=>check(e.target.checked?[...checked,c.id]:checked.filter(id=>id!==c.id))}/>}
+      const selectedCard=selected.includes(c)
+      return <div key={c.id} className={'mb-2 rounded-lg border p-2 focus-within:border-teal-400/40 '+
+        (selectedCard?'border-teal-400/60 bg-teal-400/10':'border-border bg-bg-primary focus-within:bg-teal-400/[0.065]')}>
         <div className="min-w-0 flex-1">
-          <Moments quickConfirm={editSample&&tools?.confirmSuggestions?row=>{
+          <Moments initialAt={place?.id===c.id?place.at:undefined}
+            remember={at=>remember(c.id,at)}
+            skipGroup={!guide&&index+1<items.length?()=>moveGroup(index,1,true):undefined}
+            quickConfirm={editSample&&tools?.confirmSuggestions?row=>{
             const suggestion=tools.suggestions?.get(row as Appearance)
             if(!suggestion||suggestion.disputed)return
             return {name:suggestion.name,save:()=>{
@@ -92,9 +112,14 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
             const disputed=tools?.suggestions?.get(row as Appearance)?.disputed
             const heading=disputed?'Check individually · conflicting names':showGuess?(ambiguous(ranked)?'Possibly '+ranked.map(g=>g.name).join(' or '):'Best guess · '+ranked[0].name):
               ranked&&!c.linked&&!c.automatic?'Unknown':proposed||'Unknown'
-            return <div className="relative min-w-0 break-words pl-2 before:absolute before:inset-y-0.5 before:left-0 before:w-[3px] before:rounded-full group-focus-within/moment:before:bg-teal-300">
+            return <div className="flex items-start gap-2">
+              {!c.linked&&!c.voice&&items.length>1&&<input type="checkbox" aria-label={'Select '+title}
+                title={'Select '+appearanceCount(c.rows.length)} className="mt-1 size-4 shrink-0 cursor-pointer accent-teal-400"
+                disabled={busy} checked={selectedCard} onChange={e=>check(e.target.checked?[...checked,c.id]:checked.filter(id=>id!==c.id))}/>}
+              <div className="relative min-w-0 break-words pl-2 before:absolute before:inset-y-0.5 before:left-0 before:w-[3px] before:rounded-full group-focus-within/moment:before:bg-teal-300">
               <strong className="block text-base font-bold leading-tight text-text-primary">{heading}</strong>
               <span className="text-text-secondary">{title} · {showGuess?ranked[0].why:c.linked?'Confirmed by you':c.carried?'From project':c.automatic?'Automatically identified':ranked&&c.suggestion?'Check manually':c.suggestion?'Suggested':c.reason}</span>
+              </div>
             </div>}}
             detail={!c.linked&&(c.automatic||c.suggestion&&(!tools?.faces||c.voice))?c.reason:undefined}
             activate={go=>{if(go)cards.current.set(c.id,go);else cards.current.delete(c.id)}}
@@ -107,7 +132,7 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
                 label={c.linked||c.automatic?'Change character':tools?.suggestions?.has(row as Appearance)?'Identify':match&&(!face||target)?'Assign to '+match+'…':'Identify'}
                 open={()=>{prepare();editSample(selection)}} assign={name=>{prepare();tools?.quick(selection,name)}}/>
                 {face&&(face.eligible||face.anchor)&&<FaceBatch key={face.key+':'+face.guesses[0]?.name} seed={face} tc={tc} busy={busy}/>}</>
-            }:undefined} autoShow={guide||index===0} busy={busy} exclude={dismiss?row=>{stop();dismiss(c,'',row)}:undefined} photo={c.photo} register={register} rows={c.rows} voice={c.voice} title={title} tc={tc} stop={stop} audition={audition}/>
+            }:undefined} autoShow={guide||index===resume} busy={busy} exclude={dismiss?row=>{stop();dismiss(c,'',row)}:undefined} photo={c.photo} register={register} rows={c.rows} voice={c.voice} title={title} tc={tc} stop={stop} audition={audition}/>
           <div className="mt-1 flex flex-wrap items-center gap-1">
             {editSample?null:editing===c.id?<>
               <input className="min-w-24 flex-1 rounded border border-border bg-bg-secondary p-1" aria-label="Character name" maxLength={80} list={names} value={draft} onChange={e=>type(e.target.value)}/>
@@ -142,11 +167,12 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
 
 type Moment={located?:Appearance['located'];clip?:Appearance['clip'];start:number;end:number;box?:FaceBox}
 
-export function Moments({quickConfirm,choosePhoto,heading,detail,activate,stepGroup,sampleAction,autoShow,busy,exclude,controls,rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
+export function Moments({initialAt,remember,skipGroup,quickConfirm,choosePhoto,heading,detail,activate,stepGroup,sampleAction,autoShow,busy,exclude,controls,rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
   choosePhoto?:(id:string,at:number,jpeg:string)=>void
   quickConfirm?:(row:Moment)=>{name:string;save:()=>void}|undefined
   heading?:React.ReactNode|((row:Moment)=>React.ReactNode);detail?:string
-  activate?:React.Ref<()=>void>;stepGroup?:(direction:number)=>void
+  initialAt?:number;remember?:(at:number)=>void;skipGroup?:()=>void
+  activate?:React.Ref<(quiet?:boolean)=>void>;stepGroup?:(direction:number)=>void
   sampleAction?:(row:Moment)=>React.ReactNode
   autoShow?:boolean;busy?:boolean;exclude?:(row:Moment)=>void
   controls?:React.RefObject<((index:number)=>void)|null>
@@ -160,7 +186,7 @@ export function Moments({quickConfirm,choosePhoto,heading,detail,activate,stepGr
   // The count, frame and active selection all start at appearance one.
   // Only the first card seeks the shared player. Other cards load independent stills.
   const [shown,markShown]=React.useState('')
-  const [cursor,setCursor]=React.useState(0)
+  const [cursor,setCursor]=React.useState(()=>Math.max(0,rows.findIndex(r=>r.start===initialAt)))
   const [request,refresh]=React.useState(autoShow&&!voice?1:0)
   const [playing,setPlaying]=React.useState<{step:number;total:number;end:number}|null>(null)
   const controller=React.useRef<AbortController|null>(null)
@@ -185,6 +211,7 @@ export function Moments({quickConfirm,choosePhoto,heading,detail,activate,stepGr
       const clip=queue[step]
       if(!ok||!clip){setPlaying(null);return}
       const end=index===undefined?Math.min(clip.end,clip.start+5):clip.end
+      remember?.(clip.start)
       setCursor(rows.indexOf(clip))
       setPlaying({step:step+1,total:queue.length,end})
       audition(clip.start,end,{signal,last:step===queue.length-1,done:complete=>next(step+1,complete)})
@@ -197,6 +224,7 @@ export function Moments({quickConfirm,choosePhoto,heading,detail,activate,stepGr
     return photo&&r.start<=photo.at&&photo.at<=r.end?photo.at:r.start
   }
   function show(index:number){
+    remember?.(rows[index].start)
     if(voice)return listen(index)
     stop()
     setCursor(index)
@@ -213,11 +241,12 @@ export function Moments({quickConfirm,choosePhoto,heading,detail,activate,stepGr
     if(next>=0&&next<rows.length)show(next)
     root.current?.focus({preventScroll:true})
   }
-  React.useImperativeHandle(activate,()=>()=>{focusCard();show(current)})
+  React.useImperativeHandle(activate,()=>(quiet=false)=>{focusCard();if(!quiet||!voice)show(current)})
   React.useImperativeHandle(controls??null,()=>index=>{focusCard();show(index)})
   React.useEffect(()=>{
     if(autoShow&&!document.activeElement?.closest(field))root.current?.focus({preventScroll:true})
   },[autoShow])
+  React.useLayoutEffect(()=>{if(initialAt!=null)root.current?.scrollIntoView?.({block:'nearest'})},[initialAt])
   if(!row)return null
   const faceId='groupId' in row?row.groupId:'id' in row?row.id:null
   const entry=!voice&&typeof faceId==='string'?tools?.faces?.get(faceKey(faceId,row.start)):undefined
@@ -229,8 +258,8 @@ export function Moments({quickConfirm,choosePhoto,heading,detail,activate,stepGr
   const ready=()=>markShown(frameKey)
   const marked=!voice&&!box?rows.findIndex(r=>r.box||r.located):-1
   const portraitIndex=photo?rows.findIndex(r=>displayAt(r)===photo.at):-1
-  return <div ref={root} tabIndex={0} role="group" aria-label={title+' '+unit+'s'}
-    className="group/moment -m-1 space-y-2 rounded-lg p-1 outline-none focus-within:bg-teal-400/[0.065] focus-visible:bg-teal-400/10"
+  return <div ref={root} onFocusCapture={()=>remember?.(row.start)} tabIndex={0} role="group" aria-label={title+' '+unit+'s'}
+    className={'group/moment -m-1 space-y-2 rounded-lg p-1 outline-none '+(heading?'':'focus-within:bg-teal-400/[0.065] focus-visible:bg-teal-400/10')}
     onMouseDownCapture={e=>{if(e.currentTarget.contains(e.target as Node)&&!(e.target as Element).closest(field))root.current?.focus({preventScroll:true})}}
     onKeyDown={e=>{
       if(!e.currentTarget.contains(e.target as Node)||e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||(e.target as Element).closest(field))return
@@ -243,10 +272,11 @@ export function Moments({quickConfirm,choosePhoto,heading,detail,activate,stepGr
       else stepGroup?.(e.key==='ArrowUp'?-1:1)
     }}>
     <div className="flex flex-wrap items-start justify-between gap-1.5">
-      {heading&&<div className="min-w-24 flex-1">{typeof heading==='function'?heading(row):heading}</div>}
-      {suggestion&&<button type="button" className={button+' bg-accent-muted font-semibold text-text-primary'}
+      {heading&&<div className="min-w-24 flex-1">{typeof heading==='function'?heading(row):heading}
+      {suggestion&&<button type="button" className={button+' mt-1 max-w-full whitespace-normal break-words bg-accent-muted font-semibold text-text-primary'}
         title={voice?'Confirm just this voice clip':'Confirm just this face appearance'}
         disabled={busy||(!voice&&shown!==frameKey)} onClick={suggestion.save}>Confirm {suggestion.name}</button>}
+      </div>}
       <div className="ml-auto inline-flex shrink-0 items-center rounded-lg border border-border bg-bg-secondary">
         {rows.length>1&&<button type="button" className={arrow} aria-label={'Previous '+unit} title={'Previous '+unit+' (←)'} disabled={!current||busy} onClick={()=>moveSample(-1)}><ChevronLeft size={19}/></button>}
         <span aria-live="polite" className="px-1.5 py-1 text-sm font-semibold tabular-nums text-text-primary">{current+1} of {rows.length}</span>
@@ -265,7 +295,7 @@ export function Moments({quickConfirm,choosePhoto,heading,detail,activate,stepGr
         choose={choosePhoto&&typeof faceId==='string'?jpeg=>choosePhoto(faceId,at,jpeg):undefined}/>}
     </div>}
     {!voice&&!box&&<div className="rounded-md bg-amber-400/10 px-2 py-1.5 text-amber-200">
-      {reference?'Use the saved face crop for this appearance.':'No face marked here. Skip this appearance if you’re unsure.'}
+      {reference?'Use the saved face crop for this appearance.':'No face marked here. If you’re unsure, leave it unassigned and move on.'}
       {marked>=0&&<button type="button" disabled={busy} className="ml-2 underline" onClick={()=>show(marked)}>
         Go to marked appearance {marked+1}
       </button>}
@@ -286,7 +316,14 @@ export function Moments({quickConfirm,choosePhoto,heading,detail,activate,stepGr
     </select>:!voice&&<span>{tc(at)}</span>}
     {(sampleAction?sampleAction(row):!voice&&editSample&&typeof faceId==='string'&&<button className={button} disabled={busy}
       onClick={()=>{stop();editSample({id:faceId,start:row.start})}}>Edit this appearance</button>)}
-    {exclude&&<button className={button} disabled={busy} onClick={()=>{cancel();exclude(row)}}>Ignore this {unit}</button>}
+    {heading&&(skipGroup||current+1<rows.length)&&<button className={button} disabled={busy} onClick={()=>{
+      stop()
+      if(current+1===rows.length)return skipGroup?.()
+      focusCard()
+      if(!voice)show(current+1)
+      else {setCursor(current+1);remember?.(rows[current+1].start)}
+    }}>Skip for now</button>}
+    {exclude&&<button className={button} disabled={busy} onClick={()=>{cancel();exclude(row)}}>{voice?'Ignore this clip':'Exclude this appearance'}</button>}
     {!playing&&voice&&(dialogue||rows.length>1)&&<button className={button} onClick={()=>listen()}>{dialogue?'▶ Play sample dialogue':'▶ Play '+samples(rows).length+' samples'}</button>}
     </div>
   </div>

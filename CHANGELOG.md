@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Review unidentified voice clips against AAF music edits without uploading songs. Listen, exclude selected clips together and undo the batch.
+- In Music, switch between uploaded Temp and Master files at the same elapsed time. Play from cue uses the source offset when the AAF and file agree.
+- Character Lab remembers your review position in this window, shows progress and lets you skip a sample or undo its exclusion.
+- In the Music tracker, Temp and Master open a seekable waveform for the full song. Row playback keeps the cue edits and fades.
+- Character Lab shows the total number of selected appearances and lets you preview them before assignment. Click anywhere on a loaded shot or scene tile to select it. Face controls clarify how to mark, name, exclude or leave a face unchanged.
 - The NAS Workspace preview installs nightly verified backups of the shared Character Lab library.
 - Character Lab’s **Advanced → Check saved work** verifies a local cut’s analysis, labels, decisions, wardrobe data and pairing without starting another scan. The NAS character library backup tool verifies an encrypted copy separately.
 - The opt-in root Workspace overlay runs its own private services and Studio queue. See [Workspace rollout](docs/workspace-rollout.md) for the backup checks and service dependency.

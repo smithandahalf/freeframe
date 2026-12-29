@@ -142,12 +142,13 @@ export function FaceWindow({queue,navigation,entry,finder,at,tc,save,error,locke
         {message&&<p role="status">{message}</p>}
         {choices.map((c,i)=><button type="button" className={button+' mr-2 aria-pressed:bg-accent-muted'} key={i}
           aria-pressed={box===c.box} onClick={()=>select(c.box)}>{c.likely?'Likely · ':''}Face {i+1}{c.reason?' · '+c.reason:''}</button>)}
+        {!navigation&&<p className="text-xs text-text-secondary">Unsure? Choose Cancel to leave this appearance unchanged.</p>}
         {error&&<p role="alert">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           {navigation}
           <Dialog.Close className={button}>Cancel</Dialog.Close>
-          <button type="button" className={button} disabled={!box||locked} onClick={()=>box&&void save(box,false)}>Save position</button>
-          {canIdentify&&<button type="button" className={button+' bg-accent-muted'} disabled={!box||locked} onClick={()=>box&&void save(box,true)}>Save and identify…</button>}
+          <button type="button" className={button} disabled={!box||locked} onClick={()=>box&&void save(box,false)}>Mark face only</button>
+          {canIdentify&&<button type="button" className={button+' bg-accent-muted'} disabled={!box||locked} onClick={()=>box&&void save(box,true)}>Mark face & assign character…</button>}
         </div>
       </Dialog.Content>
     </Dialog.Portal>
