@@ -761,15 +761,26 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const recognition=user&&mode==='Characters'&&<>
     {(lookError||priorLookError)&&<p role="alert">Some wardrobe samples could not be opened. Your saved analysis is unchanged.</p>}
     {positionError&&<p role="alert">Could not open added face positions. Your original analysis is intact.</p>}
-    {archive&&sourceReport&&<CharacterPasses key={archiveId+archive.savedAt}
-      wardrobe={wardrobeEnabled&&lab&&looks!==undefined&&!lookError&&faces?{
+    <CharacterPasses key={archiveId} actions={archive&&<button title={improving?'Return to the cast':'Review saved face and voice suggestions one at a time. No new scan.'} className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
+      onClick={()=>{setMessage('');improve(!improving)}}>{improving?'← Back to cast':'Improve recognition'}</button>}
+      wardrobe={archive&&sourceReport&&wardrobeEnabled&&lab&&looks!==undefined&&!lookError&&faces?{
         id:archiveId,archive,report:sourceReport,rows:lab.index.appearances,positions:positions?.patch,
-        connection:paired,refresh:()=>reloadLooks(),state:looks,faces,wardrobe,tc
+        connection:paired,refresh:()=>reloadLooks(),state:looks,faces,wardrobe,tc,names:choices,undoBar,
+        locked:busy||writing||restoring,
+        assign:async(entry,name)=>{
+          if(!saved?.report||busy||writing||restoring||faces.get(entry.key)!==entry||
+            (name?!choices.includes(name):!entry.anchor))return false
+          const id=appearanceKey(saved.report,entry.row.id,entry.row.start)
+          if(!id)return false
+          return changeMatch('Appearance '+tc(entry.at)+(name?' assigned to '+name:' unlinked'),{[id]:name},[])
+        }
       }:undefined}
-      positions={positions!==undefined&&!positionError?{
+      positions={archive&&sourceReport&&positions!==undefined&&!positionError?{
         id:archiveId,archive,report:sourceReport,rows:lab?.index.appearances,
         state:positions,connection:paired,refresh:()=>reloadPositions(),...counts
-      }:undefined}/>}
+      }:undefined}>
+    {archive&&<p>Analysis saved on this device · {new Date(archive.savedAt).toLocaleString()}</p>}
+    {saved&&lab&&saved.index.lines!==lab.index.lines&&<p>Matched saved analysis to the current transcript.</p>}
     <div className="flex flex-wrap items-start gap-1">
     {archive&&history&&typeof indexedDB!=='undefined'&&workspaceEnabled()&&
       <CastCarry key={archiveId+archive.savedAt} owner={user} project={project} destination={archiveId} stamp={archive.savedAt}
@@ -782,8 +793,6 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
           const changes=Object.fromEntries(rows.flatMap(r=>r.name===null?[]:[[r.key,r.name]]))
           return changeMatch('Copied '+rows.length+' decisions from another cut',changes,[],undefined,undefined,omissions)
         }}/>}
-    {archive&&<button title={improving?'Return to the cast':'Review saved face and voice suggestions one at a time. No new scan.'} className={control+' self-start bg-accent-muted text-text-primary'} disabled={busy||writing||!history||!links}
-      onClick={()=>{setMessage('');improve(!improving)}}>{improving?'← Back to cast':'Improve recognition'}</button>}
     {links&&<details className="min-w-0 max-h-64 flex-1 overflow-y-auto rounded border border-border p-1.5">
       <summary className="cursor-pointer text-text-primary">Project character library ({people.length})</summary>
       <p className="py-2">Project editors share names and decisions. Linked samples sync automatically from a paired device. Cut-only labels stay with their analysis.</p>
@@ -811,6 +820,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       </button>}
     </div>}
     {!!inherited.length&&<p className="text-xs text-text-secondary">From project matches · {inherited.filter(c=>!c.voice).length} face groups · {inherited.filter(c=>c.voice).length} voices. Check in All faces or All voices.</p>}
+    </CharacterPasses>
     {historyError&&<p role="alert">Could not open saved recognition decisions.</p>}
     {inGuide&&history&&<SampleTranscript.Provider value={segments}><ImproveRecognition initial={typeof improving==="object"?improving:undefined} inspect={inspectDecision} correct={correctDecision} items={candidates} history={history}
       names={choices}
@@ -874,8 +884,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
     {!inline&&castError&&<p>Project matches unavailable on this device.</p>}
-    {saved?.archive&&lab&&mode!=='Screenplay'&&<p className="text-text-tertiary">{writing?'Saving names…':'Local scan · '+new Date(saved.archive.savedAt).toLocaleString()}</p>}
-    {saved&&lab&&saved.index.lines!==lab.index.lines&&mode==='Characters'&&<p>Matched saved analysis to the current transcript.</p>}
+    {saved?.archive&&lab&&mode!=='Screenplay'&&(mode!=='Characters'||writing)&&<p className="text-text-tertiary">{writing?'Saving names…':'Local scan · '+new Date(saved.archive.savedAt).toLocaleString()}</p>}
     {workspaceEnabled() && !inline && !saved && !advanced && (mode==='Characters'||progress||ticket) &&
       <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">
         {studio?.user!==user||restoring?<span role="status">Checking saved analysis…</span>:progress?<><ScanProgress progress={progress}/>

@@ -48,3 +48,14 @@ it('keeps the position pass idle while wardrobe runs',()=>{
   view.rerender(<CharacterPasses wardrobe={wardrobe} positions={positions}/>)
   expect(add).toBeEnabled()
 })
+
+it('keeps tools collapsed without losing recovery history or controls',()=>{
+  const state={ticket,patch:{analysis:'a',boxes:[],lastPass:{at:123,requested:7,added:2,retry:true}}}
+  render(<CharacterPasses positions={{...positions,state}}/>)
+  const toggle=screen.getByRole('button',{name:/Analysis tools/})
+  expect(screen.getByText('Recover missing positions')).not.toBeVisible()
+  fireEvent.click(toggle)
+  expect(screen.getByText(/Last recovery .*2 boxes added from 7 detections/)).toBeVisible()
+  fireEvent.click(toggle)
+  expect(screen.getByText(/Last recovery/)).not.toBeVisible()
+})

@@ -8,6 +8,10 @@ services:
     env_file: [.env.prod]
     environment:
       FF_CAST_DB: /library/characters.sqlite
+      FF_CAST_REQUIRE_EXISTING: "1"
+    depends_on:
+      api:
+        condition: service_healthy
     volumes:
       - character-library:/library
     command: ["python", "-m", "uvicorn", "apps.api.workspace_speakers:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

@@ -5,7 +5,7 @@ import {splitSamples,visibleReport} from './recognition'
 import type {ReviewFace} from './face-review'
 
 type Sample=[number,number,FaceBox]
-export type Look={index:number;outfit:number[];hair?:number[];body?:number[];motion?:number[]}
+export type Look={index:number;ignored?:boolean;outfit:number[];hair?:number[];body?:number[];motion?:number[]}
 export type LookState={revision:string;looks:Look[];pending?:{ticket:Ticket;analysis:string;indices:number[]}}
 export type Example={name:string;look:Look}
 export type Wardrobe={current:Map<string,Look>;prior:Example[]}
@@ -93,9 +93,10 @@ export function finishLooks(report:Report,state:LookState,result:unknown):LookSt
   return {revision:crypto.randomUUID(),looks:[...saved.values()]}
 }
 
-export function lookIndex(report:Report,looks:Look[]){
+export function lookIndex(report:Report,looks:Look[],includeIgnored=false){
   const map=new Map<string,Look>()
   for(const look of looks){
+    if(look.ignored&&!includeIgnored)continue
     const f=report.faces[look.index]
     if(f)map.set(detection(f.group,f.at),look)
   }

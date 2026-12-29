@@ -32,12 +32,12 @@ test('Workspace reads the original encrypted cut and pairing without replacing e
       }
     })
     const report = await seal(id,{schema:1, job, seconds:30, voiceEnabled:true,
-      faces:[{at:1,group:0}], voices:[{group:1,start:1,end:2}]})
+      faces:[{at:1,group:0,box:[0.2,0.2,0.2,0.2]}], voices:[{group:1,start:1,end:2}]})
     await save('ff-character-results','cuts',{
       [id]:{key, report, savedAt:123}, ['stamp:'+id]:123,
       ['names:'+id]:await seal('names:'+id,{F0:'Example',V1:'Example'}),
       ['feedback:'+id]:await seal('feedback:'+id+':123',[{id:'F2',action:'ignore',at:1,name:''}]),
-      ['looks:'+id]:{id:'a',box:await seal('looks:'+id+':123',{revision:'a',looks:[]})},
+      ['looks:'+id]:{id:'a',box:await seal('looks:'+id+':123',{revision:'a',looks:[{index:0,outfit:[1]}]})},
     })
     await save('ff-workspace-studio','accounts',{[owner]:{key,channel:'a'.repeat(64)}})
     return Array.from(new Uint8Array(report.data))
@@ -48,6 +48,20 @@ test('Workspace reads the original encrypted cut and pairing without replacing e
     route => route.fulfill({status:503}))
   await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('/transcript?version=v3'))
   await page.getByRole('button',{name:'Characters',exact:true}).click()
+  const tools = page.getByRole('button',{name:/^Analysis tools/})
+  await expect(tools).toHaveAttribute('aria-expanded','false')
+  await expect(page.getByRole('navigation',{name:'Character views'})).toBeVisible()
+  await tools.click()
+  await expect(tools).toHaveAttribute('aria-expanded','true')
+  await tools.click()
+  await page.getByRole('button',{name:/^Wardrobe · 1$/}).click()
+  const dialog = page.getByRole('dialog',{name:'Character wardrobe'})
+  await dialog.getByRole('button',{name:'Ignore outfit'}).click()
+  await expect(dialog.getByText(/Outfit ignored/)).toBeVisible()
+  await dialog.getByLabel('Outfit status').selectOption('Ignored')
+  await dialog.getByRole('button',{name:'Restore outfit'}).click()
+  await expect(dialog.getByText('Outfit restored.')).toBeVisible()
+  await dialog.getByRole('button',{name:'Close'}).click()
   await page.getByRole('button',{name:'Advanced',exact:true}).click()
   await page.getByRole('menuitem',{name:'Check saved work'}).click()
   await expect(page.getByText(/Labels 2 · Decisions 1 · Ignores 1/)).toBeVisible()

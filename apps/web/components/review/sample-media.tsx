@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { watchVisibility } from '@/lib/watch-visibility'
 import { castFrame } from '@/lib/cast-frame'
 import { SampleTools } from './face-assignment'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
@@ -65,15 +66,9 @@ function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:s
   const [reason,explain]=React.useState('')
   React.useEffect(()=>{
     if(!ref.current||ready||typeof IntersectionObserver==='undefined')return
-    const observer=new IntersectionObserver(entries=>{
-      if(entries.length)show(entries[entries.length-1].isIntersecting)
-    })
-    const next=new IntersectionObserver(entries=>{
-      if(entries.length)warm(entries[entries.length-1].isIntersecting)
-    },{rootMargin:'0px 0px 200px 0px'})
-    observer.observe(ref.current)
-    next.observe(ref.current)
-    return ()=>{observer.disconnect();next.disconnect()}
+    const stop=watchVisibility(ref.current,show)
+    const stopWarm=watchVisibility(ref.current,warm,'0px 0px 200px 0px')
+    return ()=>{stop();stopWarm()}
   },[ready])
   const [url,setUrl]=React.useState('')
   const displayed=!!url&&ready===url

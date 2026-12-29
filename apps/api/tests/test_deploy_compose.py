@@ -357,6 +357,7 @@ def test_workspace_root_owns_its_services_without_a_preview_container():
     overlay = yaml.safe_load((REPO_ROOT / "docker-compose.workspace.yml").read_text())
     web = overlay["services"]["web"]
     private = overlay["services"]["workspace-private"]
+    assert private["environment"]["FF_CAST_REQUIRE_EXISTING"] == "1"
     assert private["labels"]["traefik.enable"] == "false"
     assert "ports" not in private
     assert "character-library:/library" in private["volumes"]

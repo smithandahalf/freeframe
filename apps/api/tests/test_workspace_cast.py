@@ -26,6 +26,40 @@ def library(mock_db, tmp_path, monkeypatch):
             ws.app.dependency_overrides.clear()
 
 
+def test_cutover_requires_restored_library_and_preserves_decisions(library, monkeypatch):
+    from io import BytesIO
+    from tools.workspace_snapshot import snapshot
+
+    client, base, _, path = library
+    version = str(uuid4())
+    cut = dict(asset=str(uuid4()), version=version, analysis='c'*64, expected=0,
+               labels={'F7': 'Pilot', 'V3': 'Guide'}, moments={}, references={},
+               decisions=[dict(id='F2', action='omit', name='', at=2, sample=[1, 2])])
+    row = dict(id='a'*32, kind='voice', name='Guide', expected=0)
+    request = dict(**base, version=version)
+    original = client.post('/characters', json={**request, 'snapshot': cut, 'changes': [row]}).json()
+    assert original['cuts'][0]['labels'] == cut['labels']
+    backup = BytesIO()
+    snapshot(path, backup, lib.decrypt_password)
+    target = path.with_name('restored.sqlite')
+    monkeypatch.setenv('FF_CAST_DB', str(target))
+    monkeypatch.setenv('FF_CAST_REQUIRE_EXISTING', '1')
+    with pytest.raises(RuntimeError, match='Cannot verify'), TestClient(ws.app):
+        pytest.fail('Missing database must stop startup')
+    assert not target.exists()
+    target.write_bytes(backup.getvalue())
+    with patch.object(lib, 'decrypt_password', side_effect=ValueError('wrong key')):
+        with pytest.raises(RuntimeError, match='Cannot verify'), TestClient(ws.app):
+            pytest.fail('Incompatible key must stop startup')
+    with TestClient(ws.app) as restored:
+        assert restored.post('/characters', json=request).json() == original
+        updated = dict(row, name='Navigator', expected=1)
+        assert restored.post('/characters', json={**request, 'changes': [updated]}).json()['generation'] == 2
+    # Rehearse rollback without copying anything over the original.
+    monkeypatch.setenv('FF_CAST_DB', str(path))
+    assert client.post('/characters', json=request).json() == original
+
+
 def test_old_devices_cannot_replace_newer_choices_or_resurrect_unlinks(library):
     client, base, role, path = library
     assert client.get('/health').status_code == 200

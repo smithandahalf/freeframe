@@ -75,6 +75,7 @@ export function FindRemaining({finder,faces,tc,blocked,running,setRunning}:{
   const marked=state?.patch?.boxes.filter(b=>b.automatic).length??0
   if(!running&&!todo.length&&!review.length&&!marked)return null
   return <div className="flex flex-wrap items-center gap-2 rounded border border-border p-2">
+    {!running&&<p className="w-full">Check individual frames on Mac Studio. Clear single faces get a box automatically. Review the rest yourself. Names stay unchanged.</p>}
     {running?<><progress className="min-w-20 flex-1" max={total} value={Math.max(0,total-todo.length)}/>
       <span role="status">{Math.max(0,total-todo.length)} of {total} checked</span>
       <button className={button} onClick={()=>{setRunning(false);say('Paused. Completed results are saved.')}}>Pause</button>

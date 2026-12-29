@@ -101,7 +101,7 @@ it('preserves earlier markers on cancellation, expiry, conflicting results and r
   const incoming=checkedPatch(report,'a',{schema:1,asset:job.asset,version:job.version,analysis:'a',
     boxes:[{index:0,box:[.1,.1,.2,.2]},{index:1,box},{index:2,box},{index:3,box}]})
   expect(finishPositions(pending,null)).toEqual({ticket,patch})
-  expect(finishPositions(pending,incoming)).toEqual({ticket:next,patch:{analysis:'a',boxes:[...patch.boxes,{index:1,box}]}})
+  expect(finishPositions(pending,incoming)).toEqual({ticket:next,patch:{analysis:'a',lastPass:{at:expect.any(Number),requested:1,added:1,retry:true},boxes:[...patch.boxes,{index:1,box}]}})
   expect(()=>finishPositions(pending,{analysis:'b',boxes:[]})).toThrow()
   expect(patch.boxes).toHaveLength(1)
 })

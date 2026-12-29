@@ -192,7 +192,7 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
   }
   const nav=button+' aria-pressed:bg-accent-muted aria-pressed:text-text-primary'
   return <SampleTranscript.Provider value={segments}>
-    {lab&&<nav aria-label="Character views" className="flex flex-wrap items-center gap-1 rounded-lg bg-bg-primary p-1">
+    {lab&&<nav aria-label="Character views" className="flex shrink-0 flex-wrap items-center gap-0.5 rounded-lg bg-bg-primary p-1 [&>button]:px-1.5 [&>button]:py-1">
       <button className={nav} aria-pressed={!unknown&&!selected&&!ignoredView} onClick={cast}>{selected&&!unknown&&!ignoredView?'← Cast':'Cast'}</button>
       {(['Faces','Voices'] as const).map(k=><button key={k} className={nav} aria-pressed={!ignoredView&&unknown&&includeLinked&&kind===k}
         onClick={()=>openGroups(k)}>All {k.toLowerCase()} ({candidates.filter(c=>c.voice===(k==='Voices')).length})</button>)}
@@ -266,6 +266,12 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
     <datalist id={names}>{(choices??profiles.map(p=>p.name).filter(Boolean)).map(name=><option key={name} value={name}/>)}</datalist>
     <div key={JSON.stringify([selected?.name,matching,tab,start,unknown?'':filter,unknown,kind,includeLinked])} className="min-h-0 flex-1 overflow-y-auto">
       {lab&&unknown&&<>
+        {!!groupList.length&&<p className="mb-2 text-text-secondary">
+          {kind==='Voices'?'Listen to the clip before naming it. Voice matches leave transcript speakers unchanged.':
+            kind==='Faces'?'Check the outlined face. If there’s no box, use Find face or skip it.':
+            'Start with a face or voice you recognize. Suggestions need your confirmation.'}
+          {' '}Use the arrow beside Identify to name just one {kind==='Voices'?'clip':kind==='Faces'?'appearance':'sample'}.
+        </p>}
         <CastSamples {...common} items={groupList} />
         {!groupList.length&&<p className="p-2">{query?'No matching groups.':includeLinked?'This report has no samples in this category.':'No unidentified samples here.'}</p>}
       </>}
@@ -309,7 +315,7 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
         <Portrait photo={portrait(p.name,items)}/>
         <span className="min-w-0 flex-1 truncate text-sm font-medium"  style={{color:p.name?speakerColor(p.name):undefined}}>{label(p)}</span>
         <span className="text-right">{p.dialogue.length} lines{p.picture.length?' · '+p.picture.length+' on screen':''}{p.scenes.length?' · '+p.scenes.length+' scenes':''}
-          {!!items.length&&<span className="block text-accent">{items.filter(c=>c.voice).length} voice · {items.filter(c=>!c.voice).length} face · {pending?pending+' to check':items.some(c=>c.automatic)?'Includes automatic':'Linked'}</span>}</span>
+          {!!items.length&&<span className="block text-accent">Voices {items.filter(c=>c.voice).length} · Faces {items.filter(c=>!c.voice).length} · {pending?pending+' to check':items.some(c=>c.automatic)?'Includes automatic':'Linked'}</span>}</span>
         <span aria-hidden>›</span>
       </button>})}
       {!unknown&&!linking&&selected&&rows.slice(start,start+pageSize).map((r,n)=>{

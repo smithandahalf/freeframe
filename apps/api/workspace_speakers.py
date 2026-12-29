@@ -1,4 +1,5 @@
 """Private workspace preview endpoint, run with the installed API image."""
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -19,7 +20,13 @@ if __package__:
 else:
     import workspace_cast, workspace_music
 
-app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+@asynccontextmanager
+async def lifespan(_app):
+    workspace_cast.verify_existing()
+    yield
+
+
+app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, lifespan=lifespan)
 
 
 app.post("/music")(workspace_music.music)

@@ -6,14 +6,15 @@ import {cancelScan,type Progress} from '@/lib/character-scan'
 import {writeLooks,type PositionPatch} from '@/lib/character-archive'
 import type {StudioConnection} from '@/lib/studio-pairing'
 import type {Appearance,Report} from '@/lib/character-lab'
-import type {ReviewFace} from '@/lib/face-review'
+import {ambiguous,type ReviewFace} from '@/lib/face-review'
 import {requestPass,fetchPass} from '@/lib/face-positions'
-import {sceneLooks,lookSamples,lookRequest,finishLooks,lookFor,type LookState,type Wardrobe} from '@/lib/wardrobe'
+import {sceneLooks,lookIndex,type Look,lookSamples,lookRequest,finishLooks,lookFor,type LookState,type Wardrobe} from '@/lib/wardrobe'
 import {FramePreview} from './sample-media'
 
 const button='rounded border border-border px-2 py-1 text-text-primary hover:bg-bg-hover disabled:opacity-50'
 
-export function WardrobePass({locating,onStarting,id,archive,report,rows,positions,state,connection,refresh,faces,wardrobe,tc}:{
+export function WardrobePass({locating,onStarting,id,archive,report,rows,positions,state,connection,refresh,faces,wardrobe,tc,names=[],assign,locked,undoBar}:{
+  names?:string[];assign?:(entry:ReviewFace,name:string)=>Promise<boolean>;locked?:boolean;undoBar?:React.ReactNode
   locating?:boolean;onStarting?:(active:boolean)=>void
   id:string;archive:{key:CryptoKey;savedAt:number};report:Report;rows:Appearance[];positions?:PositionPatch
   state:LookState|null;connection?:StudioConnection;refresh:()=>Promise<unknown>
@@ -24,20 +25,26 @@ export function WardrobePass({locating,onStarting,id,archive,report,rows,positio
   const [note,notify]=React.useState('')
   const [busy,setBusy]=React.useState(false)
   const [retry,again]=React.useReducer(n=>n+1,0)
-  const [name,choose]=React.useState('')
+  const [editing,edit]=React.useState(false)
   const pending=state?.pending
   const reload=React.useEffectEvent(async()=>{await refresh()})
   const samples=React.useMemo(()=>lookSamples(report,rows,state?.looks,positions),[report,rows,state,positions])
-  const library=React.useMemo(()=>{
-    const byName=new Map<string,ReviewFace[]>()
-    for(const entry of faces?.values()??[]){
-      if(!entry.anchor||!lookFor(wardrobe.current,entry))continue
-      const list=byName.get(entry.anchor)??[]
-      list.push(entry)
-      byName.set(entry.anchor,list)
-    }
-    return [...byName].sort(([a],[b])=>a.localeCompare(b)).map(([n,items])=>[n,sceneLooks(items,wardrobe)] as const)
-  },[faces,wardrobe])
+  async function change(entry:ReviewFace,look:Look,name?:string){
+    if(!state||pending||busy||editing||locked||faces?.get(entry.key)!==entry)return
+    edit(true);fail('');notify('')
+    try{
+      if(name!==undefined){
+        if(!assign||!await assign(entry,name))throw Error()
+        notify(tc(entry.at)+(name?' assigned to '+name: ' unlinked')+' · One face changed.')
+      }else{
+        const looks=state.looks.map(item=>item===look?{...item,ignored:!item.ignored}:item)
+        await writeLooks(id,archive,state,{revision:crypto.randomUUID(),looks})
+        await refresh()
+        notify(look.ignored?'Outfit restored.':'Outfit ignored. Face and voice unchanged.')
+      }
+    }catch{fail('Could not verify this edit. Reopen Wardrobe to check before retrying.')}
+    finally{edit(false)}
+  }
   React.useEffect(()=>{
     if(!pending||!state||pending.ticket.channel!==connection?.channel||!connection)return
     const controller=new AbortController()
@@ -96,38 +103,21 @@ export function WardrobePass({locating,onStarting,id,archive,report,rows,positio
             <Dialog.Title className="font-semibold">Character wardrobe</Dialog.Title>
             <Dialog.Close className={button}>Close</Dialog.Close>
           </div>
-          <Dialog.Description className="text-text-secondary">Mac Studio downloads this cut to check clothing at saved face positions. Your face and voice edits stay in place. Matches are suggestions only.</Dialog.Description>
+          <Dialog.Description className="text-text-secondary">Change the character for one face, or ignore only the clothing clue. Checking for new outfits downloads the cut to Mac Studio.</Dialog.Description>
           {!pending&&<div className="flex flex-wrap items-center gap-2">
-            {!!samples.length?<button disabled={locating||busy||!connection} className={button+' bg-accent-muted'} onClick={()=>void start()}>
+            {!!samples.length?<button disabled={locating||busy||editing||!connection} className={button+' bg-accent-muted'} onClick={()=>void start()}>
               {busy?'Starting…':state?.looks.length?'Check remaining outfits':'Check outfits on Mac Studio'}
             </button>:<span>{state?.looks.length?'All located appearances checked.':'Add face positions first.'}</span>}
             {locating&&<span role="status">Face positions are in progress. Start wardrobe matching when they finish.</span>}
             {!connection&&!!samples.length&&<span>Pair Mac Studio in the project character library.</span>}
           </div>}
           {pending&&<p role="status">{progress?.message||'Waiting for Studio'} · You can close this window.</p>}
-          {error&&!locating&&<p role="alert">{error}</p>}
+          {error&&<p role="alert">{error}</p>}
           {note&&<p role="status">{note}</p>}
-          <p className="text-xs text-text-secondary">Saved on this device · {wardrobe.current.size} samples in this cut · {wardrobe.prior.length} confirmed examples from other cuts in this project</p>
-          {!!library.length?<select className="rounded bg-bg-primary p-2" aria-label="Wardrobe character" value={name} onChange={e=>choose(e.target.value)}>
-            <option value="">All confirmed characters</option>
-            {library.map(([n])=><option key={n}>{n}</option>)}
-          </select>:!!state?.looks.length&&<p>Confirm faces to build the wardrobe for this cut.</p>}
-          <div className="min-h-0 space-y-3 overflow-auto">
-            {library.filter(([n])=>!name||name===n).map(([n,entries])=><section key={n}>
-              <h3 className="font-semibold">{n}</h3>
-              {entries.map(({scene,rows,different})=><details key={rows[0].key} className="my-1 rounded border border-border p-2" open={entries.length===1&&library.length===1}>
-                <summary className="cursor-pointer">{scene?'Scene '+(scene.number||tc(scene.start)):'Outside mapped scenes'} · {rows.length} samples
-                  {different&&<span className="ml-2 text-amber-300">Compare outfits or lighting</span>}
-                </summary>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {rows.map(e=><div key={e.key} className="rounded border border-border p-2 text-xs">
-                  <p>{e.scene?.number?'Scene '+e.scene.number+' · ':''}{tc(e.at)} {e.clip&&' · '+e.clip}</p>
-                  <FramePreview at={e.at} box={e.row.box??e.row.located?.box}/>
-                </div>)}
-              </div>
-              </details>)}
-            </section>)}
-          </div>
+          <p className="text-xs text-text-secondary">Saved on this device · {wardrobe.current.size} active samples in this cut · {wardrobe.prior.length} confirmed examples from other cuts in this project</p>
+          {state&&faces&&!!state.looks.length&&<Outfits report={report} looks={state.looks} faces={faces}
+            wardrobe={wardrobe} tc={tc} names={names} change={change} disabled={busy||editing||locked||!!pending||!assign}/>}
+          {undoBar}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -138,4 +128,89 @@ export function WardrobePass({locating,onStarting,id,archive,report,rows,positio
     </>}
     {error&&!locating&&<span role="alert" className="text-amber-400">{error}</span>}
   </div>
+}
+
+type Item={entry:ReviewFace;look:Look;guess?:string;different:boolean}
+type Change=(entry:ReviewFace,look:Look,name?:string)=>Promise<void>
+
+function Outfits({report,looks,faces,wardrobe,tc,names,change,disabled}:{
+  report:Report;looks:Look[];faces:Map<string,ReviewFace>;wardrobe:Wardrobe
+  tc:(t:number)=>string;names:string[];change:Change;disabled:boolean
+}){
+  const [filter,show]=React.useState('All')
+  const [name,choose]=React.useState('')
+  const [page,go]=React.useState(0)
+  const list=React.useRef<HTMLDivElement>(null)
+  const items=React.useMemo(()=>{
+    const index=lookIndex(report,looks,true)
+    const confirmed=new Map<string,ReviewFace[]>()
+    const rows:Item[]=[]
+    for(const entry of faces.values()){
+      const look=lookFor(index,entry)
+      if(!look)continue
+      if(entry.anchor&&!look.ignored){
+        const group=confirmed.get(entry.anchor)??[]
+        group.push(entry)
+        confirmed.set(entry.anchor,group)
+      }
+      const guess=!entry.anchor&&entry.eligible&&!ambiguous(entry.guesses)?entry.guesses[0]?.name:undefined
+      rows.push({entry,look,guess,different:false})
+    }
+    const compare=new Set<ReviewFace>()
+    for(const group of confirmed.values()){
+      for(const scene of sceneLooks(group,wardrobe))if(scene.different)scene.rows.forEach(row=>compare.add(row))
+    }
+    for(const item of rows)item.different=compare.has(item.entry)
+    return rows.sort((a,b)=>a.entry.at-b.entry.at)
+  },[report,looks,faces,wardrobe])
+  const filtered=items.filter(({entry,guess,look})=>
+    (!name||name===(entry.anchor||guess))&&(filter==='Ignored'?look.ignored:!look.ignored&&
+      (filter==='All'||(filter==='Confirmed'?entry.anchor:filter==='Suggested'?guess:!entry.anchor&&!guess))))
+  const size=8
+  const current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1))
+  React.useEffect(()=>{if(list.current)list.current.scrollTop=0},[current,name,filter])
+  return <>
+    <div className="flex flex-wrap items-center gap-2">
+      <select className="rounded bg-bg-primary p-2" aria-label="Outfit status" value={filter} onChange={e=>{show(e.target.value);go(0)}}>
+        {['All','Suggested','Confirmed','Unknown','Ignored'].map(f=><option key={f}>{f}</option>)}
+      </select>
+      <select className="min-w-0 flex-1 rounded bg-bg-primary p-2" aria-label="Wardrobe character" value={name} onChange={e=>{choose(e.target.value);go(0)}}>
+        <option value="">All characters</option>
+        {names.map(n=><option key={n}>{n}</option>)}
+      </select>
+      <button className={button} disabled={!current} onClick={()=>go(current-1)}>Previous</button>
+      {filtered.length?current*size+1+'–'+Math.min(filtered.length,(current+1)*size)+' of '+filtered.length:'0 results'}
+      <button className={button} disabled={(current+1)*size>=filtered.length} onClick={()=>go(current+1)}>Next</button>
+    </div>
+    <div ref={list} className="grid min-h-0 gap-2 overflow-auto sm:grid-cols-2">
+      {!filtered.length&&<p>No outfit samples in this view.</p>}
+      {filtered.slice(current*size,(current+1)*size).map(item=>
+        <Outfit key={JSON.stringify([item.entry.key,item.entry.at,item.entry.row.box??item.entry.row.located?.box,item.entry.anchor,item.guess,item.look.ignored])}
+          item={item} names={names} disabled={disabled} tc={tc} change={change}/>)}
+    </div>
+  </>
+}
+
+function Outfit({item,names,disabled,change,tc}:{item:Item;names:string[];disabled:boolean;change:Change;tc:(t:number)=>string}){
+  const {entry,look,guess,different}=item
+  const [name,choose]=React.useState(entry.anchor||guess||'')
+  const [ready,show]=React.useState(false)
+  const box=entry.row.box??entry.row.located?.box
+  return <section className="space-y-2 rounded border border-border p-2 text-xs">
+    <strong className="text-sm">{entry.anchor?'Confirmed · '+entry.anchor:guess?'Suggested · '+guess:'Unknown'}</strong>
+    <p>{entry.scene?.number?'Scene '+entry.scene.number+' · ':''}{tc(entry.at)} {entry.clip&&' · '+entry.clip}</p>
+    {different&&<p className="text-amber-300">Compare outfits or lighting in this scene</p>}
+    <FramePreview at={entry.at} box={box} onReady={()=>show(true)}/>
+    <div className="flex flex-wrap items-center gap-1">
+      {!look.ignored&&<>
+        <select className="min-w-0 flex-1 rounded bg-bg-primary p-2" aria-label={'Character at '+tc(entry.at)} value={name} onChange={e=>choose(e.target.value)}>
+          <option value="">{entry.anchor?'Unlink face':'Choose character'}</option>
+          {names.map(n=><option key={n}>{n}</option>)}
+        </select>
+        <button className={button+' bg-accent-muted'} disabled={disabled||!ready||!box||name===(entry.anchor||'')||!!name&&!names.includes(name)}
+          onClick={()=>void change(entry,look,name)}>{!name&&entry.anchor?'Unlink this face':guess===name?'Confirm face':'Save face'}</button>
+      </>}
+      <button className={button} disabled={disabled} onClick={()=>void change(entry,look)}>{look.ignored?'Restore outfit':'Ignore outfit'}</button>
+    </div>
+  </section>
 }

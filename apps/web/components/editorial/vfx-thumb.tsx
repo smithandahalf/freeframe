@@ -3,6 +3,7 @@
 /** A still of the cut at a shot (fork), from the frame-grab API, loaded when
  *  it scrolls into view. */
 import * as React from 'react'
+import { watchVisibility } from '@/lib/watch-visibility'
 import useSWR from 'swr'
 import { requestThumbnail } from '@/lib/shot-thumbnails'
 import { cn } from '@/lib/utils'
@@ -24,17 +25,13 @@ export function VfxThumb({
   React.useEffect(() => {
     const el = ref.current
     if (!el || typeof IntersectionObserver === 'undefined') return
-    const io = new IntersectionObserver((entries) => {
-      if (entries.length) setVisible(entries[entries.length - 1].isIntersecting)
-    })
-    io.observe(el)
-    return () => io.disconnect()
+    return watchVisibility(el, setVisible)
   }, [])
-  const key = visible && versionId ? `/assets/${assetId}/versions/${versionId}/frame?t=${seconds.toFixed(1)}` : null
+  const key = versionId ? `/assets/${assetId}/versions/${versionId}/frame?t=${seconds.toFixed(1)}` : null
   const { data, mutate } = useSWR<{ url: string }>(key, null, { keepPreviousData: false })
   const retried = React.useRef<string | null>(null)
   React.useEffect(() => {
-    if (!key || data?.url) return
+    if (!visible || !key || data?.url) return
     let timer: ReturnType<typeof setTimeout>
     let cancel: (() => void) | undefined
     const load = (first: boolean) => {
@@ -46,7 +43,7 @@ export function VfxThumb({
     // Do not extract rows that only flash by during scrolling.
     timer = setTimeout(() => load(true), 60)
     return () => { clearTimeout(timer); cancel?.() }
-  }, [key, data?.url, mutate])
+  }, [visible, key, data?.url, mutate])
   return (
     <div ref={ref} className={cn('relative overflow-hidden rounded-md bg-black/40', className)}>
       {data?.url ? (
@@ -57,7 +54,10 @@ export function VfxThumb({
         <img
           key={data.url}
           src={data.url}
-          onLoad={e => e.currentTarget.classList.add('ff-thumb-ready')}
+          onLoad={e => {
+            retried.current = null
+            e.currentTarget.classList.add('ff-thumb-ready')
+          }}
           alt=""
           className="absolute inset-0 h-full w-full object-cover"
           loading="lazy"

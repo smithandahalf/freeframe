@@ -50,5 +50,5 @@ export function addFindResult(finder:Finder,analysis:string,gap:Gap,found:Detect
   // Retain only the verified candidates, never the JPEGs. An undo keeps
   // the search result so a later pass won't silently mark that face again.
   const searched={...prior?.searched,[index]:found}
-  return {ticket:{id:crypto.randomUUID(),started:Date.now(),channel:'find'},patch:{analysis,boxes,searched}}
+  return {ticket:{id:crypto.randomUUID(),started:Date.now(),channel:'find'},patch:{...prior,analysis,boxes,searched}}
 }

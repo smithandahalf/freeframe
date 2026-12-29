@@ -20,6 +20,7 @@ export function FacePositionPass({matching,onStarting,id,archive,report,rows,sta
   const [busy,setBusy]=React.useState(false)
   const [retry,again]=React.useReducer(n=>n+1,0)
   const active=React.useRef<AbortController|null>(null)
+  const last=state?.patch?.lastPass
   const pending=state?.recovery?.ticket??(state&&!state.patch?state.ticket:null)
   const [outcome,notify]=React.useState('')
   const reload=React.useEffectEvent(async()=>{await refresh()})
@@ -83,12 +84,13 @@ export function FacePositionPass({matching,onStarting,id,archive,report,rows,sta
   if(!available&&!state&&!error)return null
   return <div className="flex flex-wrap items-center gap-2 rounded border border-border px-2 py-1">
     {state?.patch&&!pending?<>
-      <span role="status">{added?added+' appearances located':'No confident matches'}{available?' · '+available+' still unlocated':''}</span>
+      <span role="status">Added face boxes for {added} appearances · {available} without a box</span>
+      <p className="w-full">{last?(last.retry?'Last recovery':'Last position pass')+' · '+new Date(last.at).toLocaleString()+' · '+last.added+' boxes added from '+last.requested+' detections':'Positions saved. No pass history recorded.'}</p>
       {!!available&&confirming!==state&&<>
         <button type="button" className={button+' bg-accent-muted text-text-primary'} disabled={matching||!connection||busy||!rows} onClick={()=>void start()}>
           {busy?'Starting…':'Recover missing positions'}
         </button>
-        <span>{connection?'Checks picture only on Mac Studio using a temporary download. Keeps existing positions and corrections.':'Pair Mac Studio to recover missing positions.'}</span>
+        <span>{connection?'Optional. Mac Studio downloads a temporary copy to recheck gaps. Some faces may remain unclear. Existing boxes and names stay saved.':'Pair Mac Studio to recover missing positions.'}</span>
       </>}
       {confirming===state?<div role="alert" className="flex w-full flex-wrap items-center gap-2">
         <p className="w-full text-text-primary">Remove all added face positions for this cut? You’ll need another position pass to get them back. Your names and original scan will stay.</p>

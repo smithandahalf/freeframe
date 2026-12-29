@@ -3,6 +3,7 @@ import base64
 from contextlib import closing
 import json
 import os
+from pathlib import Path
 import sqlite3
 import subprocess
 from threading import BoundedSemaphore
@@ -66,9 +67,43 @@ class Request(Strict):
 
 
 def connect():
+    if os.getenv("FF_CAST_REQUIRE_EXISTING") == "1":
+        # A cutover must never initialize a blank library on the wrong mount.
+        uri = Path(os.environ["FF_CAST_DB"]).resolve().as_uri()
+        return sqlite3.connect(uri + "?mode=rw", uri=True, timeout=10)
     db = sqlite3.connect(os.environ["FF_CAST_DB"], timeout=10)
     db.execute("CREATE TABLE IF NOT EXISTS library (project TEXT, item TEXT, rev INTEGER, payload TEXT, PRIMARY KEY(project,item))")
     return db
+
+
+def verify_existing():
+    if os.getenv("FF_CAST_REQUIRE_EXISTING") != "1":
+        return
+    try:
+        with closing(connect()) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("BEGIN IMMEDIATE")
+            db.rollback()
+            db.execute("BEGIN")
+            if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise ValueError
+            count = 0
+            for project, item, rev, payload in db.execute("SELECT project,item,rev,payload FROM library"):
+                record = json.loads(decrypt_password(payload))
+                if not project or not isinstance(rev, int) or rev < 1:
+                    raise ValueError
+                if item.startswith("cut:"):
+                    if (item != f"cut:{record['version']}:{record['analysis']}"
+                            or not isinstance(record['labels'], dict) or not isinstance(record['decisions'], list)):
+                        raise ValueError
+                elif record["kind"] not in ("face", "voice") or item != record["kind"] + record["id"]:
+                    raise ValueError
+                count += 1
+            if not count:
+                raise ValueError
+            db.rollback()
+    except Exception:
+        raise RuntimeError("Cannot verify existing Character Lab library. Check the volume, backup and encryption settings.") from None
 
 
 def health():
