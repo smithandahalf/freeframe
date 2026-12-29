@@ -420,14 +420,17 @@ export function useVideoPlayer(
     let resume = retryPlace.current?.src === src ? retryPlace.current : null
     retryPlace.current = null
     let failed = false
+    let fatalHls = false
     const unsubscribeLease = onPlaybackRenewed(src, () => {
       // Healthy players sharing the cookie must never move. Read the clock
       // after the reply so a seek or pause during the outage wins.
       if (!failed || videoRef.current !== video) return
       failed = false
-      retryPlace.current = resume ?? {
-        src, at: video.currentTime, playing: !video.paused && !video.ended,
-      }
+      // A shot fence belongs to the old decoder. Give the owner a
+      // chance to cancel its shot before reattaching the full film.
+      const place = resume ?? { src, at: video.currentTime, playing: !video.paused && !video.ended }
+      const mayPlay = video.dispatchEvent(new Event('ff-before-reconnect', { cancelable: true }))
+      retryPlace.current = { ...place, playing: mayPlay && place.playing }
       setAttempt(n => n + 1)
     })
     setError(null)
@@ -480,7 +483,9 @@ export function useVideoPlayer(
     }
     const onWaiting = () => setIsLoading(true)
     const onCanPlay = () => {
-      if (failed && !video.error) {
+      // Buffered frames can still fire canplay after hls.js has stopped
+      // fetching. They do not prove that the loader recovered.
+      if (failed && !fatalHls && !video.error) {
         failed = false
         setError(null)
       }
@@ -591,6 +596,7 @@ export function useVideoPlayer(
 
       const fatal = (_event: unknown, data: {fatal:boolean; type:string}) => {
         if (data.fatal) {
+          fatalHls = true
           failed = true
           setError(`HLS error: ${data.type}`)
           setIsLoading(false)

@@ -9,6 +9,7 @@
 import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import { Related } from '@/components/review/shot-info'
 import { TimelineRuler, ReelMarks, type ReelMarker } from './timeline-ruler'
+import { PlaybackRetry } from '@/components/review/playback-retry'
 import * as React from 'react'
 import { FilmOverview } from './film-overview'
 import { adjacentRow } from '@/lib/tracker-navigation'
@@ -391,6 +392,7 @@ export const MarkPlayer = React.forwardRef<
             className="h-full w-full cursor-pointer object-contain" />
         ) : <video ref={videoRef} playsInline onClick={toggle} className="h-full w-full cursor-pointer object-contain" />}
         <canvas ref={still} data-changeover="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" style={{ visibility: 'hidden' }} />
+        {!shotMode && own.openingError && own.retryOpening && <PlaybackRetry message={own.openingError} retry={own.retryOpening} />}
         {(!src || player.isLoading) && (
           <Loader2 className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white/60" />
         )}
@@ -426,7 +428,7 @@ export const MarkPlayer = React.forwardRef<
       )}
       {shotMode && stage ? (
         <ShotTransport pictureRate={fps} key={attempt} stage={stage} options={shotMode} reelTc={reelTc} player={player}
-          videoEl={videoRef.current} src={src ?? null} retry={retry} recover={recoverShot}
+          videoEl={videoRef.current} src={src ?? null} openingError={own.openingError} retry={!source && own.retryOpening ? own.retryOpening : retry} recover={recoverShot}
           quality={player.qualityLevels.length > 1 && (
             <select aria-label="Shot quality" className="max-w-24 rounded bg-bg-tertiary p-1 text-xs"
               value={player.selectedQuality} onChange={e => player.setQuality(Number(e.target.value))}>

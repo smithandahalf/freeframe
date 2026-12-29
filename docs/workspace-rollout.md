@@ -19,11 +19,16 @@ Both **Update now** and SSH start the copy of `nas-update.sh` already on disk. F
 4. Keep the verified `backups/workspace-*/characters.sqlite` private. These per-update snapshots are separate from nightly retention. Check service health, HTTPS playback, saved work and queues at the root with the preview offline. Keep the backup worker running.
 5. To roll back, drain jobs and writes again, set `NEXT_PUBLIC_WORKSPACE=0` and redeploy the previously validated configuration and images. Keep the database, library, queue volumes and browser storage intact. Do not remove orphans or restore an old database over newer work. Recheck existing records at the original address.
 
+## Playback recovery
+
+If the first request fails, check the message in the affected viewer. Restore connectivity or sign in again as needed, then choose **Retry playback** (or **Try again** in a shot). A successful renewal can also open a missing picture automatically. Normal playback can resume at the saved point. If the decoder has to reconnect during a bounded shot, start the shot again to play it with its original Out point.
+
 ## Playback acceptance before the pilot
 
 Build the official root with both `NEXT_PUBLIC_WORKSPACE=1` and `NEXT_PUBLIC_SECURE_PLAYBACK=1`. The build rejects a root Workspace without the second flag. Keep the preview offline during this rehearsal. Use an isolated project and a disposable browser profile.
 
 - Loop the final seven frames in Quick Look and the inline player. Check multiple restarts from In, then disable looping and check the held final picture. Include an older stream and a current stream.
+- Deny the initial playback request on both sides of Picture Changes. Restore access and verify both pictures load. Repeat with a single cut and the retry button.
 - Deny playlist access until the player reports failure. Restore access and reconnect. The player should request a fresh lease, reopen the same version and return to its position. Check this while paused and while playing. A still-denied request must never open an unprotected source.
 - While waiting, switch cuts and verify the earlier response cannot move the new cut. Refocus a healthy player and check that its playlist stays attached. Independently verify saved work after reload.
 - Record the tested revision, operating system, player engine, observed first and last pictures and any audio interruption. Keep the candidate in preview if a real-device check is outstanding.

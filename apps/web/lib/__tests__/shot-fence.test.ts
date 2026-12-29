@@ -165,7 +165,7 @@ describe('nothing after the shot', () => {
     expect(f.state).toBe('open')
     expect(f.length).toBe(20)
     expect(hls.forgetTrimmed).toHaveBeenCalledWith(8)
-    expect(hls.startLoad).toHaveBeenCalledWith(-1)
+    expect(hls.startLoad).toHaveBeenCalledWith(-1, true)
     expect(Object.getOwnPropertyNames(video).filter((n) => ['duration', 'currentTime', 'seeking'].includes(n))).toEqual([])
   })
 
@@ -179,11 +179,26 @@ describe('nothing after the shot', () => {
     expect(hls.startLoad).toHaveBeenCalledTimes(1)
     video.currentTime = 0
     video.dispatchEvent(new Event('seeking'))
-    expect(hls.startLoad).toHaveBeenLastCalledWith(0)
+    expect(hls.startLoad).toHaveBeenLastCalledWith(-1, true)
     expect(heard.buffered).toHaveLength(0)
     video.dispatchEvent(new Event('seeking'))
-    expect(hls.startLoad).toHaveBeenCalledTimes(2)
+    expect(hls.startLoad).toHaveBeenCalledTimes(1)
     expect(video.currentTime).toBe(0)
+  })
+
+  it('keeps the last drag target while refetching instead of restarting for the first seek', async () => {
+    const { hls, video, fence, heard } = make()
+    await fence.close(8, 7.98, () => {})
+    video.currentTime = 7.98
+    fence.open()
+    await settle()
+    for (const t of [6.2, 5, 4.9]) {
+      video.currentTime = t
+      video.dispatchEvent(new Event('seeking'))
+    }
+    heard.buffered.forEach(fn => fn('buffered', {}))
+    expect(hls.startLoad.mock.calls).toEqual([[-1, true]])
+    expect(video.currentTime).toBe(4.9)
   })
 
   it('leaves ordinary backward seeks alone after the refetch finishes', async () => {
@@ -205,7 +220,7 @@ describe('nothing after the shot', () => {
     video.currentTime = 0
     await settle()
     expect(hls.forgetTrimmed).toHaveBeenCalledWith(8)
-    expect(hls.startLoad).toHaveBeenCalledWith(0)
+    expect(hls.startLoad).toHaveBeenCalledWith(0, false)
   })
 
   it('a seek past the shot gets there, and reads so at once', async () => {

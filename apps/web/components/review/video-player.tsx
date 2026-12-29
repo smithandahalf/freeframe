@@ -3,7 +3,8 @@ import { useWorkspacePref } from '@/hooks/use-workspace-pref';
 
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory';
 import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead';
-import { lease, protectedPlayback, usePlaybackRenewal } from "@/lib/playback-lease";
+import { PlaybackRetry } from "./playback-retry";
+import { lease, playbackFailure, protectedPlayback, usePlaybackRenewal } from "@/lib/playback-lease";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Maximize,
@@ -184,6 +185,8 @@ export function VideoPlayer({
   restorePlace = true,
 }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [openingError, setOpeningError] = useState<string | null>(null);
+  const [openAttempt, retryOpening] = React.useReducer(n => n + 1, 0);
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
   const [loop, setLoop] = useState(false);
 
@@ -326,7 +329,12 @@ export function VideoPlayer({
 
   // Load the stream URL — reset immediately on asset OR version change so the old
   // video doesn't keep playing while the new URL is being fetched.
-  usePlaybackRenewal(!initialStreamUrl && versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : null);
+  usePlaybackRenewal(!initialStreamUrl && versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : null, url => {
+    if (!streamUrl && openingError) {
+      setOpeningError(null);
+      setStreamUrl(url);
+    }
+  });
   const inheritedStream = React.useEffectEvent(() => {
     const video = videoRef.current;
     return video?.dataset.workspaceKey === assetId + '/' + versionId ? transferredUrl(video) : null;
@@ -336,6 +344,7 @@ export function VideoPlayer({
     // requests, and without this a slower earlier response could land last and leave
     // the player on the wrong version's stream.
     let ignore = false;
+    setOpeningError(null);
     const carried = inheritedStream();
     if (carried) {
       setStreamUrl(carried);
@@ -365,13 +374,13 @@ export function VideoPlayer({
           : data.url;
         setStreamUrl(url);
       })
-      .catch(() => {
-        /* stream URL errors handled by player error state */
+      .catch((reason) => {
+        if (!ignore) setOpeningError(playbackFailure(reason));
       });
     return () => {
       ignore = true;
     };
-  }, [assetId, initialStreamUrl, versionId]);
+  }, [assetId, initialStreamUrl, versionId, openAttempt]);
 
 
   // While it loads: the place it's about to open on, not the head of the film.
@@ -716,7 +725,8 @@ export function VideoPlayer({
         )}
 
         {/* Error state */}
-        {error && (
+        {openingError && !streamUrl && <PlaybackRetry message={openingError} retry={retryOpening} />}
+        {error && !openingError && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/60">
             <p className="text-red-400 text-sm">{error}</p>
           </div>

@@ -26,7 +26,7 @@
  */
 import * as React from 'react'
 import useSWR from 'swr'
-import { lease, protectedStream, usePlaybackRenewal } from '@/lib/playback-lease'
+import { lease, playbackFailure, protectedStream, usePlaybackRenewal } from '@/lib/playback-lease'
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { expiresAt, stillGood } from '@/lib/stream-expiry'
@@ -61,6 +61,8 @@ export interface AssetStream {
   url: string | null
   /** When it stops working (ms since 1970), or null: not known. */
   expires: number | null
+  openingError?: string
+  retryOpening?: () => void
   /**
    * Ask for a new address and play that. Gives it back; null when there's
    * none (not now, no answer), or when the player has moved to another film
@@ -74,9 +76,12 @@ const playable = (url: string) => (url.startsWith('/') ? `${API_URL}${url}` : ur
 
 /** The address to play for `path` (streamPath); null asks for nothing. */
 export function useAssetStream(path: string | null): AssetStream {
-  usePlaybackRenewal(path)
-  const { data, mutate } = useSWR<Answer>(path && protectedStream(path) ? [path, "protected"] : path, () => fetchStream(path!), { revalidateOnFocus: false, dedupingInterval: 30000 })
+  const { data, mutate, error } = useSWR<Answer>(path && protectedStream(path) ? [path, "protected"] : path, () => fetchStream(path!), { revalidateOnFocus: false, dedupingInterval: 30000 })
   const [held, setHeld] = React.useState<Held | null>(null)
+  // A lease can fail before there is a decoder to receive playbackRenewed.
+  usePlaybackRenewal(path, url => {
+    if (path && held?.path !== path) setHeld(take(path, url))
+  })
   const next = path && data?.url ? data.url : null
   // The answer another player left behind, if there was one as this one
   // opened. It will do if it's known to work; otherwise the server is asked,
@@ -134,6 +139,8 @@ export function useAssetStream(path: string | null): AssetStream {
 
   const mine = held && held.path === path ? held : null
   return {
+    openingError: !mine && path && error ? playbackFailure(error) : undefined,
+    retryOpening: () => { void mutate().catch(() => undefined) },
     url: mine ? playable(mine.url) : null,
     expires: mine?.expires ?? null,
     renew,

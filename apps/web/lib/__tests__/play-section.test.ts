@@ -93,3 +93,15 @@ it.each(['complete', 'seek away', 'cancel'])('keeps audible WebKit sections play
     expect(tail.settle).not.toHaveBeenCalled()
   }
 })
+
+it('stops a bounded shot on decoder replacement and releases its resume veto', () => {
+  const v = start()
+  frame(2)
+  expect(v.paused).toBe(false)
+  const reconnect = () => v.dispatchEvent(new Event('ff-before-reconnect', { cancelable: true }))
+  expect(reconnect()).toBe(false)
+  expect(v.paused).toBe(true)
+  expect(reconnect()).toBe(true)
+  vi.advanceTimersByTime(3000)
+  expect(v.play).toHaveBeenCalledOnce()
+})

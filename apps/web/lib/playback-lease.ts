@@ -1,5 +1,5 @@
 import { playbackRenewed } from './playback-renewed'
-import { useEffect } from 'react'
+import { useEffect, useEffectEvent } from 'react'
 import { api } from './api'
 import { withBasePath } from './base-path'
 
@@ -21,18 +21,34 @@ export function protectedStream(path: string) {
 }
 
 // Cookie renewal keeps the same URL and decoder, including during long plays.
-export function usePlaybackRenewal(path: string | null) {
+export function usePlaybackRenewal(path: string | null, onReady?: (url: string) => void) {
+  const ready = useEffectEvent((url: string) => onReady?.(url))
   useEffect(() => {
     const match = path && protectedStream(path)
     if (!match) return
-    const refresh = () => { void lease(match[1], match[2]).catch(() => undefined) }
+    let live = true
+    const refresh = () => {
+      void lease(match[1], match[2]).then(({url}) => {
+        if (live) ready(url)
+      }).catch(() => undefined)
+    }
     const id = window.setInterval(refresh, 120000)
     window.addEventListener('online', refresh)
     window.addEventListener('focus', refresh)
     return () => {
+      live = false
       clearInterval(id)
       window.removeEventListener('online', refresh)
       window.removeEventListener('focus', refresh)
     }
   }, [path])
+}
+
+// No raw server messages, playlist URLs or credentials in the player.
+export function playbackFailure(error: unknown) {
+  const status = (error as { status?: number } | null)?.status
+  if (status === 401) return 'Playback needs a fresh sign-in.'
+  if (status === 403) return 'Playback access was denied for this cut.'
+  if (status === 404) return 'This cut is unavailable for playback.'
+  return 'Could not open this cut. Check the connection and retry.'
 }

@@ -8,7 +8,7 @@ import { useReviewStore } from '@/stores/review-store'
 // hls.js branch of the hook is unreachable. A fake lets a test switch that
 // branch on, which is the only way `startLoad()` can be pinned at all.
 const hlsMock = vi.hoisted(() => {
-  const instances: Array<{ startLoad: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }> = []
+  const instances: Array<{ on: ReturnType<typeof vi.fn>; startLoad: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }> = []
   class FakeHls {
     static supported = false
     static isSupported() { return FakeHls.supported }
@@ -288,6 +288,22 @@ describe('useVideoPlayer: the hls.js side of the first tap', () => {
 })
 
 describe('renewal after a connection failure', () => {
+  it.each([true, false])('keeps a fatal loader failed through a buffered seek, bounded=%s', bounded => {
+    hlsMock.FakeHls.supported = true
+    const { video, play } = mount(async () => {}, { paused: false, duration: 90 })
+    const fatal = hlsMock.instances[0].on.mock.calls.find(([event]) => event === 'error')![1]
+    if (bounded) video.addEventListener('ff-before-reconnect', event => event.preventDefault())
+    act(() => { fatal('error', { fatal: true, type: 'networkError' }) })
+    video.currentTime = 12.25
+    act(() => { video.dispatchEvent(new Event('canplay')) })
+    act(() => playbackRenewed(V1))
+    expect(hlsMock.instances).toHaveLength(2)
+    video.currentTime = 0
+    act(() => { video.dispatchEvent(new Event('loadedmetadata')) })
+    expect(video.currentTime).toBe(12.25)
+    expect(play).toHaveBeenCalledTimes(bounded ? 0 : 1)
+  })
+
   it.each([true, false])('restores the latest position once, paused=%s', paused => {
     hlsMock.FakeHls.supported = true
     const { video, play } = mount(async () => {}, { paused, duration: 90 })

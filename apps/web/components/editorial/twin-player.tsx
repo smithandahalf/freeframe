@@ -10,6 +10,7 @@
  * controls go to the cut last selected. How they move is lib/twin-transport.
  */
 import { TimelineRuler } from './timeline-ruler'
+import { PlaybackRetry } from '@/components/review/playback-retry'
 import * as React from 'react'
 import { ChevronLeft, ChevronRight, Info, Pause, Play, Repeat, Volume2, VolumeX } from 'lucide-react'
 import { timecode } from '@/lib/cue-sheet'
@@ -337,6 +338,7 @@ const Pane = React.forwardRef<
               onClick={onClick} className="h-full w-full cursor-pointer object-contain" />
           ) : <video ref={videoRef} playsInline onClick={onClick} className="h-full w-full cursor-pointer object-contain" />}
           <canvas ref={still} data-still="" className="pointer-events-none absolute inset-0 h-full w-full object-contain" style={{ visibility: 'hidden' }} />
+          {own.openingError && own.retryOpening && <PlaybackRetry message={own.openingError} retry={own.retryOpening} />}
           {note && (
             <span role="status" className="pointer-events-none absolute right-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur">
               {note}

@@ -141,8 +141,13 @@ export function playSection(
   let tail: ReturnType<typeof holdShotTail> = null
   let finished = false
   const cancel = () => { end(); v.pause() }
+  const disconnect = (event: Event) => {
+    event.preventDefault()
+    cancel()
+  }
   const end = () => {
     if (ended) return
+    v.removeEventListener('ff-before-reconnect', disconnect)
     v.removeEventListener('emptied', end)
     sequence?.signal.removeEventListener('abort', cancel)
     if (finished) tail?.settle()
@@ -162,6 +167,7 @@ export function playSection(
   }
   sequence?.signal.addEventListener("abort", cancel, {once:true})
   stop = end
+  v.addEventListener('ff-before-reconnect', disconnect)
   if (audition) v.addEventListener('emptied', end)
 
   // Frame indexes from the section's start. A time (the element's, aimed at

@@ -139,7 +139,8 @@ export function ShotPreview(options: ShotPreviewProps) {
     [videoRef],
   )
   return <ShotTransport pictureRate={fps} options={options} player={player} src={src ?? null} videoEl={videoEl} setVideo={setVideo}
-    retry={() => setReload(n => n + 1)}
+    openingError={own.openingError}
+    retry={() => !master && own.retryOpening ? own.retryOpening() : setReload(n => n + 1)}
     quality={variants.length > 1 && <QualityPicker pref={qualityPref} variants={variants} onPick={setQualityPref} />} />
 }
 
@@ -159,7 +160,7 @@ function borrowShotPlayback(video: HTMLVideoElement) {
 
 // The shared monitor already owns a stream. Borrow its element and run
 // exactly the same first-frame, stop, replay and handle controls as the dialog.
-export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, videoEl, setVideo, retry, quality, stage, recover }: {
+export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, videoEl, setVideo, retry, quality, stage, recover, openingError }: {
   reelTc?: (t: number) => string
   pictureRate: number
   options: ShotPreviewProps
@@ -167,6 +168,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   src: string | null
   videoEl: HTMLVideoElement | null
   setVideo?: React.RefCallback<HTMLVideoElement>
+  openingError?: string
   retry: () => void
   quality?: React.ReactNode
   stage?: HTMLElement
@@ -593,6 +595,15 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       const { last, f } = bounds()
       if (v.currentTime >= last && v.currentTime <= last + 2 * f) stopOnLast()
     }
+    const disconnect = (event: Event) => {
+      event.preventDefault()
+      thenPlay.current = false
+      interrupt()
+      v.pause()
+      window.clearTimeout(recovery)
+      clearTimeout(stopTimer)
+    }
+    v.addEventListener('ff-before-reconnect', disconnect)
     v.addEventListener('ended', onFilmEnd)
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       lastFrameRef.current = performance.now()
@@ -698,6 +709,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     }
     raf = requestAnimationFrame(tick)
     return () => {
+      v.removeEventListener('ff-before-reconnect', disconnect)
       v.removeEventListener('ended', onFilmEnd)
       window.clearTimeout(recovery)
       cancelAnimationFrame(raf)
@@ -941,11 +953,11 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
                 {rel < 0 ? 'Before the shot' : 'After the shot'}
               </div>
             )}
-            {waiting !== 'no' && (waiting === 'stuck' || player.error) ? (
+            {openingError || (waiting !== 'no' && (waiting === 'stuck' || player.error)) ? (
               // Still covered: the connection is slow or gone. It opens by
               // itself if the picture comes after all.
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm text-white/80" role="status">
-                <p>This shot is taking a long time to load.</p>
+                <p>{openingError ?? 'This shot is taking a long time to load.'}</p>
                 <button
                   type="button"
                   className="rounded-lg bg-white/15 px-3 py-1.5 text-white hover:bg-white/25"
