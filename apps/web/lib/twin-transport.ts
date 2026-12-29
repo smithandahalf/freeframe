@@ -139,7 +139,7 @@ type Follow =
   /** `spent`: the link it has shown all of, the leader maybe not quite yet. */
   | { is: 'hold'; spent?: Link; skip?: boolean }
   /** Moving to `at` (a frame of its own cut) in `link`, under its still. */
-  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean; prepared?: boolean; presented?: number; paired?: number; pairs?: number; from: number; top: number }
+  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean; prepared?: boolean; preroll?: boolean; presented?: number; paired?: number; pairs?: number; from: number; top: number }
 
 interface Solo {
   dir: 0 | 1 | -1
@@ -525,7 +525,11 @@ export function makeTransport(host: TwinHost) {
     const overlap = cached && !trims() && m.link && m.runs
     const presented = cached && restart?.painted
     if (restart?.leader && restart.follower) restart.painted = true
-    if (!overlap && !presented && (covered.old || covered.new || capture) && ++landed <= DRAWN) return
+    // The pre-roll remains covered until its own frame callback, so it
+    // needs no extra paint delay before starting the two decoders.
+    const hiddenStart = opening === follow && follow.is === 'jump' && follow.preroll &&
+      !covered[lead] && !capture && !restart
+    if (!hiddenStart && !overlap && !presented && (covered.old || covered.new || capture) && ++landed <= DRAWN) return
     if (capture) {
       const old = host.snapshot?.('old')
       const next = host.snapshot?.('new')
@@ -551,10 +555,18 @@ export function makeTransport(host: TwinHost) {
     if (!prepared && !restart && !trims() && m.runs && m.link && rate === 1 &&
         host.muted(other(lead)) && !L.video.ended) {
       const w = other(lead)
-      const target = linkStart(m.link, w) + now(L) + behind * beat0 * L.fps - linkStart(m.link, lead)
+      // Give WebKit's earlier audio slot to the muted player. It can run
+      // into the selected frame behind its still instead of skipping ahead.
+      const pair = linkStart(m.link, w) + now(L) - linkStart(m.link, lead)
+      const offset = behind * beat0 * L.fps
+      const before = pair - offset
+      const preroll = behind === 1 && before >= linkStart(m.link, w) && clockOf(F, before) >= 0 &&
+        lastOf(m.link, w) - pair > Math.max(4, F.fps * 0.2) && canFollowFrames(F.video) && canFollowFrames(L.video)
+      const target = preroll ? before : pair + offset
       if (target <= lastOf(m.link, w)) {
         jump(F, w, m.link, target, at)
         opening = follow
+        if (opening.is === 'jump') opening.preroll = preroll
         return
       }
     }
@@ -577,10 +589,10 @@ export function makeTransport(host: TwinHost) {
       setRate(F.video, (rate * L.fps) / F.fps)
       const w = other(lead)
       if (!trims()) {
-        // Started together, the second comes a beat behind the first, always. So
-        // it's put that much further on, under a still of the picture it has up
-        // (nothing is seen of it), and is right once it moves.
+        // WebKit normally starts the second player one audio beat later.
+        // Without room for hidden pre-roll, keep the forward compensation.
         onBeat = L.video.currentTime
+        if (prepared && follow.is === 'jump' && follow.preroll) go(F.video)
         go(L.video)
         follows(lead)
         if (prepared && follow.is === 'jump') {
@@ -707,6 +719,15 @@ export function makeTransport(host: TwinHost) {
     F?.video.pause()
     waitForBoth(at)
     if (moving) settle(lead)
+  }
+
+  const revealStart = (w: Which, link: Link) => {
+    uncover(w)
+    left = 0
+    missed = 0
+    // Give moving clocks time to settle before re-seeking on a cold start.
+    calm = performance.now() + runsIn()
+    follow = { is: 'with', link }
   }
 
   const run = (at: number, dt: number) => {
@@ -838,7 +859,7 @@ export function makeTransport(host: TwinHost) {
       j.step = 'run'
       j.since = at
       trim = 0
-      go(F.video)
+      if (!j.preroll) go(F.video)
       if (canFollowFrames(F.video)) {
         const first = F.video.currentTime
         const seen = (_n: number, meta: { mediaTime: number }) => {
@@ -846,6 +867,14 @@ export function makeTransport(host: TwinHost) {
           if (F.video.currentTime > first && meta.mediaTime >= first - 1 / F.fps) {
             j.drawn = true
             j.presented = meta.mediaTime
+          }
+          // At the original frame the live picture replaces an identical
+          // still. Do this in the presentation callback, before the next paint.
+          if (j.preroll && j.drawn && !L.video.paused && ready(L.video) &&
+              Math.round(recAt(F, meta.mediaTime)) === target(j.link, Math.floor(j.from)) &&
+              Math.abs(now(L) - j.from) <= 1 + beat0 * L.fps) {
+            revealStart(w, j.link)
+            return
           }
           if (!j.drawn || ((looping() || j.prepared) && !trims())) requestFrame(F.video, seen)
         }
@@ -875,15 +904,10 @@ export function makeTransport(host: TwinHost) {
         const b = Math.round(recAt(F, j.presented))
         // A startup clock can read one audio buffer ahead of its picture.
         const fresh = 1.5 + beat0 * L.fps
-        if (a > j.from && b >= Math.floor(j.at) && b === target(j.link, a) &&
+        const moving = j.preroll ? a >= Math.floor(j.from) : a > j.from
+        if (moving && b >= Math.floor(j.at) && b === target(j.link, a) &&
             Math.abs(a - fL) <= fresh && Math.abs(b - fF) <= fresh) {
-          uncover(w)
-          left = 0
-          missed = 0
-          // Cold starts can spend most of TRUE_MS waiting for the first
-          // frame. Give the moving clocks time to settle before re-seeking.
-          calm = at + runsIn()
-          follow = { is: 'with', link: j.link }
+          revealStart(w, j.link)
           return
         }
       }
@@ -916,7 +940,7 @@ export function makeTransport(host: TwinHost) {
       }
       if (!j.learnt) {
         j.learnt = true
-        learnBeat(L, F, j, off, rate, learn)
+        if (!j.preroll) learnBeat(L, F, j, off, rate, learn)
       }
     }
     keep(L, F, w, off, rate, base)

@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- In Picture Changes, Gang waits for the second cut to finish its opening seek before starting playback in Review and Safari.
+- In Picture Changes, Gang prepares both cuts before playback in Review and Safari. When there is room within a matched shot, the muted cut starts behind a still so the two pictures can move together.
 
 - Quick Look and the inline shot player can restart loops that run through the final frame of a film.
 - Protected players retry failed streams on renewed access, keeping the current position and leaving healthy players alone. Building Workspace at the official address now requires protected playback.

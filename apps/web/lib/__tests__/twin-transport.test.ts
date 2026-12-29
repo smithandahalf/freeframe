@@ -640,6 +640,52 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
     expect(w.covered.old).toBeNull()
   })
 
+  it('keeps muted pre-roll hidden until the selected mapped frame is presented', () => {
+    const w = safari([same(0, 120, 8)])
+    const frames = new Map<Which, (time: number, meta: { mediaTime: number }) => void>()
+    for (const side of ['old', 'new'] as const) {
+      Object.assign(w.film[side], {
+        addEventListener: vi.fn(),
+        requestVideoFrameCallback: (cb: (time: number, meta: { mediaTime: number }) => void) => {
+          frames.set(side, cb)
+          return 1
+        },
+      })
+    }
+    w.t.scrub('new', at(10))
+    w.t.scrubEnd()
+    ms(500)
+    w.t.play()
+    ms(160)
+    expect(w.frame('new')).toBe(10)
+    expect(w.frame('old')).toBeLessThan(18)
+    expect(w.seen('old')).toBe(18)
+    while (w.frame('old') < 17 && performance.now() < 1500) ms(4)
+    expect(w.frame('old')).toBe(17)
+    frames.get('old')!(performance.now(), { mediaTime: 17 / FPS })
+    expect(w.covered.old).toBe(18)
+    while (w.frame('old') < 18 && performance.now() < 1500) ms(4)
+    expect(w.frame('old')).toBe(18)
+    frames.get('old')!(performance.now(), { mediaTime: 18 / FPS })
+    expect(w.covered.old).toBeNull()
+    expect(w.film.new.plays).toBe(1)
+    expect(w.film.old.plays).toBe(1)
+  })
+
+  it('never pre-rolls into the previous shot at a mapped edit', () => {
+    const w = safari([same(0, 10, 0), same(10, 120, 40)])
+    for (const film of Object.values(w.film)) {
+      Object.assign(film, { addEventListener: vi.fn(), requestVideoFrameCallback: () => 1 })
+    }
+    w.t.scrub('new', at(10))
+    w.t.scrubEnd()
+    ms(500)
+    w.t.play()
+    ms(100)
+    expect(w.frame('old')).toBeGreaterThanOrEqual(40)
+    expect(w.seen('old')).toBe(40)
+  })
+
   it('cancels a prepared WebKit start on Pause and restores the exact pair', () => {
     const w = safari(IDENTICAL)
     w.film.old.hop = 480
