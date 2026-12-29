@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Double-clicking a shot with sound in Cut List, Opticals or Related now keeps combined audio and video intact in Review on Mac. This prevents the end of the sound from disappearing while the picture continues.
 - The VFX mini-player checks the decoded picture at high frame rates to prevent a flash of the next shot. After a stream reset, shot playback can now recover at the current frame.
 - The VFX mini-player can hold the last in-range picture while the shot audio finishes on older streams. Character Lab also protects the picture at the end of voice samples.
 - If the video stream resets during a shot, Workspace restores the player clock and clears the previous shot’s playback limit.

@@ -585,7 +585,9 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         c.height = 64
         const g = c.getContext('2d', { willReadFrequently: true })!
         const read = () => {
-          g.drawImage(v, 0, 0, 384, 64)
+          // A held picture covers the decoder while combined audio finishes.
+          const still = v.nextElementSibling
+          g.drawImage(still instanceof HTMLCanvasElement && still.hasAttribute('data-shot-tail') ? still : v, 0, 0, 384, 64)
           const px = g.getImageData(0, 24, 384, 1).data
           let n = 0
           for (let bit = 0; bit < 12; bit++) if (px[Math.floor(((bit + 0.5) * 384) / 12) * 4] > 128) n |= 1 << bit
@@ -686,6 +688,37 @@ function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest:
   const line = `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest}`
   // When it's wrong, everything: each frame presented and the element's events.
   return wrong.length > before ? `${line}\n      frames ${got.frames.join(',')}\n      events ${got.events.join(' | ')}` : line
+}
+
+if (process.env.SHOT_AUDIO === '1') {
+  test('audible Cut List, Opticals and Related sections keep combined WebKit audio', async ({ page, browserName }) => {
+    const r = rate('23976')
+    await page.addInitScript(() => {
+      const remove = SourceBuffer.prototype.remove
+      SourceBuffer.prototype.remove = function (start, end) {
+        if (start > 0 && end > start) document.documentElement.dataset.trimmed = 'yes'
+        return remove.call(this, start, end)
+      }
+    })
+    await open(page, r, { start: 10 })
+    await ready(page)
+    await page.locator('[data-testid="video-0"]').evaluate((el) => {
+      const video = el as HTMLVideoElement
+      video.muted = false
+      video.volume = 0.2
+    })
+    const wrong: string[] = []
+    for (const [a, length] of [[45, 7], [61, 71], [45, 7]]) {
+      const got = await playShot(page, r, a, a + length, { clicks: true })
+      console.log(checkShot(r, a, a + length, got, wrong, length + ' frames'), got.events)
+      if (browserName === 'webkit') {
+        const pause = got.events.find(e => e.includes(' pause '))
+        expect(Number(pause?.split(' ')[2])).toBeGreaterThanOrEqual((a + length) * r.den / r.num - 0.001)
+      }
+    }
+    if (browserName === 'webkit') expect(await page.locator('html').getAttribute('data-trimmed')).toBeNull()
+    expect(wrong).toEqual([])
+  })
 }
 
 for (const key of ['24', '23976', '25', '5994']) {

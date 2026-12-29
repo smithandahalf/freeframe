@@ -2,6 +2,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { clearSectionStop, playSection } from '../play-section'
 import type { FrameCb } from '../video-frames'
 
+const tail = vi.hoisted(() => ({protect: vi.fn(() => true), settle: vi.fn(), stop: vi.fn()}))
+const hold = vi.hoisted(() => vi.fn((): typeof tail | null => null))
+vi.mock('../shot-tail', () => ({ holdShotTail: hold }))
+
 let next: FrameCb | undefined
 vi.mock('../hls-bandwidth', () => ({ isWebKitOnly: () => true }))
 vi.mock('../video-frames', () => ({
@@ -60,4 +64,32 @@ it.each([
   frame(reported)
   vi.advanceTimersByTime(210)
   expect(v.play).not.toHaveBeenCalled()
+})
+
+it.each(['complete', 'seek away', 'cancel'])('keeps audible WebKit sections playing under a held frame until Out or cancellation: %s', action => {
+  hold.mockReturnValueOnce(tail)
+  vi.clearAllMocks()
+  const v = start()
+  frame(2)
+  expect(v.play).toHaveBeenCalledOnce()
+  v.currentTime = 2.94
+  frame(2.92)
+  expect(tail.protect).toHaveBeenCalled()
+  expect(v.pause).not.toHaveBeenCalled()
+  if (action === 'complete') {
+    v.currentTime = 3
+    vi.advanceTimersByTime(30)
+    expect(v.pause).toHaveBeenCalledOnce()
+    expect(v.currentTime).toBeCloseTo(2.98)
+    expect(tail.settle).toHaveBeenCalledOnce()
+  } else {
+    if (action === 'seek away') {
+      v.currentTime = 5
+      v.dispatchEvent(new Event('seeking'))
+    } else clearSectionStop()
+    vi.advanceTimersByTime(500)
+    expect(tail.stop).toHaveBeenCalledOnce()
+    expect(v.pause).not.toHaveBeenCalled()
+    expect(tail.settle).not.toHaveBeenCalled()
+  }
 })

@@ -123,7 +123,7 @@ export function playSection(
   let seal: Sealed | null = null
   // Sought away from by hand while it is: by the element's own time.
   const onAway = () => {
-    if ((!audition && !seal?.on()) || ended) return
+    if ((!audition && !tail && !seal?.on()) || ended) return
     const at = frameOf(v.currentTime)
     if (at < 0 || at > lastFrame) end()
   }
@@ -180,6 +180,17 @@ export function playSection(
   // by a seek, made once the pause has taken: in Safari a seek made in the
   // same moment as the pause completed without redrawing the picture.
   const finish = (onLast: boolean) => {
+    // A combined WebKit buffer cannot be shortened without losing AAC.
+    // Only defer an early picture stop once an in-shot still covers the
+    // video. Keep checking the media clock in case playback stalls.
+    if (!audition && tail && !v.paused && v.currentTime < b && tail.protect()) {
+      clearTimeout(timer)
+      clearTimeout(stopTimer)
+      stopTimer = setTimeout(() => {
+        if (!ended) finish(false)
+      }, Math.max(1, Math.min(half, (b - v.currentTime) * 1000 / (v.playbackRate || 1))))
+      return
+    }
     if (webkit) noteEnd(v, v.currentTime >= lastStart ? 'ride' : 'early', lastStart, f, pace?.gap() ?? 0)
     finished = true
     end()
@@ -332,6 +343,7 @@ export function playSection(
       start()
     }
     seal = sealShot(v, {
+      inline: true,
       from: a,
       to: b,
       rest,
@@ -360,7 +372,10 @@ export function playSection(
       finish(true)
       return
     }
-    if (audition) tail = holdShotTail(v, a, b, f)
+    if (audition || (!seal && webkitHls && !v.muted)) {
+      tail = holdShotTail(v, a, b, f)
+      if (!audition) v.addEventListener('emptied', end)
+    }
     v.addEventListener('pause', onPause)
     void v.play().catch(() => end())
     if (audition) v.addEventListener('seeking', onAway)
