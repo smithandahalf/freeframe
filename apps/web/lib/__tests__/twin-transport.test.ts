@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { linksOf, makeLinks, match, type Link, type Which } from '../twin-links'
+import { shortAudioBuffers, warmingAudioClock } from '../playback-latency'
 import { makeTransport, type TwinState } from '../twin-transport'
+
+vi.mock('../playback-latency', () => ({ shortAudioBuffers: vi.fn(() => false), warmingAudioClock: vi.fn(() => false) }))
 
 const beats = new Set<number>()
 /** A player as the engines behave: it takes a while to seek and to get going. */
@@ -425,6 +428,78 @@ describe('ganged', () => {
     }
   })
 
+  it('bounds the first audio clock handoff and never holds a warm start', () => {
+    vi.mocked(warmingAudioClock).mockReturnValue(true)
+    try {
+      const w = world([same(0, 1440, 0)])
+      w.t.play()
+      vi.advanceTimersByTime(100)
+      expect(w.film.old.plays + w.film.new.plays).toBe(0)
+      vi.advanceTimersByTime(120)
+      expect([w.film.old.plays, w.film.new.plays]).toEqual([1, 1])
+    } finally {
+      vi.mocked(warmingAudioClock).mockReturnValue(false)
+    }
+    const warm = world([same(0, 1440, 0)])
+    warm.t.play()
+    vi.advanceTimersByTime(50)
+    expect([warm.film.old.plays, warm.film.new.plays]).toEqual([1, 1])
+  })
+
+  it('keeps a visible short-buffer follower at normal speed for sub-frame drift', () => {
+    vi.mocked(shortAudioBuffers).mockReturnValue(true)
+    try {
+      const w = world([same(0, 1440, 0)])
+      for (const film of Object.values(w.film)) {
+        Object.defineProperty(film, 'buffered', { value: { length: 0 } })
+      }
+      w.film.new.lag = 40
+      w.film.old.lag = 65
+      w.t.play()
+      vi.advanceTimersByTime(180)
+      expect(w.covered.old).toBeNull()
+      expect(w.film.old.playbackRate).toBe(1)
+      expect(w.film.old.seeks).toBe(0)
+    } finally {
+      vi.mocked(shortAudioBuffers).mockReturnValue(false)
+    }
+  })
+
+  it('parks both before the short buffer runs out and resumes without a backward seek', () => {
+    vi.mocked(shortAudioBuffers).mockReturnValue(true)
+    try {
+      const w = world([same(0, 1440, 0)])
+      let end = 2
+      for (const film of Object.values(w.film)) {
+        Object.defineProperty(film, 'buffered', { value: {
+          length: 1, start: () => 0, end: () => film === w.film.old ? end : 60,
+        } })
+      }
+      w.t.play()
+      vi.advanceTimersByTime(2900)
+      expect(w.film.new.paused && w.film.old.paused).toBe(true)
+      expect(w.film.old.currentTime).toBeLessThan(end)
+      end = 8
+      vi.advanceTimersByTime(500)
+      expect(w.film.old.paused || w.film.new.paused).toBe(false)
+      expect(w.film.old.seeks + w.film.new.seeks).toBe(0)
+    } finally {
+      vi.mocked(shortAudioBuffers).mockReturnValue(false)
+    }
+  })
+
+  it('re-pairs a dry follower before restarting on the short clock', () => {
+    const w = world([same(0, 1440, 0)])
+    w.t.play()
+    vi.advanceTimersByTime(2000)
+    w.film.old.readyState = 2
+    vi.advanceTimersByTime(500)
+    expect(w.film.new.paused).toBe(true)
+    w.film.old.readyState = 4
+    vi.advanceTimersByTime(90)
+    expect(w.frame('old')).toBe(w.frame('new'))
+  })
+
   it('buffering on and off: every start is of both', () => {
     const w = world([same(0, 1440, 0)])
     w.t.play()
@@ -626,6 +701,47 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
   }
   const IDENTICAL = [same(0, 1440, 0)]
 
+  it('releases a fast scrub directly onto the last mapped pair before Space', () => {
+    const w = safari([same(0, 1200, 8)])
+    w.film.old.hop = 600
+    w.t.scrub('new', at(60))
+    ms(20)
+    w.t.scrub('new', at(240))
+    w.t.scrub('new', at(420))
+    w.t.scrubEnd()
+    expect(w.frame('new')).toBe(420)
+    expect(w.frame('old')).toBe(428)
+    expect(w.film.old.seeks).toBe(2)
+    w.t.play()
+    ms(300)
+    expect(w.film.new.plays).toBe(0)
+    expect(w.film.old.plays).toBe(0)
+    ms(1800)
+    expect(w.film.old.plays).toBeGreaterThan(0)
+    expect(w.film.new.plays).toBeGreaterThan(0)
+  })
+
+  it('starts a prepared pair on seek completion without waiting for another paint', () => {
+    const w = safari(IDENTICAL)
+    const events = new EventTarget()
+    Object.assign(w.film.old, {
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+    })
+    for (const film of Object.values(w.film)) Object.assign(film, { requestVideoFrameCallback: () => 1 })
+    w.t.scrub('new', at(40))
+    w.t.scrubEnd()
+    ms(500)
+    w.film.old.hop = 1
+    w.t.play()
+    ms(14)
+    expect(w.film.new.plays).toBe(0)
+    events.dispatchEvent(new Event('seeked'))
+    events.dispatchEvent(new Event('canplay'))
+    expect(w.film.new.plays).toBe(1)
+    expect(w.film.old.plays).toBe(1)
+  })
+
   it('waits for the opening seek, then starts both WebKit players in the same refresh', () => {
     const w = safari(IDENTICAL)
     w.film.old.hop = 480
@@ -670,6 +786,22 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
     expect(w.covered.old).toBeNull()
     expect(w.film.new.plays).toBe(1)
     expect(w.film.old.plays).toBe(1)
+  })
+
+  it('avoids fetching a preceding segment for a jump just inside a buffered one', () => {
+    const w = safari(IDENTICAL)
+    for (const film of Object.values(w.film)) Object.assign(film, {
+      requestVideoFrameCallback: () => 1,
+      buffered: { length: 1, start: () => 2, end: () => 4 },
+    })
+    w.t.scrub('new', at(48))
+    w.t.scrubEnd()
+    ms(160)
+    w.t.play()
+    ms(32)
+    expect(w.film.old.currentTime).toBeGreaterThan(2)
+    expect(w.seen('old')).toBe(48)
+    expect(w.frame('new')).toBe(48)
   })
 
   it('never pre-rolls into the previous shot at a mapped edit', () => {

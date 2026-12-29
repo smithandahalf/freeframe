@@ -473,3 +473,32 @@ test('Gang keeps the audible cut at speed through repeated switches and edits', 
   expect(got.near).toBeGreaterThan(0.8)
   expect(errors).toEqual([])
 })
+
+test('Space immediately after a playbar jump or fast drag starts the final pair', async ({ page }) => {
+  const errors = await open(page, '24')
+  const bar = page.locator('[data-bar-span]').last()
+  await expect(bar).toBeVisible()
+  for (const path of [[300], [110, 305, 35]]) {
+    const box = (await bar.boundingBox())!
+    const x = (frame: number) => box.x + box.width * (frame + 0.5) / CUT.new.length
+    const y = box.y + box.height / 2
+    await page.mouse.move(x(path[0]), y)
+    await page.mouse.down()
+    for (const frame of path.slice(1)) await page.mouse.move(x(frame), y)
+    await page.mouse.up()
+    await page.keyboard.press('Space')
+    const target = path[path.length - 1]
+    // Both cuts have the same source frames here. Read their pictures, not
+    // currentTime, which can move before WebKit actually paints the change.
+    await expect.poll(async () => {
+      const row = await read(page)
+      const frame = CUT.new.indexOf(row.new)
+      return frame > target + 2 && frame < target + 35 && Math.abs(row.old - row.new) <= 1 &&
+        !row.held.old && !row.held.new
+    }, { timeout: 10000, intervals: [50] }).toBe(true)
+    await page.keyboard.press('Space')
+    await still(page)
+    await exact(page, 'new', 'stopped after a playbar jump')
+  }
+  expect(errors).toEqual([])
+})

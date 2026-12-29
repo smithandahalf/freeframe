@@ -280,11 +280,21 @@ export function ProgressBar({
   buffered = 0,
   comments = [],
   streamUrl,
+  videoRef,
   onSeek,
   className,
 }: ProgressBarProps) {
   const displayTime = useDisplayTime()
   const trackRef = useRef<HTMLDivElement>(null)
+  // A click fires down and up at the same position. Repeating a paused
+  // seek on release can restart decoding just as the user presses Space.
+  const lastPaused = useRef<{ video: HTMLVideoElement; time: number } | null>(null)
+  const scrub = useCallback((time: number) => {
+    const video = videoRef?.current
+    if (video?.paused && lastPaused.current?.video === video && lastPaused.current.time === time) return
+    lastPaused.current = video?.paused ? { video, time } : null
+    onSeek(time)
+  }, [onSeek, videoRef])
   const activePointerIdRef = useRef<number | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [hoverTime, setHoverTime] = useState<number | null>(null)
@@ -318,6 +328,7 @@ export function ProgressBar({
   )
 
   const endDrag = useCallback(() => {
+    lastPaused.current = null
     activePointerIdRef.current = null
     setIsDragging(false)
     setHoverTime(null)
@@ -342,11 +353,11 @@ export function ProgressBar({
         setHoverX(Math.max(0, Math.min(rect.width, e.clientX - rect.left)))
       }
       if (isDragging) {
-        onSeek(time)
+        scrub(time)
       }
       seekPreview(time)
     },
-    [isDragging, getTimeFromEvent, onSeek, seekPreview],
+    [isDragging, getTimeFromEvent, scrub, seekPreview],
   )
 
   const handlePointerLeave = useCallback(() => {
@@ -373,18 +384,18 @@ export function ProgressBar({
       // available, so this only matters for the test environment.
       e.currentTarget.setPointerCapture?.(e.pointerId)
       setIsDragging(true)
-      onSeek(getTimeFromEvent(e.clientX))
+      scrub(getTimeFromEvent(e.clientX))
     },
-    [getTimeFromEvent, onSeek],
+    [getTimeFromEvent, scrub],
   )
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.pointerId !== activePointerIdRef.current) return
-      onSeek(getTimeFromEvent(e.clientX))
+      scrub(getTimeFromEvent(e.clientX))
       endDrag()
     },
-    [getTimeFromEvent, onSeek, endDrag],
+    [getTimeFromEvent, scrub, endDrag],
   )
 
   const handlePointerCancel = useCallback(

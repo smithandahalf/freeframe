@@ -4,6 +4,10 @@
 
 In Picture Changes, open **Review changes** and select VFX. **Verify handles** means the delivery offset cannot be trusted for this cut. A manually set offset can belong to an earlier cut even when the displayed record times match. Compare the first and last required frames against the delivery. **Verify source limits** is a separate check of the original media, especially when a shot has been assembled from several pieces. The tracker summary alone cannot prove that those frames exist.
 
+On desktop WebKit, Workspace requests shorter audio buffers when you scrub or start playback with the keyboard. The player still uses its own audio output. If the browser declines, playback continues with ordinary timing. Picture Changes also keeps ordinary timing when either cut is above 30 fps.
+
+In Gang, release the playbar at the desired frame and press Space. If earlier drag positions are still loading, the final position takes priority. Both viewers wait for the selected pair before playing. If a segment is slow to load, both may pause briefly to keep the two pictures together.
+
 When testing Gang, switch sound during playback and across an edit. A speed adjustment on the silent side should end before you hear that side. Compare visible alignment and the time spent showing stills separately. A still during a removed shot may be intentional.
 
 ## Recovering a viewer

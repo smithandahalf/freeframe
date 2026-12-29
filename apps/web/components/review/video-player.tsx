@@ -761,6 +761,7 @@ export function VideoPlayer({
           buffered={buffered}
           comments={comments}
           streamUrl={streamUrl}
+          videoRef={videoRef}
           onSeek={seekFrame}
         />
       </div>

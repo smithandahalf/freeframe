@@ -328,7 +328,7 @@ const Pane = React.forwardRef<
     return (
       <div className={cn('min-w-0 flex-1 overflow-hidden rounded-xl border bg-black', (selected ?? !muted) ? 'border-accent ring-1 ring-accent/50' : 'border-border')} data-selected={selected ?? undefined}>
         <div
-          data-stage=""
+          data-stage="" data-twin-fps={side.pictureFps || side.fps}
           data-twin={side.remember ? 'current' : 'previous'}
           data-picture-version={side.remember ? side.versionId ?? undefined : undefined}
           className="relative mx-auto aspect-video max-h-[34vh] w-full bg-black"

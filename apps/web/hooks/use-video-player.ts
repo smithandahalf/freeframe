@@ -1,5 +1,6 @@
 'use client'
 
+import { trackPlaybackLatency } from '@/lib/playback-latency'
 import { onPlaybackRenewed } from '@/lib/playback-renewed'
 import Hls, { type Level } from 'hls.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -512,6 +513,7 @@ export function useVideoPlayer(
     }
 
     // Safari's engine can lose a seek; before anything else listens (fork).
+    const releaseLatency = trackPlaybackLatency(video)
     const stopKeeping = keepSeeks(video)
     video.addEventListener('loadedmetadata', onLoadedMetadata)
     video.addEventListener('timeupdate', onTimeUpdate)
@@ -660,6 +662,7 @@ export function useVideoPlayer(
       unsubscribeLease()
       // The element outlives this source, so a retry armed for it must not.
       cancelPlayRetry()
+      releaseLatency?.()
       stopKeeping()
       stopRedrawing?.()
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
