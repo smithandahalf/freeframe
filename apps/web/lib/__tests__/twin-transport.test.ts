@@ -103,7 +103,7 @@ class Film {
 
 const FPS = 24
 /** Which picture each cut shows at a frame: what's on screen, to hold the two against each other. */
-function world(links: Link[], opts: { fpsOld?: number; trims?: boolean } = {}) {
+function world(links: Link[], opts: { fpsOld?: number; trims?: boolean; oldOffset?: () => number; loopStart?: (side: Which) => number | null } = {}) {
   const fpsOld = opts.fpsOld ?? FPS
   const film = { old: new Film(60), new: new Film(60) }
   const covered: Record<Which, number | null> = { old: null, new: null }
@@ -113,9 +113,14 @@ function world(links: Link[], opts: { fpsOld?: number; trims?: boolean } = {}) {
   const fps = { old: fpsOld, new: FPS }
   const frame = (w: Which) => Math.floor(film[w].currentTime * fps[w] + 1e-6)
   const t = makeTransport({
-    cut: (w) => ({ video: film[w] as unknown as HTMLVideoElement, startFrame: 0, frameOffset: 0, fps: fps[w] }),
+    cut: (w) => ({ video: film[w] as unknown as HTMLVideoElement, startFrame: 0, frameOffset: w === 'old' ? opts.oldOffset?.() ?? 0 : 0, fps: fps[w] }),
     muted: (w) => muted[w],
     trims: () => opts.trims ?? true,
+    loopStart: opts.loopStart,
+    snapshot: w => {
+      const saved = frame(w)
+      return () => { taken[w] = saved }
+    },
     grab: (w) => {
       taken[w] = frame(w)
       return true
@@ -738,6 +743,144 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
       ms(500)
       expect(w.frame('new') - w.frame('old')).toBe(600)
     }
+  })
+
+  it('reuses the marked pair only for that loop and map, and releases both on interruption', () => {
+    let start = 10 / FPS
+    const w = world([same(0, 1440, 8)], { loopStart: () => start })
+    w.t.scrub('new', at(10))
+    w.t.scrubEnd()
+    ms(500)
+    w.t.play()
+    ms(1800)
+    w.t.again('new', start)
+    expect(w.covered).toEqual({ old: 18, new: 10 })
+    ms(1800)
+    start = 20 / FPS
+    w.t.again('new', start)
+    expect(w.covered.new).not.toBe(10)
+    ms(1800)
+    w.t.setLinks([same(0, 1440, 14)], true)
+    w.t.again('new', start)
+    expect(w.covered.old).not.toBe(28)
+    w.t.pause()
+    ms(500)
+    expect(w.covered).toEqual({ old: null, new: null })
+    expect([w.seen('old'), w.seen('new')]).toEqual([34, 20])
+  })
+
+  it('drops the saved pair when picture sync changes on the same video', () => {
+    let offset = 0
+    const start = 10 / FPS
+    const w = world([same(0, 1440, 8)], { loopStart: () => start, oldOffset: () => offset })
+    w.t.scrub('new', at(10))
+    w.t.scrubEnd()
+    ms(500)
+    w.t.play()
+    ms(1800)
+    w.t.again('new', start)
+    expect(w.covered).toEqual({ old: 18, new: 10 })
+    ms(1800)
+    offset = 3
+    w.t.again('new', start)
+    expect(w.covered.old).not.toBe(18)
+    expect(w.covered.new).not.toBe(10)
+  })
+
+  it.each([true, false])('only skips the landing wait for two matching frame reports (matched %s)', (matched) => {
+    const start = 10 / FPS
+    const w = world([same(0, 1440, 8)], { loopStart: () => start })
+    w.t.scrub('new', at(10))
+    w.t.scrubEnd()
+    ms(500)
+    w.t.play()
+    ms(1800)
+    const callbacks = new Map<Which, (time: number, meta: { mediaTime: number }) => void>()
+    for (const side of ['old', 'new'] as const) {
+      Object.assign(w.film[side], {
+        addEventListener: vi.fn(),
+        requestVideoFrameCallback: (cb: (time: number, meta: { mediaTime: number }) => void) => {
+          callbacks.set(side, cb)
+          return 1
+        },
+      })
+    }
+    w.t.again('new', start)
+    ms(121)
+    callbacks.get('new')!(performance.now(), { mediaTime: start })
+    callbacks.get('old')!(performance.now(), { mediaTime: (matched ? 18 : 19) / FPS })
+    ms(32)
+    expect(w.film.new.paused).toBe(!matched)
+    ms(65)
+    expect(w.film.new.paused).toBe(false)
+  })
+
+  it('invalidates both stills when only the other In changes', () => {
+    let otherStart = 18 / FPS
+    const start = 10 / FPS
+    const w = world([same(0, 1440, 8)], { loopStart: side => side === 'new' ? start : otherStart })
+    w.t.scrub('new', at(10))
+    w.t.scrubEnd()
+    ms(500)
+    w.t.play()
+    ms(1800)
+    w.t.again('new', start)
+    expect(w.covered).toEqual({ old: 18, new: 10 })
+    ms(1800)
+    otherStart = 27 / FPS
+    w.t.again('new', start)
+    expect(w.covered.old).not.toBe(18)
+    expect(w.covered.new).not.toBe(10)
+  })
+
+  it('starts under both stills and discards a cached pair when the source changes', () => {
+    const start = 10 / FPS
+    const w = world([same(0, 1440, 8)], { loopStart: () => start, trims: false })
+    w.t.scrub('new', at(10))
+    w.t.scrubEnd()
+    ms(500)
+    w.t.play()
+    ms(1800)
+    w.t.again('new', start)
+    ms(144)
+    expect(w.film.new.paused).toBe(false)
+    expect(w.covered).toEqual({ old: 18, new: 10 })
+    ms(64)
+    expect(w.covered.new).toBeNull()
+    ms(1500)
+    w.film.old.currentSrc = 'other-cut'
+    w.t.again('new', start)
+    expect(w.covered.new).not.toBe(10)
+  })
+
+  it.each([6, 12, 24])('keeps rapid %i-frame edits mapped through repeated restarts', length => {
+    const links = Array.from({ length: 25 }, (_, i) => same(i * length, (i + 1) * length, i * (length + 8)))
+    const w = world(links, { loopStart: () => 0, trims: false })
+    w.film.old.beat = w.film.new.beat = 4096 / 48000
+    w.film.old.boast = w.film.new.boast = 420
+    w.film.old.uneven = 80
+    w.t.play()
+    for (let i = 0; i < 6; i++) {
+      expect(w.watch(5200).wrong).toEqual([])
+      w.t.again('new', 0)
+      expect(w.covered).toEqual({ old: 0, new: 0 })
+    }
+  })
+
+  it('restarts on a single mapped pair even when one decoder lands much later', () => {
+    const w = safari([same(0, 1440, 8)])
+    w.t.play()
+    ms(2500)
+    w.film.old.hop = 310
+    const before = [w.seen('old'), w.seen('new')]
+    w.t.again('new', 10 / FPS)
+    ms(200)
+    expect([w.seen('old'), w.seen('new')]).toEqual(before)
+    ms(200)
+    expect([w.seen('old'), w.seen('new')]).toEqual([18, 10])
+    const result = w.watch(2000)
+    expect(result.wrong).toEqual([])
+    expect(result.apart).toBeLessThan(0.05)
   })
 
   it('looped back, and played again from further back: joined at once', () => {

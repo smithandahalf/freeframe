@@ -35,6 +35,7 @@ import { effectiveProjectRole } from '@/lib/project-role'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { ExportMenu } from '@/components/editorial/export-menu'
+import { musicChecks } from '@/lib/cut-review'
 import { MenuAction, MenuLink, ToolbarMenu, TrackerToolbar } from '@/components/editorial/tracker-toolbar'
 import { MusicBrowser } from '@/components/editorial/music-browser'
 import { MusicLibraryMenu } from '@/components/editorial/music-library-menu'
@@ -188,8 +189,15 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   // Each use of a piece of music has its own change (fork), paired with
   // the use it came from in the cut before.
   const changeOf = (c: Cue) => changeFor(changes, c.source_name, c.record_in)
+  const [checksOnly,setChecksOnly]=React.useState(false)
+  const checks=React.useMemo(()=>{
+    const all=sheet?.cues??[]
+    const counts=new Map<string,number>()
+    for(const c of all)if(!c.hidden)counts.set(c.source_name,(counts.get(c.source_name)??0)+1)
+    return new Map(all.map(c=>[c.id,musicChecks(c,counts.get(c.source_name)??0)]))
+  },[sheet?.cues])
   const cues = (sheet?.cues ?? []).filter(
-    (c) => !c.hidden && (reel === 'all' || c.reel === reel) && passesChange(changeOf(c), changeFilter),
+    (c) => !c.hidden && (!checksOnly || checks.get(c.id)) && (reel === 'all' || c.reel === reel) && passesChange(changeOf(c), changeFilter),
   )
   const hiddenCues = (sheet?.cues ?? []).filter((c) => c.hidden)
   const hiddenMusic = sheet?.hidden ?? []
@@ -496,7 +504,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
         <p className="text-xs text-text-tertiary">
           {imp && (
             <>
-              {cueCountLine(sheet!.cues, cues, fps, reel !== 'all' || changeFilter !== null)}
+              {cueCountLine(sheet!.cues, cues, fps, checksOnly || reel !== 'all' || changeFilter !== null)}
+              <button type="button" className="ml-2 rounded border border-border px-2 py-1 aria-pressed:bg-accent-muted aria-pressed:text-accent"
+                aria-pressed={checksOnly} onClick={()=>setChecksOnly(v=>!v)}>Check music</button>
+              {checksOnly&&<span className="ml-2">Repeated uses, master or rights details to check</span>}
               {reel !== 'all' && ` (reel ${reel})`}
             </>
           )}
@@ -675,6 +686,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                         <div className="flex items-center gap-1 px-2 text-[11px] text-text-tertiary" title={c.source_name}>
                           {c.needs_review && <AlertTriangle className="h-3 w-3 shrink-0 text-status-warning" aria-label="Needs a real name" />}
                           <span className="truncate">{c.source_name}</span>
+                          {checksOnly&&<span className="text-amber-300">{checks.get(c.id)}</span>}
                           <ChangeBadge change={changeOf(c)} />
                           {canEdit && <UsePairPicker changes={changes} name={c.source_name} recordIn={c.record_in} fps={fps} onSaved={() => void mutate()} />}
                         </div>

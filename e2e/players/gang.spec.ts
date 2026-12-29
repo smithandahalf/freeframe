@@ -302,7 +302,14 @@ test('looped, both go round together; Old then new plays one after the other', a
   const seen = await rows(page)
   const at = seen.map((r) => CUT.new.indexOf(r.new))
   // Round at least twice, inside the stretch, and nothing seen but its pictures.
-  expect(at.filter((f, i) => i > 0 && f < at[i - 1] - 10).length).toBeGreaterThanOrEqual(2)
+  // A stale partner can be inside the right range but still at the end
+  // of the previous round. Check the two visible pictures together.
+  const restarts = at.flatMap((f, i) => i > 0 && f < at[i - 1] - 10 ? [i] : [])
+  expect(restarts.length).toBeGreaterThanOrEqual(2)
+  for (const i of restarts) {
+    expect(at[i]).toBe(60)
+    expect(seen[i].old).toBe(goesWith('new', 60).picture)
+  }
   expect(Math.min(...at)).toBe(60)
   expect(Math.max(...at)).toBeLessThanOrEqual(98)
   const may = new Set(at.flatMap((f) => [f - 1, f, f + 1]).map((f) => goesWith('new', f).picture))
@@ -402,4 +409,33 @@ test('independent: only the picture last clicked moves; ganged again, the other 
   await page.waitForTimeout(100)
   await still(page)
   await exact(page, 'old', 'ganged again')
+})
+
+test('Gang loops keep one audible side when switching sound across a trim', async ({ page }) => {
+  const errors = await open(page, '24')
+  await page.evaluate(([old, next]) => {
+    const player = (window as unknown as { __twin: () => { mark: (r: unknown) => void } }).__twin()
+    player.mark({ old: { in: old + 60, out: old + 100 }, new: { in: next + 60, out: next + 92 } })
+  }, [OLD, NEW])
+  await scrub(page, 'new', 60)
+  await page.keyboard.press('\\')
+  await watch(page, true)
+  await page.keyboard.press(' ')
+  for (let i = 0; i < 8; i++) {
+    await page.waitForTimeout(745)
+    await page.getByRole('button', { name: 'Muted', exact: true }).click()
+    await expect.poll(() => page.locator('video').evaluateAll(videos =>
+      videos.map(video => (video as HTMLVideoElement).muted)
+    )).toEqual([i % 2 !== 0, i % 2 === 0])
+  }
+  await watch(page, false)
+  const seen = await rows(page)
+  const indices = seen.map(r => CUT.new.indexOf(r.new))
+  const turns = seen.filter((_, i) => i > 0 && indices[i - 1] - indices[i] > 10)
+  expect(turns.length).toBeGreaterThanOrEqual(2)
+  for (const turn of turns) {
+    expect(turn.old).toBe(CUT.old[60])
+    expect(turn.new).toBe(CUT.new[60])
+  }
+  expect(errors).toEqual([])
 })

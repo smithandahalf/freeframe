@@ -166,8 +166,9 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const {data:sheet,isLoading:loadingSheet}=useSWR<SceneSheet>(!archiveOnly&&(mode==='Screenplay'||mode==='Characters'||advanced==='references')?'/assets/'+asset+'/continuity/sheet':null,
     (k:string)=>api.get<SceneSheet>(k),{dedupingInterval:5000,revalidateOnFocus:false})
   const hasSheet = sheet?.version_id === version && (sheet.rows.length > 0 || !!sheet.proposed_at)
+  const [compareScript,setCompareScript]=React.useState(false)
   const useMap = !archiveOnly && !loadingSheet && !hasSheet && (mode === 'Screenplay' || mode === 'Characters' || advanced === 'references')
-  const {data:map}=useSWR<MapState>((useMap||mode==='Characters'&&!archiveOnly) && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
+  const {data:map}=useSWR<MapState>((useMap||!archiveOnly&&(mode==='Characters'||mode==='Screenplay'&&compareScript)) && version ? `/assets/${asset}/versions/${version}/transcript/script-map` : null,
     (url:string)=>api.get<MapState>(url), {dedupingInterval:2800,refreshInterval: result => result?.status === 'running' ? 3000 : 0})
   const sourceRows=React.useMemo(()=>hasSheet ? [...sheet.rows].sort((a,b)=>a.start-b.start) : mappedScenes(map),[hasSheet,sheet,map])
   const { resolve: identify,picture,clock } = useSceneIdentity(project, asset, sourceRows.length || (lab && mode==='Characters'&&!archiveOnly) ? version : null, sheet ?? null, segments)
@@ -365,6 +366,28 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     return -1
   })
   const currentScene = scenes[sceneIndex]
+  const [story,setStory]=React.useState('')
+  const byCharacter=React.useMemo(()=>{
+    const result=new Map<string,Set<string>>()
+    if(mode!=='Screenplay')return result
+    const removed=new Set(excluded?.map(name=>name.toLowerCase()))
+    const add=(name:string|undefined,id:string)=>{
+      if(!name||removed.has(name.toLowerCase()))return
+      const ids=result.get(name)??new Set<string>()
+      ids.add(id)
+      result.set(name,ids)
+    }
+    let first=0
+    for(const scene of scenes){
+      for(const name of scene.characters??[])add(name,scene.id)
+      while(first<segments.length&&segments[first].end<=scene.start)first++
+      for(let j=first;j<segments.length&&segments[j].start<scene.end;j++)
+        if(segments[j].end>scene.start)add(segments[j].speaker,scene.id)
+    }
+    return result
+  },[scenes,segments,mode,excluded])
+  const route=byCharacter.get(story)
+  const stops=route?scenes.filter(s=>route.has(s.id)):scenes
   // In a gap keep the following line in view without lighting it as speech.
   const nextLine = useReviewStore(s => {
     if (mode !== 'Screenplay' || active >= 0) return active
@@ -977,6 +1000,31 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         <label><input type="checkbox" checked={paper} onChange={e=>setPaper(e.target.checked)}/> Paper</label>
         {!scenes.length&&<span>Dialogue only · no matching scene sheet loaded</span>}
       </div>
+      {scenes.length>0&&<div className="flex items-center gap-2">
+        {!!byCharacter.size&&<select className={field+' max-w-[34%]'} aria-label="Scenes by character"
+          value={route?story:''} onChange={e=>setStory(e.target.value)}>
+          <option value="">All scenes</option>
+          {[...byCharacter].sort((a,b)=>b[1].size-a[1].size).map(([name,ids])=>
+            <option key={name} value={name}>{name} · {ids.size}</option>)}
+        </select>}
+        <select className={field+' min-w-0 flex-1'} aria-label="Jump to scene"
+          value={currentScene&&(!route||route.has(currentScene.id))?currentScene.id:''}
+          onChange={e=>{const scene=scenes.find(s=>s.id===e.target.value);if(scene)seek(scene.start,true)}}>
+          <option disabled value="">Jump to scene</option>
+          {stops.map(s=><option key={s.id} value={s.id} label={[tc(s.start),s.number,s.location].filter(Boolean).join(' · ')}>{tc(s.start)}</option>)}
+        </select>
+        <button type="button" className={control} disabled={!currentScene||currentScene.end<=currentScene.start||!!route&&!route.has(currentScene.id)}
+          onClick={()=>audition(currentScene.start,currentScene.end)}>Play scene</button>
+      </div>}
+      <details className="max-h-40 overflow-auto" onToggle={e=>setCompareScript(e.currentTarget.open)}>
+        <summary className="cursor-pointer">Script Map · partial, missing or uncertain scenes</summary>
+        {compareScript&&(!map?<p>Checking saved map…</p>:map.status!=='ready'?<p>No complete map for this cut.</p>:
+          !map.scenes.some(s=>s.status!=='in_cut')?<p>All mapped scenes are in this cut.</p>:
+          map.scenes.filter(s=>s.status!=='in_cut').map(s=><button type="button" className="block py-1 text-left enabled:hover:underline" key={s.id}
+            disabled={s.start==null} onClick={()=>s.start!=null&&seek(s.start,true)}>
+            {s.status==='not_in_cut'?'Not in cut':s.status==='partial'?'Partial':'Unsure'} · {s.script} · {s.heading}
+          </button>))}
+      </details>
       <ReadingTimer line={segments[active]} scene={currentScene} />
       <div ref={script} data-reading-scroll="" onWheel={()=>{manual.current=Date.now()+5000}} onTouchStart={()=>{manual.current=Date.now()+5000}}
         className={'relative min-h-0 flex-1 overflow-y-auto rounded-md font-mono text-sm leading-relaxed '+(paper?'bg-[#f6f2eb] text-[#242321]':'bg-bg-secondary text-text-primary')}>

@@ -43,6 +43,7 @@ interface TranscriptPanelProps {
   canRequest: boolean
   /** ↑/↓ move between lines, Shift to take a run (fork): on the Transcript
    *  tool's page, where the arrows aren't the viewer's. */
+  initialView?: string | null
   keyboard?: boolean
 }
 
@@ -89,7 +90,7 @@ function GapCountdown({ start, end }: { start: number; end: number }) {
   return <span ref={rule} data-gap-countdown="" className="h-px origin-right flex-1 bg-current opacity-80 motion-reduce:!transform-none" />
 }
 
-export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyboard = false }: TranscriptPanelProps) {
+export function TranscriptPanel({ audition, assetId, versionId, canRequest, initialView, keyboard = false }: TranscriptPanelProps) {
   const key = transcriptKey(assetId, versionId)
   const { data, mutate, isLoading } = useSWR<Transcript>(key, () => api.get<Transcript>(key), {
     // Poll only while the worker has the job.
@@ -97,10 +98,10 @@ export function TranscriptPanel({ audition, assetId, versionId, canRequest, keyb
   })
   const seekTo = useReviewStore((s) => s.seekTo)
   const { showCaptions, setShowCaptions, transcriptLanguage, setTranscriptLanguage } = useCaptionsStore()
-  const [labOpen, setLabOpen] = React.useState<'Characters' | null>(null)
-  const [screenplay,setScreenplay]=React.useState(false)
+  const [labOpen, setLabOpen] = React.useState<'Characters' | null>(initialView==='characters'?'Characters':null)
+  const [screenplay,setScreenplay]=React.useState(initialView==='screenplay')
   const [query, setQuery] = useToolValue(key+'-search','')
-  const [mapOpen, setMapOpen] = React.useState(false)
+  const [mapOpen, setMapOpen] = React.useState(initialView==='map')
   const [tools, setTools] = React.useState(false)
   const [speakerFilter, setSpeakerFilter] = useToolValue(key+'-speaker','')
   // Editing (editors only): a selection of line indexes, and one line being retyped.

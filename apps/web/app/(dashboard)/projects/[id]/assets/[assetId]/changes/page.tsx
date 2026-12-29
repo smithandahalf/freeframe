@@ -5,6 +5,7 @@
  * one, event by event, with the VFX shots and music cues each change touches.
  * Stacked tracks are flattened to the topmost clip, as the picture plays.
  */
+import { CutReview } from '@/components/editorial/cut-review'
 import { nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
 import { InfoTip } from '@/components/ui/info-tip'
 import { ShareAsLink } from '@/components/editorial/share-as-link'
@@ -170,6 +171,11 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
           <span className="flex-1" />
 
           <div className="ff-tool-actions">
+            {data?.from && data.to && !data.missing.length && changes.length > 0 && (
+              <CutReview key={key} project={projectId} selected={playingAt}
+                diff={{...data,to:{...data.to,current:cuts?.some(c=>c.id===data.to.id && c.current)}}}
+                inspect={i=>{setFilter(null);show(changes[i],i+1,false)}} />
+            )}
             <InfoTip label="About this tool">What&apos;s seen in each cut, event by event: on stacked video tracks only the top clip counts, the way it plays, and a clip covered by a cutaway still counts as one shot. VFX IDs and other SubCaps aren&apos;t picture, and titles, keyed graphics and PIPs are listed as overlays, so they don&apos;t hide the shot under them. Click a change to see it in both cuts; Loop, Old then new, and Mark work on it or a stretch you mark on the map. Space plays, J/K/L shuttle, ← → step, ↑ ↓ change rows, 6 plays old then new and T shows clip info.</InfoTip>
             <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
               <ShareAsLink projectId={projectId} assetId={assetId} cutName={data?.to ? cutLabel(data.to as unknown as CutInfo).title : null} tab="include_changes" />
@@ -198,7 +204,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                 aria-label="Earlier cut"
                 title={data?.from ? 'Earlier cut · ' + cutLabel(data.from).title + ' · ' + cutLabel(data.from).detail : 'Earlier cut'}
                 value={against || data?.from?.id || ''}
-                onChange={(e) => setAgainst(e.target.value)}
+                onChange={(e) => {setPlayingAt(null);setAgainst(e.target.value)}}
                 className="min-w-0 w-full rounded-md border border-border bg-bg-tertiary px-3 text-sm text-text-primary"
               >
                 {!cuts && data?.from && <option value={data.from.id}>{cutLabel(data.from).title}</option>}
@@ -212,7 +218,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                 aria-label="Later cut"
                 title={data?.to ? 'Later cut · ' + cutLabel(data.to).title + ' · ' + cutLabel(data.to).detail : 'Later cut'}
                 value={to || data?.to?.id || ''}
-                onChange={(e) => setTo(e.target.value)}
+                onChange={(e) => {setPlayingAt(null);setTo(e.target.value)}}
                 className="min-w-0 w-full rounded-md border border-border bg-bg-tertiary px-3 text-sm text-text-primary"
               >
                 {!cuts && data?.to && <option value={data.to.id}>{cutLabel(data.to).title}</option>}

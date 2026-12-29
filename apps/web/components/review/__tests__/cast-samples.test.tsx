@@ -214,6 +214,11 @@ it('opens appearance one without waiting for Next or seeking every group',async(
   expect(show).toHaveBeenCalledExactlyOnceWith(1+.45/24)
   fireEvent.click(screen.getByLabelText('Next appearance'))
   expect(show).toHaveBeenLastCalledWith(4+.45/24)
+  fireEvent.click(screen.getByRole('button',{name:/Compare appearances/}))
+  expect(show).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByRole('button',{name:'1 · 1'}))
+  expect(show).toHaveBeenLastCalledWith(1+.45/24)
+  expect(screen.getByLabelText('Jump to appearance')).toHaveValue('0')
 })
 
 it('uses arrows within the focused card, plays adjacent groups and leaves the jump menu alone',()=>{

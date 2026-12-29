@@ -4,6 +4,8 @@ This is a rollout proposal. Publishing #405 to the preview does not change the p
 
 ## Start with one development target
 
+Before promotion, run the numbered [shot checks](vfx-playback-check.md) and Gang tests at both addresses. Set `WORKSPACE_PREFIX=/workspace-preview` for the Gang preview run and leave it unset for the root build. Separately test busy 1080p edits, removed shots and loop restarts in Review on the target Mac. Record any drift and how long it lasts. Small synthetic clips alone cannot validate sustained decoding of two full cuts.
+
 In Character Lab, test both “Play just this line” and a queue of voice samples. Each should keep the same video source, play through the line and stop or advance without jumping to zero. Check picture shot playback separately because it still uses exact frame boundaries.
 
 For paused playback checks, scrub repeatedly immediately after playing. Verify both the visible final frame and the exact playhead time after the decoder settles. Check that starting playback cancels any pending redraw. WebKit can report the requested time while displaying an older frame, so use a numbered test clip.
@@ -69,3 +71,30 @@ In VFX, Opticals and Cut List, check a double-clicked shot after a decoder reset
 Run the frame accuracy suite first with the usual silent ladders. For the second pass, use a separate disposable build with the playback harness enabled. From the repo root generate the numbered ladders in a new temporary directory with `AUDIO_DIR=$(mktemp -d) && python3 e2e/players/fixtures/ladder/make.py "$AUDIO_DIR" --audio`. Serve that output at `/harness/ladder` in the disposable build. Do not overwrite the checked-in fixtures.
 
 From `e2e`, with `E2E_BASE_URL` pointing to that build, run `SHOT_AUDIO=1 pnpm exec playwright test -c playwright.players.config.ts frame-accuracy.spec.ts --grep 'a double-clicked shot plays into its last' --retries=0`. The audio pass checks the master playlist for AAC and allows the raw playback clock to extend by one packet (1,024 samples at 48 kHz, about 21.33 ms). Both passes require the exact final picture and reject a displayed frame from the next shot. Timing checks do not measure sound at the speakers. Keep a separate listening check on real cuts.
+
+## Checking a new cut
+
+In Picture Changes choose the earlier and later imports, then open **Review changes**.
+The filters count picture changes that overlap tracker rows. They do not find
+sound-only changes outside those ranges. Each transcript uses its own import
+offset and frame rate. A dialogue difference is a prompt to listen, since
+transcription and line breaks can change. Earlier unresolved notes remain on
+the earlier version. Compare in Gang parks the pair without starting playback.
+
+Review marks belong to this account, browser and cut pair. Changed evidence
+can reopen an item. Marking an item leaves approvals and tracker data alone.
+Check the unavailable list before exporting. The CSV uses exclusive Out frames
+and includes only the current filter. Delivery coverage needs exact frames,
+matching record bounds and manual or timecode alignment. Check repeated IDs,
+speed changes and missing evidence by hand before turnover.
+
+From a tool, **Workspace** opens related views and lists upload activity on
+this device and saved transcription and mapping status for the selected video.
+In Screenplay, choose a character to narrow the scene menu by scene cast or
+spoken lines. Play scene uses the saved range. Open the Script Map disclosure
+to check omissions. Missing scenes have no playback target.
+
+In Characters, **Compare appearances** opens six samples at a time. Choose
+a timecode to inspect a sample. Browsing does not save a name. In Music,
+**Check music** filters the current reel and change selection. Reasons appear
+under Title. A listed publisher or license status still needs editorial review.

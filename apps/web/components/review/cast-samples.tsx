@@ -192,6 +192,7 @@ export function Moments({initialAt,remember,skipGroup,quickConfirm,choosePhoto,h
   const controller=React.useRef<AbortController|null>(null)
   React.useEffect(()=>()=>controller.current?.abort(),[])
   const current=Math.max(0,Math.min(cursor,rows.length-1))
+  const [strip,setStrip]=React.useState(false)
   const row=rows[current]
   const unit=voice?'clip':'appearance'
   function cancel(){
@@ -293,6 +294,20 @@ export function Moments({initialAt,remember,skipGroup,quickConfirm,choosePhoto,h
       {!request&&<FramePreview at={at} box={box} onReady={quickConfirm?ready:undefined}/>}
       {!!request&&<SelectedFrame onReady={quickConfirm?ready:undefined} key={title+':'+request+':'+at} at={at} box={box}
         choose={choosePhoto&&typeof faceId==='string'?jpeg=>choosePhoto(faceId,at,jpeg):undefined}/>}
+    </div>}
+    {!voice&&rows.length>1&&tools&&<div>
+      <button type="button" aria-expanded={strip} className="text-accent" onClick={()=>setStrip(!strip)}>
+        {strip?'Hide filmstrip':'Compare appearances'} · {rows.length}
+      </button>
+      {strip&&<div className="mt-1 grid grid-cols-3 gap-1">
+        {rows.slice(Math.floor(current/6)*6,Math.floor(current/6)*6+6).map((item,n)=>{
+          const i=Math.floor(current/6)*6+n
+          return <div key={i} className={'min-w-0 rounded border p-1 text-xs '+(current===i?'border-teal-400':'border-border')}>
+            <button type="button" className="w-full py-1 text-accent" onClick={()=>show(i)} aria-pressed={current===i}>{i+1} · {tc(displayAt(item))}</button>
+            <FramePreview at={displayAt(item)} box={item.box??item.located?.box}/>
+          </div>
+        })}
+      </div>}
     </div>}
     {!voice&&!box&&<div className="rounded-md bg-amber-400/10 px-2 py-1.5 text-amber-200">
       {reference?'Use the saved face crop for this appearance.':'No face marked here. If you’re unsure, leave it unassigned and move on.'}

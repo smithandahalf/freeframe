@@ -7,6 +7,7 @@
  * can show one.
  */
 import * as React from 'react'
+import { CutActivity } from './cut-activity'
 import { WorkspacePerformance } from './workspace-performance'
 import { startSwitch } from '@/lib/workspace-performance'
 import { PoweredByBadge } from '@/components/shared/powered-by-badge'
@@ -425,6 +426,9 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
     if (listFocus || nextView === 'list') toggleList()
     else toggleFocus()
   }
+  const chooser=React.useRef<HTMLDialogElement>(null)
+  const [choosing,choose]=React.useState(false)
+  const transcriptHref=review?null:hrefOf(TOOL_TABS[6])
   const tabClass = (key: string) => cn(
     'inline-flex shrink-0 items-center border-b-2 px-2 lg:px-3 h-10 text-xs min-[1180px]:text-sm whitespace-nowrap focus-visible:outline-offset-[-3px]',
     active === key ? 'border-accent font-medium text-text-primary' : 'border-transparent text-text-secondary hover:bg-bg-hover hover:text-text-primary',
@@ -530,6 +534,33 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
       })}
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1 pl-2 text-xs text-text-tertiary">
+        {!review&&<>
+          <button type="button" className="rounded-md px-2 py-1 hover:bg-bg-hover" onClick={()=>{choose(true);chooser.current?.showModal()}}>Workspace</button>
+          <dialog ref={chooser} aria-label="Workspace" onClose={()=>choose(false)} onKeyDown={e=>e.stopPropagation()}
+            className="fixed m-auto w-[min(94vw,430px)] space-y-4 rounded-xl border border-border bg-bg-secondary p-4 text-sm text-text-primary shadow-xl backdrop:bg-black/60">
+            <div className="flex justify-between"><strong>Open at this position</strong>
+              <button type="button" onClick={()=>chooser.current?.close()}>Close</button>
+            </div>
+            {choosing&&<div className="grid grid-cols-3 gap-1">
+              {TOOL_TABS.map(t=>{
+                const href=hrefOf(t)
+                return href?<Link key={t.seg} href={href} prefetch={false} data-tab={t.seg}
+                  className="rounded-md p-2 hover:bg-bg-hover" onClick={()=>chooser.current?.close()}>{t.label}</Link>:null
+              })}
+              {transcriptHref&&['Screenplay','Characters','Map'].map(label=><Link key={label} prefetch={false} data-tab="transcript"
+                href={transcriptHref+(transcriptHref.includes('?')?'&':'?')+'view='+label.toLowerCase()}
+                className="rounded-md p-2 hover:bg-bg-hover" onClick={()=>chooser.current?.close()}>{label==='Map'?'Script Map':label}</Link>)}
+            </div>}
+            {cycleList&&<label className="flex items-center justify-between">Default view for this tool
+              <select className="rounded-md bg-bg-primary p-2" value={pin} onChange={e=>{
+                const value=Number(e.target.value)
+                setPin(value)
+                try{localStorage.setItem(pinKey,String(value))}catch{}
+              }}><option value="0">Standard</option><option value="1">Picture</option><option value="2">List</option></select>
+            </label>}
+            {choosing&&<CutActivity project={projectId} asset={assetId} version={version} close={()=>chooser.current?.close()}/>}
+          </dialog>
+        </>}
         {page !== 'conform' && (
             <button type="button" aria-pressed={keep}
               title="Keep playing the same video across workspaces. Turn off for separate Review and Picture Changes players."

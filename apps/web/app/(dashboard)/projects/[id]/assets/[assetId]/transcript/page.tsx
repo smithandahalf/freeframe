@@ -186,7 +186,7 @@ export default function TranscriptPage({ params }: { params: Promise<{ id: strin
           <div className="flex min-h-[60dvh] flex-col overflow-hidden rounded-xl border border-border bg-bg-secondary lg:min-h-0 lg:w-[480px] lg:flex-none">
             {versionId ? (
               <SamplePlayer.Provider value={samplePlayer}>
-                <TranscriptPanel audition={audition} key={versionId} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
+                <TranscriptPanel audition={audition} initialView={search.get('view')} key={versionId+':'+search.get('view')} assetId={assetId} versionId={versionId} canRequest={canEdit} keyboard />
               </SamplePlayer.Provider>
             ) : (
               <p className="p-4 text-sm text-text-tertiary">Loading…</p>

@@ -81,3 +81,27 @@ it('reads a verified historical snapshot instead of borrowing another version’
   expect(screen.queryByText(/AAF 91/)).toBeNull()
   expect(post).not.toHaveBeenCalled()
 })
+
+it('shows missing scenes only when requested and keeps them out of the playable scene menu', async () => {
+  get.mockImplementation(async (url:string)=>url.endsWith('/sheet')
+    ? {version_id:'cut',rows:[{id:'a',start:1,end:2,number:'1',location:'GARDEN'}]}
+    : url.endsWith('/script-map') ? {status:'ready',scenes:[{id:'x',status:'not_in_cut',heading:'EXT. RIVER',start:null,end:null}]} : [])
+  openScreenplay()
+  expect(await screen.findByText(/GARDEN/)).toBeInTheDocument()
+  fireEvent.click(screen.getByText(/Script Map · partial/))
+  expect(await screen.findByText(/EXT. RIVER/)).toBeDisabled()
+  expect(screen.getByLabelText('Jump to scene').querySelectorAll('option')).toHaveLength(2)
+})
+
+it('narrows the scene menu by character without editing the scene sheet',async()=>{
+  get.mockImplementation(async (url:string)=>url.endsWith('/sheet')?{version_id:'cut',rows:[
+    {id:'a',start:1,end:3,characters:['Pilot'],location:'CABIN'},
+    {id:'b',start:4,end:6,characters:['Guide'],location:'TRAIL'},
+  ]}:[])
+  openScreenplay()
+  fireEvent.change(await screen.findByLabelText('Scenes by character'),{target:{value:'Pilot'}})
+  const menu=screen.getByLabelText('Jump to scene')
+  expect(menu.querySelector('option[value="a"]')).toBeTruthy()
+  expect(menu.querySelector('option[value="b"]')).toBeNull()
+  expect(post).not.toHaveBeenCalled()
+})

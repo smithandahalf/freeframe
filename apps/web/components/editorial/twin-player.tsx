@@ -83,6 +83,7 @@ type PaneHandle = {
   grab: (t: number, before?: number) => boolean
   cover: () => void
   uncover: () => void
+  snapshot: () => (() => void) | null
 }
 
 const Pane = React.forwardRef<
@@ -210,6 +211,25 @@ const Pane = React.forwardRef<
         frame?.close()
         taken.current = t
         return true
+      },
+      snapshot: () => {
+        const v = videoRef.current
+        const c = still.current
+        if (!v || !c || v.readyState < 2 || !v.videoWidth) return null
+        const picture = document.createElement('canvas')
+        picture.width = v.videoWidth
+        picture.height = v.videoHeight
+        const context = picture.getContext('2d')
+        const output = c.getContext('2d')
+        if (!context || !output) return null
+        const t = v.currentTime
+        context.drawImage(v, 0, 0)
+        return () => {
+          if (c.width !== picture.width) c.width = picture.width
+          if (c.height !== picture.height) c.height = picture.height
+          output.drawImage(picture, 0, 0)
+          taken.current = t
+        }
       },
       cover: () => {
         if (still.current) still.current.style.visibility = 'visible'
@@ -502,12 +522,17 @@ export const TwinPlayer = React.forwardRef<
       cut: (w) => {
         const video = pane(w)?.video()
         const s = w === 'old' ? sides.current.from : sides.current.to
-        return video ? { video, startFrame: s.startFrame, frameOffset: s.frameOffset, fps: s.fps || 24, pictureFps: s.pictureFps } : null
+        return video ? { video, assetId: s.assetId, versionId: s.versionId, startFrame: s.startFrame, frameOffset: s.frameOffset, fps: s.fps || 24, pictureFps: s.pictureFps } : null
       },
       muted: (w) => (w === 'old' ? sides.current.muteA : sides.current.muteB),
       grab: (w, t, before) => pane(w)?.grab(t, before) ?? false,
       cover: (w) => pane(w)?.cover(),
       uncover: (w) => pane(w)?.uncover(),
+      loopStart: w => {
+        const { loop, ab, ra, rb } = watch.current
+        return loop && !ab ? (w === 'old' ? ra : rb)?.[0] ?? null : null
+      },
+      snapshot: w => pane(w)?.snapshot() ?? null,
       changed: setMoving,
     })
   })

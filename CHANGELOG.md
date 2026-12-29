@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Review unidentified voice clips against AAF music edits without uploading songs. Listen, exclude selected clips together and undo the batch.
-- In Music, switch between uploaded Temp and Master files at the same elapsed time. Play from cue uses the source offset when the AAF and file agree.
-- Character Lab remembers your review position in this window, shows progress and lets you skip a sample or undo its exclusion.
-- In the Music tracker, Temp and Master open a seekable waveform for the full song. Row playback keeps the cue edits and fades.
-- Character Lab shows the total number of selected appearances and lets you preview them before assignment. Click anywhere on a loaded shot or scene tile to select it. Face controls clarify how to mark, name, exclude or leave a face unchanged.
+- Workspace preview adds Review changes in Picture Changes with a per-device checklist, links to affected tools, delivery checks and filtered CSV export.
+- Open Workspace from a tool to switch views and check project uploads, transcript and Script Map status. Screenplay can jump to scenes by character and play the current scene.
+- Compare face appearances in a filmstrip. Use Check music for repeated uses and missing master or rights details.
+
+- Review face suggestions by shot or scene. Nearby detections in a confirmed shot can suggest a name for review.
+
+- Character Lab can confirm the current suggested face or voice in one click and review multiple suggestions together. Cast now hides script-only mentions until requested.
+
 - The NAS Workspace preview installs nightly verified backups of the shared Character Lab library.
 - Character Lab’s **Advanced → Check saved work** verifies a local cut’s analysis, labels, decisions, wardrobe data and pairing without starting another scan. The NAS character library backup tool verifies an encrypted copy separately.
 - The opt-in root Workspace overlay runs its own private services and Studio queue. See [Workspace rollout](docs/workspace-rollout.md) for the backup checks and service dependency.
@@ -39,14 +42,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Workspace preview: Screenplay highlights the current speaker and estimates each word’s position from line timing. The timer follows the dialogue line or, between lines, the current scene. Active scene descriptions appear in bold.
 
 ### Changed
+
+- Review unidentified voice clips against AAF music edits without uploading songs. Listen, exclude selected clips together and undo the batch.
+- In Music, switch between uploaded Temp and Master files at the same elapsed time. Play from cue uses the source offset when the AAF and file agree.
+- Character Lab remembers your review position in this window, shows progress and lets you skip a sample or undo its exclusion.
+- In the Music tracker, Temp and Master open a seekable waveform for the full song. Row playback keeps the cue edits and fades.
+
+- Character Lab shows the total number of selected appearances and lets you preview them before assignment. Click anywhere on a loaded shot or scene tile to select it. Face controls clarify how to mark, name, exclude or leave a face unchanged.
 - Live Room (fork): Data saver and Cellular are made on the server's Intel graphics where it has them, with software taking over if they can't start. Settings > Instance settings has Automatic, Hardware and Software, and says which is running. HD is still OBS's own stream.
 - Comments (fork): a comment stored with an impossible time (see 1.24.2) no longer stops markers coming in from Avid, Search Everything or a review copy with burned-in notes, either.
 - Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
 
 ### Fixed
 
+- In Picture Changes, Gang now shows both sides of a loop restart together when one cut takes longer to seek.
 - Character Lab lets you correct a face or voice directly in Review suggestions. After identifying one face, you can review others in the same shot or scene. It flags conflicting names, explains missing outlines and blocked saves, and keeps one corrected sample from supplying new guesses on its own.
 - On older B-frame footage, an automatic quality change after opening partway through a cut could skip two pictures at a segment boundary.
+- Keep face and voice suggestions visible for remaining samples after partial confirmations or ignores.
+
+- Keep the last two pictures before a segment boundary when adaptive quality rises on signed-offset B-frame video.
+
+- Review unresolved shows who to look for when a name or reference is available and when to skip a frame.
+- Backward seeks on older combined B-frame streams recover when only audio is buffered before a segment.
+- Undoing a character match keeps later sample ignores. Quick confirmation respects rejected names regardless of capitalization and skips overlapping voice guesses.
+
+- Character Lab leaves more room for the cast, explains face boxes and saves the latest position check. Wardrobe lets you correct a single face or ignore clothing separately. See [Character review](docs/character-review.md).
+- The opt-in Workspace cutover checks the existing character library before starting. Tracker thumbnails share visibility checks and keep cached images while scrolling.
+
+- Quick Look preserves frame boundaries when opening older combined streams partway through a cut. Starting muted and then turning sound on in the inline player keeps the end of the audio available.
+- Clip names, timecodes and highlighted rows stay on the shot while its last picture is held for the end of the sound.
 - Double-clicking a shot with sound in Cut List, Opticals or Related now keeps combined audio and video intact in Review on Mac. This prevents the end of the sound from disappearing while the picture continues.
 - The VFX mini-player checks the decoded picture at high frame rates to prevent a flash of the next shot. After a stream reset, shot playback can now recover at the current frame.
 - The VFX mini-player can hold the last in-range picture while the shot audio finishes on older streams. Character Lab also protects the picture at the end of voice samples.
