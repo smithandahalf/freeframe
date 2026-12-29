@@ -95,7 +95,7 @@ export function saveNames(id:string,key:CryptoKey,labels:Labels){
 // Commit both sides of a match together. A delayed undo must not overwrite a
 // newer scan, another window's changes or a project sync that landed meanwhile.
 export async function saveMatch(id:string,archive:{key:CryptoKey;savedAt:number},before:Labels,labels:Labels,
-  cast?:{before:CastLink[];after:CastLink[]},feedback?:{before:Decision[];after:Decision[]}){
+  cast?:{before:CastLink[];after:CastLink[]},feedback?:{before:Decision[];after?:Decision[]}){
   const write=writes.then(async()=>{
     const [user,project]=JSON.parse(id)
     const slot='names:'+id, library='cast:'+JSON.stringify([user,project])
@@ -110,7 +110,7 @@ export async function saveMatch(id:string,archive:{key:CryptoKey;savedAt:number}
       const rows=prior?await read(archive.key,identity,prior):[]
       if(JSON.stringify(rows)!==JSON.stringify(feedback.before))throw Error('Decisions changed.')
     }
-    const decisions=feedback?await seal(archive.key,identity,feedback.after):undefined
+    const decisions=feedback?.after?await seal(archive.key,identity,feedback.after):undefined
     const entry:Archive|undefined=cast?await access(store=>store.get(library)):undefined
     let next:{key:CryptoKey;report:Envelope}|undefined
     if(cast){

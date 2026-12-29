@@ -132,8 +132,9 @@ function PreviewStill({asset,version,target,box,onReady}:{asset:string;version:s
 
 // Snapshot only a paused seek for this selection. Older reports do not locate
 // the face within the frame, so show the full picture in that case.
-export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(jpeg:string)=>void}){
+export function SelectedFrame({at,box,choose,onReady}:{onReady?:()=>void;at:number;box?:FaceBox;choose?:(jpeg:string)=>void}){
   const tools=React.useContext(SampleTools)
+  const notifyReady=React.useEffectEvent(()=>onReady?.())
   const [slow,setSlow]=React.useState(false)
   const [failed,fail]=React.useState(false)
   const player=React.useContext(SamplePlayer)
@@ -169,6 +170,7 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
       try{
         paintFrame(v,v.videoWidth,v.videoHeight,el,face,box)
         setState('ready')
+        notifyReady()
       }catch{setState('missing')}
     }
     // A seeked event may precede presentation, especially in Review. Redraw
@@ -209,7 +211,7 @@ export function SelectedFrame({at,box,choose}:{at:number;box?:FaceBox;choose?:(j
   },[at,box,player])
   const preview=state==='away'||state==='missing'||state==='loading'&&(slow||!player)
   return <div className="min-w-0 flex-1 basis-48">
-    {preview&&<FramePreview at={at} box={box}/>}
+    {preview&&<FramePreview at={at} box={box} onReady={onReady}/>}
     <div hidden={state!=='ready'}>
       <div className="flex items-center gap-2">
         <canvas ref={canvas} aria-label={box?'Frame with selected face outlined':'Selected frame'} className="min-w-0 max-w-full flex-1 rounded"/>

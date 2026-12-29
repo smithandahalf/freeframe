@@ -23,6 +23,7 @@ import { learnedCandidates } from '@/lib/cast-learning'
 import { CastCarry } from './cast-carry'
 import { CastBackup } from './cast-backup'
 import { missingLinks } from '@/lib/cast-backup'
+import {castSuggestions,suggestionChanges,type Suggestion} from '@/lib/cast-suggestions'
 import { decisionCandidate, appearanceKey, clipKey, localSamples, splitSamples, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
 import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-archive'
 import { carryProjectMatches, identifyFaces, castEvidence, type Candidate } from '@/lib/cast-evidence'
@@ -257,10 +258,10 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     const ids=new Set(allLinks?.map(l=>l.kind+l.id))
     return new Set(candidates.filter(c=>c.ref&&ids.has(c.ref.kind+c.ref.id)).map(c=>c.id))
   },[candidates,allLinks])
-  const projectNames=React.useMemo(()=>[
-    ...(links??[]).map(l=>l.name),
+  const projectNames=React.useMemo(()=>(links??[]).map(l=>l.name),[links])
+  const scriptNames=React.useMemo(()=>[
     ...(map?.status==='ready'?map.scenes.flatMap(s=>s.status==='in_cut'||s.status==='partial'?s.characters??[]:[]):[])
-  ],[links,map])
+  ],[map])
   const lastMatch=saved?.undo?.at(-1)
   async function changeMatch(description:string,changes:Record<string,string>,refs:NonNullable<Candidate['ref']>[],undo?:MatchEdit,decision?:Decision,imported?:Decision[]){
     if(!user||!saved||busy||writing)return false
@@ -302,7 +303,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         feedback={before:history,after:undo?
           history.filter(d=>!batch.has(JSON.stringify([d.id,d.at,d.action,d.sample]))):[...edit.imported,...history]}
       }
-      if(saved.archive)await saveMatch(archiveId,saved.archive,saved.labels,labels,cast,feedback)
+      if(saved.archive)await saveMatch(archiveId,saved.archive,saved.labels,labels,cast,feedback??(history?{before:history}:undefined))
       else if(cast)await projectCast(user,project,after)
       const current=activeLab()
       if(current&&current.report===saved.report&&current.labels===saved.labels){
@@ -311,7 +312,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       }
       if(feedback)await setHistory(feedback.after,{revalidate:false})
       if(cast)await updateCast(after,{revalidate:false})
-      setMessage(undo?'Undid '+description+'.':'')
+      setMessage(undo?'Match undone.':'')
       return true
     }catch{
       setError('Could not save this match. Reopen the cut to check the latest names.')
@@ -746,7 +747,19 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       await reloadPositions(next,{revalidate:false})
     }
   }:undefined
-  const sampleTools={asset,version,names:choices,finder,faces,portraits,confirmFaces,quick:(selection:SampleSelection,name:string)=>{
+  const suggestions=React.useMemo(()=>saved?.report&&faces&&!historyError&&(!archive||history)?
+    castSuggestions(candidates,faces,choices,saved.labels,history??[]):undefined,
+    [archive,candidates,choices,faces,history,historyError,saved])
+  async function confirmSuggestions(chosen:Suggestion[]){
+    if(!saved?.report||!suggestions||busy||writing||restoring)return false
+    const changes=suggestionChanges(saved.report,saved.labels,suggestions,chosen)
+    if(!changes)return false
+    const first=chosen[0]
+    const description=chosen.length===1?(first.row.speaking?'Clip ':'Appearance ')+tc(first.at)+' assigned to '+first.name:
+      'Confirmed '+chosen.length+' suggested matches'
+    return changeMatch(description,changes,[])
+  }
+  const sampleTools={asset,version,suggestions,confirmSuggestions,names:choices,finder,faces,portraits,confirmFaces,quick:(selection:SampleSelection,name:string)=>{
     if(choices.includes(name))void assignSample(name,false,selection)
   }}
   const inGuide=!!(improving&&user&&archive&&history&&links)
@@ -837,7 +850,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       {recognition}
       {!inGuide&&<CharacterDirectory excluded={excluded} photos={photos} choosePhoto={choosePhoto} reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
         startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
-        candidates={candidates} projectNames={projectNames} link={link}/>}
+        candidates={candidates} projectNames={projectNames} scriptNames={scriptNames} link={link}/>}
       {undoBar}
     </>:!error&&<p>No saved analysis for this cut version here. Open the same cut and version in the app or browser where you ran the scan.</p>}
   </div></EditSample.Provider></SampleTools.Provider>
@@ -918,7 +931,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       <p>The report and group names are saved on this device for this cut. Only speakers you explicitly save change the project.</p>
     </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory excluded={excluded} photos={photos} choosePhoto={choosePhoto} reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
-      candidates={candidates} projectNames={projectNames} link={link} />}{undoBar}</>:mode==='Screenplay'?<>
+      candidates={candidates} projectNames={projectNames} scriptNames={scriptNames} link={link} />}{undoBar}</>:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Scene descriptions</label>
         <label title="Word positions are estimated from each line’s start and end times."><input type="checkbox" checked={words} onChange={e=>setWords(e.target.checked)}/> Words (estimated)</label>

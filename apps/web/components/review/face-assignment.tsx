@@ -13,6 +13,8 @@ export const EditSample=React.createContext<((selection:SampleSelection)=>void)|
 const keyOf=(name:string)=>name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
 
 export const SampleTools=React.createContext<{
+  suggestions?:import('@/lib/cast-suggestions').Suggestions
+  confirmSuggestions?:(chosen:import('@/lib/cast-suggestions').Suggestion[])=>Promise<boolean>
   finder?:import('@/lib/find-face').Finder
   faces?:Map<string,ReviewFace>
   confirmFaces?:(rows:ReviewFace[],name:string)=>Promise<boolean>

@@ -32,7 +32,10 @@ test('Workspace reads the original encrypted cut and pairing without replacing e
       }
     })
     const report = await seal(id,{schema:1, job, seconds:30, voiceEnabled:true,
-      faces:[{at:1,group:0,box:[0.2,0.2,0.2,0.2]}], voices:[{group:1,start:1,end:2}]})
+      faces:[{at:1,group:0,box:[0.2,0.2,0.2,0.2]},{at:4,group:3,box:[0.1,0.1,0.3,0.3]},
+        {at:7,group:3,box:[0.3,0.3,0.2,0.2]},{at:8,group:2}],
+      voices:[{group:1,start:1,end:2},{group:4,start:20,end:21},{group:4,start:22,end:23}],
+      related:[{kind:'voice',group:4,other:1,score:.9},{kind:'face',group:3,other:0,score:.96}]})
     await save('ff-character-results','cuts',{
       [id]:{key, report, savedAt:123}, ['stamp:'+id]:123,
       ['names:'+id]:await seal('names:'+id,{F0:'Example',V1:'Example'}),
@@ -46,6 +49,9 @@ test('Workspace reads the original encrypted cut and pairing without replacing e
   await page.route(url => url.origin === new URL(APP).origin &&
     /^\/(?:workspace-preview\/)?api\/(?:workspace-|character-scan)/.test(url.pathname),
     route => route.fulfill({status:503}))
+  const still=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/jpeg'))
+  await page.route('**/api/workspace-characters',route=>route.request().headers()['x-character-frame']==='1'?
+    route.fulfill({json:{url:still}}):route.fallback())
   await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('/transcript?version=v3'))
   await page.getByRole('button',{name:'Characters',exact:true}).click()
   const tools = page.getByRole('button',{name:/^Analysis tools/})
@@ -62,6 +68,20 @@ test('Workspace reads the original encrypted cut and pairing without replacing e
   await dialog.getByRole('button',{name:'Restore outfit'}).click()
   await expect(dialog.getByText('Outfit restored.')).toBeVisible()
   await dialog.getByRole('button',{name:'Close'}).click()
+  const batch=page.getByRole('button',{name:'Review suggestions (4)'})
+  await batch.click()
+  const matches=page.getByRole('dialog',{name:'Review suggestions'})
+  await matches.getByRole('button',{name:'Select loaded faces and played clips (2)'}).click()
+  await matches.getByRole('button',{name:'Confirm selected (2)'}).click()
+  const undo=page.getByRole('button',{name:/Undo match/})
+  await expect(page.getByText('Confirmed 2 suggested matches',{exact:true})).toBeVisible()
+  await undo.click()
+  await expect(batch).toBeVisible()
+  await page.getByRole('button',{name:/All voices/}).click()
+  await page.getByRole('button',{name:'Confirm Example'}).click()
+  await expect(page.getByText(/Clip .* assigned to Example/)).toBeVisible()
+  await undo.click()
+  await expect(batch).toBeVisible()
   await page.getByRole('button',{name:'Advanced',exact:true}).click()
   await page.getByRole('menuitem',{name:'Check saved work'}).click()
   await expect(page.getByText(/Labels 2 · Decisions 1 · Ignores 1/)).toBeVisible()

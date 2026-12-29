@@ -7,6 +7,14 @@ Open **Transcript → Characters**. Start with **Unidentified** to work through 
 - In **Wardrobe**, filter by character or status. Check the face before confirming a suggestion. To correct a name, choose another character and save the face. This changes one appearance. Choose **Unlink face** to clear its name.
 - **Ignore outfit** excludes a clothing example from matching on this device and keeps the identity. Choose **Ignored → Restore outfit** to use it again. Clothing can support a guess even when several characters wear similar clothes. A sample count includes saved examples, including ignored ones.
 
+## Finding and confirming suggestions
+
+Cast keeps speakers, saved names and matching candidates in view. **Include script only** also shows names found solely in Script Map or Continuity. This may include scene numbers and directions as well as silent roles. The toggle changes only the display.
+
+- When a suggestion is clear, **Confirm [name]** assigns the current appearance or voice clip. **Identify** and its dropdown are still available for a different choice. For faces, wait for the outlined image.
+- Choose **Review suggestions** from Cast. Filter by character, faces or voices. Each page holds up to eight samples. Check individual boxes, or select all loaded faces and clips that finished playing. Clear any uncertain ones before **Confirm selected**. Changing the page or filter clears the selection.
+- One **Undo match** reverses the entire batch. These edits apply to individual samples in this cut. They leave the rest of each group and transcript speakers alone.
+
 ## When a frame has no box
 
 The count is appearances without a saved face location. One person may appear many times. A missing box can occur even when the character has a name. Skip unclear frames.

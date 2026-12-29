@@ -78,7 +78,15 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
         {!c.linked&&!c.voice&&items.length>1&&<input type="checkbox" aria-label={'Select '+title} disabled={busy}
           checked={checked.includes(c.id)} onChange={e=>check(e.target.checked?[...checked,c.id]:checked.filter(id=>id!==c.id))}/>}
         <div className="min-w-0 flex-1">
-          <Moments heading={row=>{
+          <Moments quickConfirm={editSample&&tools?.confirmSuggestions?row=>{
+            const suggestion=tools.suggestions?.get(row as Appearance)
+            if(!suggestion)return
+            return {name:suggestion.name,save:()=>{
+              stop()
+              check(checked.filter(id=>id!==c.id))
+              void tools.confirmSuggestions?.([suggestion])
+            }}
+          }:undefined} heading={row=>{
             const ranked=tools?.faces?.get(faceKey(c.id,row.start))?.guesses
             const showGuess=ranked?.length&&!c.linked&&!c.automatic
             const heading=showGuess?(ambiguous(ranked)?'Possibly '+ranked.map(g=>g.name).join(' or '):'Best guess · '+ranked[0].name):
@@ -95,7 +103,7 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
               function prepare(){stop();check(checked.filter(id=>id!==c.id))}
               const face=tools?.faces?.get(faceKey(c.id,row.start))
               return <><IdentifyButton guesses={face?.guesses} busy={busy} voice={c.voice} names={tools?.names??[]} current={c.linked?c.name:undefined}
-                label={c.linked||c.automatic?'Change character':match&&(!face||target)?'Assign to '+match+'…':'Identify'}
+                label={c.linked||c.automatic?'Change character':tools?.suggestions?.has(row as Appearance)?'Identify':match&&(!face||target)?'Assign to '+match+'…':'Identify'}
                 open={()=>{prepare();editSample(selection)}} assign={name=>{prepare();tools?.quick(selection,name)}}/>
                 {face&&(face.eligible||face.anchor)&&<FaceBatch key={face.key+':'+face.guesses[0]?.name} seed={face} tc={tc} busy={busy}/>}</>
             }:undefined} autoShow={guide||index===0} busy={busy} exclude={dismiss?row=>{stop();dismiss(c,'',row)}:undefined} photo={c.photo} register={register} rows={c.rows} voice={c.voice} title={title} tc={tc} stop={stop} audition={audition}/>
@@ -133,8 +141,9 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
 
 type Moment={located?:Appearance['located'];clip?:Appearance['clip'];start:number;end:number;box?:FaceBox}
 
-export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAction,autoShow,busy,exclude,controls,rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
+export function Moments({quickConfirm,choosePhoto,heading,detail,activate,stepGroup,sampleAction,autoShow,busy,exclude,controls,rows,voice,title,tc,stop,audition,photo,register,dialogue}:{
   choosePhoto?:(id:string,at:number,jpeg:string)=>void
+  quickConfirm?:(row:Moment)=>{name:string;save:()=>void}|undefined
   heading?:React.ReactNode|((row:Moment)=>React.ReactNode);detail?:string
   activate?:React.Ref<()=>void>;stepGroup?:(direction:number)=>void
   sampleAction?:(row:Moment)=>React.ReactNode
@@ -149,6 +158,7 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
   const tools=React.useContext(SampleTools)
   // The count, frame and active selection all start at appearance one.
   // Only the first card seeks the shared player. Other cards load independent stills.
+  const [shown,markShown]=React.useState('')
   const [cursor,setCursor]=React.useState(0)
   const [request,refresh]=React.useState(autoShow&&!voice?1:0)
   const [playing,setPlaying]=React.useState<{step:number;total:number;end:number}|null>(null)
@@ -212,7 +222,10 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
   const entry=!voice&&typeof faceId==='string'?tools?.faces?.get(faceKey(faceId,row.start)):undefined
   const at=displayAt(row)
   const reference=photo?.at===at
+  const suggestion=quickConfirm?.(row)
   const box=row.box??row.located?.box
+  const frameKey=JSON.stringify([tools?.asset,tools?.version,faceId,at,box,request])
+  const ready=()=>markShown(frameKey)
   const marked=!voice&&!box?rows.findIndex(r=>r.box||r.located):-1
   const portraitIndex=photo?rows.findIndex(r=>displayAt(r)===photo.at):-1
   return <div ref={root} tabIndex={0} role="group" aria-label={title+' '+unit+'s'}
@@ -230,6 +243,9 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
     }}>
     <div className="flex flex-wrap items-start justify-between gap-1.5">
       {heading&&<div className="min-w-24 flex-1">{typeof heading==='function'?heading(row):heading}</div>}
+      {suggestion&&<button type="button" className={button+' bg-accent-muted font-semibold text-text-primary'}
+        title={voice?'Confirm just this voice clip':'Confirm just this face appearance'}
+        disabled={busy||(!voice&&shown!==frameKey)} onClick={suggestion.save}>Confirm {suggestion.name}</button>}
       <div className="ml-auto inline-flex shrink-0 items-center rounded-lg border border-border bg-bg-secondary">
         {rows.length>1&&<button type="button" className={arrow} aria-label={'Previous '+unit} title={'Previous '+unit+' (←)'} disabled={!current||busy} onClick={()=>moveSample(-1)}><ChevronLeft size={19}/></button>}
         <span aria-live="polite" className="px-1.5 py-1 text-sm font-semibold tabular-nums text-text-primary">{current+1} of {rows.length}</span>
@@ -243,8 +259,8 @@ export function Moments({choosePhoto,heading,detail,activate,stepGroup,sampleAct
         {reference?'Face in this appearance':'Group reference'} · {tc(photo.at)}
         {!reference&&<span className="block text-accent">Show reference</span>}
       </button>}
-      {!request&&<FramePreview at={at} box={box}/>}
-      {!!request&&<SelectedFrame key={title+':'+request+':'+at} at={at} box={box}
+      {!request&&<FramePreview at={at} box={box} onReady={quickConfirm?ready:undefined}/>}
+      {!!request&&<SelectedFrame onReady={quickConfirm?ready:undefined} key={title+':'+request+':'+at} at={at} box={box}
         choose={choosePhoto&&typeof faceId==='string'?jpeg=>choosePhoto(faceId,at,jpeg):undefined}/>}
     </div>}
     {!voice&&!box&&<div className="rounded-md bg-amber-400/10 px-2 py-1.5 text-amber-200">

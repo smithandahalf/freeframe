@@ -1,6 +1,7 @@
 'use client'
 
 import { decisionLabel, type Decision, type Dismiss } from '@/lib/recognition'
+import { SuggestedMatches } from './suggested-matches'
 import { SampleTools } from './face-assignment'
 import { faceKey } from '@/lib/face-review'
 import { SampleTranscript } from './sample-media'
@@ -37,6 +38,7 @@ type Props = {
   correct:(index:number)=>void
   candidates:Candidate[]
   projectNames:string[]
+  scriptNames?:string[]
   link:(item:Candidate|Candidate[],name:string)=>void
   save:(i:number,name:string)=>Promise<void>
   audition:Audition
@@ -51,14 +53,22 @@ function SampleDetails({label,children}:{label:string;children:React.ReactNode})
 }
 function label(p:Profile) { return p.name || 'Unassigned' }
 
-export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,choices,dismiss,ignored=[],restore,startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,link,save,audition,correct}:Props) {
+export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,choices,dismiss,ignored=[],restore,startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,scriptNames,link,save,audition,correct}:Props) {
   const allProfiles = React.useMemo(()=>directory(segments,scenes,lab?.index.appearances??[],{
-    ...Object.fromEntries(candidates.filter(c=>!c.voice&&c.automatic).map(c=>[c.id,c.name])),...lab?.labels},[...projectNames,...candidates.map(c=>c.name||c.suggestion)]),[segments,scenes,lab,projectNames,candidates])
+    ...Object.fromEntries(candidates.filter(c=>!c.voice&&c.automatic).map(c=>[c.id,c.name])),...lab?.labels},[...projectNames,...scriptNames??[],...candidates.map(c=>c.name||c.suggestion)]),[segments,scenes,lab,projectNames,scriptNames,candidates])
   const profiles=React.useMemo(()=>{
     const key=(s:string)=>s.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ')
     const hidden=new Set(excluded?.map(key))
     return allProfiles.filter(p=>!hidden.has(key(p.name)))
   },[excluded,allProfiles])
+  // Keep the original spellings and all saved data. A script mention alone
+  // can be a heading, a transition or a genuine silent role.
+  const [includeScript,setIncludeScript]=React.useState(false)
+  const castOnly=React.useMemo(()=>{
+    const known=new Set([...projectNames,...Object.values(lab?.labels??{}),
+      ...candidates.map(c=>c.name||c.suggestion)])
+    return profiles.filter(p=>p.dialogue.length||p.picture.length||known.has(p.name))
+  },[profiles,projectNames,lab,candidates])
   const [ignoredView,setIgnoredView]=React.useState(false)
   const suggestedControls=React.useRef<((index:number)=>void)|null>(null)
   const pictureControls=React.useRef<((index:number)=>void)|null>(null)
@@ -145,7 +155,7 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
   },[candidates,selected,showContext])
   const query = filter.trim().toLowerCase()
   const rows = selected?.[tab].filter(r=>(r.text+' '+r.evidence).toLowerCase().includes(query))??[]
-  const roster = profiles.filter(p=>label(p).toLowerCase().includes(query))
+  const roster = (includeScript?profiles:castOnly).filter(p=>label(p).toLowerCase().includes(query))
   const count = selected ? rows.length : roster.length
   const start = Math.min(page,Math.max(0,Math.ceil(count/pageSize)-1))*pageSize
   function reset() { search('');setPage(0);edit(null);findMore(false) }
@@ -171,7 +181,8 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
   const current = active>=0 ? segments[active]?.speaker?.trim() || '' : null
   const here = profiles.find(p=>p.name===current)
   const common={dismiss,link,audition,names,busy,tc}
-  const reviewFaces=React.useContext(SampleTools)?.faces
+  const tools=React.useContext(SampleTools)
+  const reviewFaces=tools?.faces
   const groupList=unidentified.filter(c=>!query||[
     (c.voice?'Voice ':'Face ')+(Number(c.id.slice(1))+1),c.name,c.suggestion,
   ].join(' ').toLowerCase().includes(query)||!c.voice&&c.rows.some(r=>
@@ -244,6 +255,13 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
         </div>
       </> : <>
         {(!lab||unknown)&&<strong className="text-sm text-text-primary">{unknown?(includeLinked?'Saved samples':'Unidentified'):'Cast'}</strong>}
+        {!!tools?.suggestions?.size&&tools.confirmSuggestions&&<SuggestedMatches suggestions={tools.suggestions}
+          key={JSON.stringify([tools.asset,tools.version])} confirm={tools.confirmSuggestions} tc={tc} audition={audition} busy={busy}/>}
+        {!unknown&&profiles.length>castOnly.length&&<button className={nav} aria-pressed={includeScript}
+          title="Show unverified names from Script Map and Continuity, including possible scene headings"
+          onClick={()=>{setIncludeScript(!includeScript);setPage(0)}}>
+          {includeScript?'Hide':'Include'} script only ({profiles.length-castOnly.length})
+        </button>}
         {!unknown&&here&&<button className={button+' max-w-[50%] truncate'} onClick={()=>show(here)}>At playhead · {label(here)}</button>}
         {unknown&&selected&&<button className={button+' text-accent'} onClick={()=>{reset();setUnknown(false)}}>← {label(selected)}</button>}
       </>}

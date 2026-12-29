@@ -1,0 +1,60 @@
+import type {Candidate} from './cast-evidence'
+import type {Appearance, Labels, Report} from './character-lab'
+import {ambiguous, faceKey, type ReviewFace} from './face-review'
+import {appearanceKey, clipKey, type Decision} from './recognition'
+
+export type Suggestion={row:Appearance;name:string;why:string;at:number;token:string}
+export type Suggestions=Map<Appearance,Suggestion>
+
+// The displayed group is a source of evidence, never the write target.
+// A split, including an explicit unlink, already has a decision of its own.
+export function castSuggestions(items:Candidate[], faces:Map<string,ReviewFace>, names:string[],
+  labels:Labels, history:Decision[]){
+  const suggestions:Suggestions=new Map()
+  const allowed=new Set(names)
+  const protectedIds=new Set(history.filter(d=>!['audit','omit','reject'].includes(d.action)).map(d=>d.id))
+  const omitted=new Set(history.filter(d=>d.action==='omit'&&d.sample).map(d=>d.id+':'+d.sample!.join(':')))
+  const rejected=new Set(history.filter(d=>d.action==='reject').map(d=>d.id+':'+d.name))
+  for(const c of items){
+    if(c.linked||c.carried||protectedIds.has(c.id)||Object.hasOwn(labels,c.id))continue
+    for(const row of c.rows){
+      if(row.sourceGroup!=null||omitted.has(row.id+':'+row.start+':'+row.end))continue
+      const face=c.voice?undefined:faces.get(faceKey(c.id,row.start))
+      if(c.voice?!row.clip:!face?.eligible||face.row!==row||ambiguous(face.guesses)||c.automatic)continue
+      const name=c.voice?c.suggestion:face?.guesses[0]?.name
+      if(!name||!allowed.has(name)||rejected.has(c.id+':'+name))continue
+      const at=face?.at??row.start
+      const why=face?.guesses[0]?.why??c.reason
+      const token=JSON.stringify([c.id,row.start,row.end,at,row.box??row.located?.box,name,why])
+      suggestions.set(row,{row,name,at,why,token})
+    }
+  }
+  // Two different boxes visible at once cannot both be confidently
+  // assigned to the same person. Leave them for manual identification.
+  const ordered=[...suggestions.values()].filter(e=>!e.row.speaking).sort((a,b)=>a.row.start-b.row.start)
+  const last=new Map<string,Appearance>()
+  for(const {row,name} of ordered){
+    const previous=last.get(name)
+    if(previous&&previous.end>=row.start){
+      suggestions.delete(previous)
+      suggestions.delete(row)
+    }
+    if(!previous||previous.end<row.end)last.set(name,row)
+  }
+  return suggestions
+}
+
+// Recheck the full selection on save. Reject stale or duplicate targets as a
+// unit so the count on the undo entry always matches the button the editor used.
+export function suggestionChanges(report:Report,labels:Labels,current:Suggestions,chosen:Suggestion[]){
+  if(!chosen.length)return
+  const changes:Labels={}
+  for(const {row,name,token} of chosen){
+    const live=current.get(row)
+    if(!live||live.token!==token||live.name!==name||Object.hasOwn(labels,row.id))return
+    const id=row.speaking?row.clip&&clipKey(report,row.clip):appearanceKey(report,row.id,row.start)
+    if(!id||Object.hasOwn(labels,id)||Object.hasOwn(changes,id))return
+    changes[id]=name
+  }
+  return changes
+}
