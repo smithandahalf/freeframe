@@ -83,10 +83,12 @@ async function watch(page: Page, rest: number, cap = 20_000): Promise<{ seen: Sa
         const tick = () => {
           const now = performance.now()
           const v = document.querySelector<HTMLVideoElement>('[role="dialog"] video')
-          const cover = v?.nextElementSibling as HTMLElement | null
+          const tail = v?.nextElementSibling as HTMLElement | null
+          const held = tail instanceof HTMLCanvasElement && tail.hasAttribute('data-shot-tail') ? tail : null
+          const cover = (held ? held.nextElementSibling : tail) as HTMLElement | null
           let n = -1
           if (v && v.readyState >= 2 && Number(cover?.style.opacity || 0) < 0.5) {
-            g.drawImage(v, 0, 0, 384, 64)
+            g.drawImage(held ?? v, 0, 0, 384, 64)
             const px = g.getImageData(0, 24, 384, 1).data
             n = 0
             for (let b = 0; b < 12; b++) if (px[Math.floor((b + 0.5) * 32) * 4] > 128) n |= 1 << b
@@ -189,3 +191,60 @@ for (const pref of ['best', '64', '32', 'auto'] as const) {
     if (pref !== 'auto') await expect(page.getByLabel('Quality')).toHaveValue(pref)
   })
 }
+
+test('the few frames between a shot and the next segment remain seekable', async ({ page }) => {
+  await page.goto(`http://localhost:${port}${process.env.WORKSPACE_PREFIX ?? ''}/harness/playback?rate=23976`)
+  await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= 2)
+  const picture = () => page.evaluate(() => {
+    const v = document.querySelector('video')!
+    if (v.seeking || !v.paused || v.readyState < 2) return -1
+    const c = document.createElement('canvas')
+    const ctx = c.getContext('2d')!
+    ctx.drawImage(v, 0, 0, 12, 1)
+    const px = ctx.getImageData(0, 0, 12, 1).data
+    let n = 0
+    for (let b = 0; b < 12; b++) if (px[b * 4] > 128) n |= 1 << b
+    return n
+  })
+  for (const gap of [1, 2, 3, 4]) {
+    const out = 48 * gap - gap
+    await page.evaluate(out => {
+      const fps = 24000 / 1001
+      const w = window as unknown as { __pb: { section(a: number, b: number, fps: number): void }[] }
+      w.__pb[0].section((out - 7) / fps, out / fps, fps)
+    }, out)
+    await expect.poll(picture, { timeout: 5000 }).toBe(out - 1)
+    for (let frame = out; frame <= out + gap; frame++) {
+      await page.evaluate(n => { document.querySelector('video')!.currentTime = (n + 0.5) * 1001 / 24000 }, frame)
+      await expect.poll(picture, { timeout: 3500 }).toBe(frame)
+    }
+  }
+})
+
+test('a Quick Look loop inside one segment keeps restarting at In', async ({ page }) => {
+  await open(page, '23976', 54, 76, { 'ff:vfx-preview-loop': '1' })
+  const { seen } = await watch(page, 1800, 6500)
+  const starts = seen.filter(s => s.n === 54)
+  expect(starts.length).toBeGreaterThanOrEqual(4)
+  expect(seen.some(s => s.n > 76 || (s.n > 0 && s.n < 54))).toBe(false)
+  for (let i = 1; i < starts.length; i++) expect(starts[i].at - starts[i - 1].at).toBeLessThan(2000)
+})
+
+test('Quick Look keeps the final picture while playing through the last frame near film end', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Exercises hls.js, not the native Quick Look transport')
+  await page.addInitScript(() => {
+    document.addEventListener('pause', event => {
+      const video = event.target
+      if (video instanceof HTMLVideoElement) video.dataset.pauseAt = String(video.currentTime)
+    }, true)
+  })
+  await open(page, '23976', 279, 285)
+  const { seen, engine } = await watch(page, 700)
+  expect(engine).toBe('hlsjs')
+  const frames = seen.map(s => s.n).filter(n => n > 0)
+  expect(frames[0]).toBe(279)
+  expect(Math.max(...frames)).toBe(285)
+  expect(frames.at(-1)).toBe(285)
+  const pause = await page.locator('[role="dialog"] video').getAttribute('data-pause-at')
+  expect(Number(pause)).toBeGreaterThanOrEqual(286 * 1001 / 24000 - 0.025)
+})

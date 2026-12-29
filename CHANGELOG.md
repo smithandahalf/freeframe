@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Web playback reloads the frames just after a trimmed shot and resumes loops at the marked In. Quick Look and double-click playback hold the final picture while sound finishes when hls.js cannot trim a shot.
 - Gang restores playback speed before switching sound, jumping to an edit or holding a picture. Rapid switches temporarily use the playback clocks for alignment.
 - Picture Changes asks for verification of manual VFX offsets after a cut change and flags source limits that the tracker cannot confirm. Timecode-based checks recognize fractional delivery rates paired with nominal cut rates.
 

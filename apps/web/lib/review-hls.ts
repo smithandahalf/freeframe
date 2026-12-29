@@ -1,4 +1,4 @@
-import Hls, { type BufferAppendingData, type HlsListeners } from 'hls.js'
+import Hls, { PlaylistLevelType, type FragmentTracker, type BufferAppendingData, type HlsListeners } from 'hls.js'
 import { hasOffsets } from './shot-fence'
 
 // On FreeFrame's older, signed-CTS fMP4 ladder the video follows the
@@ -50,6 +50,10 @@ function bufferedEdge(ranges: TimeRanges, start: number, end: number) {
   }
 }
 
+// The public buffer-controller constructor receives the stream's tracker.
+// Keep that reference per player without reaching into streamController.
+const trackers = new WeakMap<Hls, FragmentTracker>()
+
 export class ReviewHls extends Hls {
   private readonly joins = new Set<number>()
   private readonly complete = new Map<number, { sn: number; end: number; edge: number }>()
@@ -73,8 +77,23 @@ export class ReviewHls extends Hls {
     }
   }
 
+  forgetTrimmed(end: number) {
+    // hls.js allows 200 ms of padding when detecting eviction. Invalidate
+    // only the fragment crossing Out so even a single lost frame reloads.
+    trackers.get(this)?.removeFragmentsInRange(end, end + 1e-6, PlaylistLevelType.MAIN)
+  }
+
   constructor(...args: ConstructorParameters<typeof Hls>) {
-    super(...args)
+    const Base = args[0]?.bufferController ?? Hls.DefaultConfig?.bufferController
+    super(Base ? {
+      ...args[0],
+      bufferController: class extends Base {
+        constructor(hls: Hls, tracker: FragmentTracker) {
+          super(hls, tracker)
+          trackers.set(hls, tracker)
+        }
+      },
+    } : args[0])
     this.on(Hls.Events.MEDIA_ATTACHED, (_, { media }) => media.addEventListener('seeking', this.checkJoin))
     this.on(Hls.Events.MEDIA_DETACHING, () => {
       this.media?.removeEventListener('seeking', this.checkJoin)

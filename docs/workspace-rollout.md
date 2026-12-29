@@ -2,6 +2,13 @@
 
 This is a rollout proposal. Publishing #405 to the preview does not change the production default.
 
+## Release checklist
+
+1. Freeze a preview revision for review. Use Web in Review and the browser. Keep Native Lab separate. Codex fixes blockers and Claude checks that exact revision independently. Defer new features until the switch is verified.
+2. Before the root rehearsal, add `NEXT_PUBLIC_SECURE_PLAYBACK=1` to the production Workspace build and route both `/api/workspace-playback` and its media subpaths to the web service over HTTPS. The five existing integration routes alone are insufficient. Test renewed and expired access, access revocation, wrong versions and restricted share links. Verify playback with the preview stopped.
+3. Restore isolated copies and compare counts and representative edits. Test one complete review session on each Mac, including a seven-frame and a 35-frame shot, the following shot, loops, saves and reopening from an old link. Record the exact candidate, previous image and rollback steps.
+4. After green checks and approval, pilot the stable candidate with internal reviewers. Make Workspace the default only after the pilot passes. Switch back immediately on wrong pictures, lost edits or broken access. Preserve newer writes. Resume feature development on Workspace after verification and keep the old interface available for one release cycle.
+
 ## Start with one development target
 
 Before promotion, run the numbered [shot checks](vfx-playback-check.md) and Gang tests at both addresses. Set `WORKSPACE_PREFIX=/workspace-preview` for the Gang preview run and leave it unset for the root build. Separately test busy 1080p edits, removed shots and loop restarts in Review on the target Mac. Record any drift and how long it lasts. Small synthetic clips alone cannot validate sustained decoding of two full cuts.

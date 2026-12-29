@@ -26,6 +26,7 @@ function setup() {
     off: (e: string, fn: unknown) => { heard[e] = (heard[e] ?? []).filter((x) => x !== fn) },
     trigger: vi.fn((_e: string, d: { startOffset: number }) => { film.end = Math.min(film.end, d.startOffset) }),
     stopLoad: vi.fn(),
+    forgetTrimmed: vi.fn(),
     startLoad: vi.fn(() => { film.end = 20 }),
   }
   const video = document.createElement('video')
@@ -163,8 +164,19 @@ describe('nothing after the shot', () => {
     await settle()
     expect(f.state).toBe('open')
     expect(f.length).toBe(20)
-    expect(hls.startLoad).toHaveBeenCalled()
+    expect(hls.forgetTrimmed).toHaveBeenCalledWith(8)
+    expect(hls.startLoad).toHaveBeenCalledWith(-1)
     expect(Object.getOwnPropertyNames(video).filter((n) => ['duration', 'currentTime', 'seeking'].includes(n))).toEqual([])
+  })
+
+  it('reloads from a loop target requested during reopen, including zero', async () => {
+    const { hls, video, fence } = make()
+    await fence.close(8, 7.98, () => {})
+    fence.open()
+    video.currentTime = 0
+    await settle()
+    expect(hls.forgetTrimmed).toHaveBeenCalledWith(8)
+    expect(hls.startLoad).toHaveBeenCalledWith(0)
   })
 
   it('a seek past the shot gets there, and reads so at once', async () => {

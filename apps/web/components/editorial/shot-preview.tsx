@@ -495,7 +495,11 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     const f = 1 / (fpsRef.current || 24)
     const to = shotRef.current.end + padRef.current
     const play = () => {
-      if (stage) tail.current = holdShotTail(v, v.currentTime - f / 2, to, f)
+      // Older streams and shots at the end of the film cannot be trimmed.
+      // Protect the last picture while their audio plays out in Quick Look too.
+      if (stage || (v.dataset.engine === 'hlsjs' && !sealed.current?.on())) {
+        tail.current = holdShotTail(v, v.currentTime - f / 2, to, f)
+      }
       void v.play().catch(() => tail.current?.stop())
     }
     sealed.current?.release()

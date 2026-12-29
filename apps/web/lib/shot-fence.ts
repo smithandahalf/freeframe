@@ -42,7 +42,7 @@ export interface ShotFence {
   seek: (t: number) => void
 }
 
-type Player = Pick<Hls, 'on' | 'off' | 'trigger' | 'stopLoad' | 'startLoad'> & { readonly url?: string | null; readonly loadingEnabled?: boolean }
+type Player = Pick<Hls, 'on' | 'off' | 'trigger' | 'stopLoad' | 'startLoad'> & { forgetTrimmed?: (end: number) => void; readonly url?: string | null; readonly loadingEnabled?: boolean }
 
 const fences = new WeakMap<HTMLVideoElement, ShotFence>()
 /** The stream each plays, kept past a detach: a player can be handed from one
@@ -297,7 +297,9 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
         opening = null
         unshield()
         if (!gone && source?.readyState !== 'closed') {
-          hls.startLoad(-1)
+          hls.forgetTrimmed?.(end)
+          // An immediate loop already requested In while we reopened.
+          hls.startLoad(to ?? -1)
           if (to !== null) video.currentTime = to
           else freshen(end)
         }
