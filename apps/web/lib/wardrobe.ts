@@ -161,7 +161,9 @@ export function wardrobeMatcher(wardrobe:Wardrobe,anchors:Map<string,ReviewFace[
   }
   for(const list of anchors.values())for(const r of list){
     const look=lookFor(wardrobe.current,r)
-    if(!look||!r.anchor)continue
+    // An individual correction applies to this appearance only. Its outfit
+    // must not seed guesses for other detector groups.
+    if(!look||!r.anchor||r.row.sourceGroup!=null)continue
     const example={name:r.anchor,look}
     remember(example)
     for(const key of [r.scene,r.clip]){

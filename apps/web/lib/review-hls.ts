@@ -52,7 +52,7 @@ function bufferedEdge(ranges: TimeRanges, start: number, end: number) {
 
 export class ReviewHls extends Hls {
   private readonly joins = new Set<number>()
-  private readonly complete = new Map<number, { end: number; edge: number }>()
+  private readonly complete = new Map<number, { sn: number; end: number; edge: number }>()
   private signed = new WeakSet<BufferAppendingData['frag']>()
 
   private readonly clearSegments = () => {
@@ -91,7 +91,7 @@ export class ReviewHls extends Hls {
       const start = frag.playlistOffset
       const end = start + frag.duration
       const edge = bufferedEdge(this.media.buffered, start, end)
-      if (edge !== undefined) this.complete.set(start, { end, edge })
+      if (edge !== undefined) this.complete.set(start, { sn: frag.sn, end, edge })
     })
   }
 
@@ -103,7 +103,11 @@ export class ReviewHls extends Hls {
         if (start > 0) this.joins.add(start)
         const prior = this.complete.get(start)
         if (!d.part && !d.chunkMeta.partial) {
-          if (prior && Math.abs(prior.end - (start + d.frag.duration)) < 0.001 && this.autoLevelEnabled &&
+          // hls.js revises duration after parsing track timestamps. Match the
+          // playlist start and sequence exactly, allowing the same track skew
+          // as bufferedEdge. Keep the stricter eviction check on actual bytes.
+          if (prior && prior.sn === d.frag.sn && Math.abs(prior.end - (start + d.frag.duration)) <= 0.15 &&
+              this.autoLevelEnabled &&
               this.media && coversJoin(this.media.buffered, start, prior.edge)) return true
           this.signed.add(d.frag)
         }

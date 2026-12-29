@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Character Lab lets you correct a face or voice directly in Review suggestions. After identifying one face, you can review others in the same shot or scene. It flags conflicting names, explains missing outlines and blocked saves, and keeps one corrected sample from supplying new guesses on its own.
+- On older B-frame footage, an automatic quality change after opening partway through a cut could skip two pictures at a segment boundary.
 - Double-clicking a shot with sound in Cut List, Opticals or Related now keeps combined audio and video intact in Review on Mac. This prevents the end of the sound from disappearing while the picture continues.
 - The VFX mini-player checks the decoded picture at high frame rates to prevent a flash of the next shot. After a stream reset, shot playback can now recover at the current frame.
 - The VFX mini-player can hold the last in-range picture while the shot audio finishes on older streams. Character Lab also protects the picture at the end of voice samples.

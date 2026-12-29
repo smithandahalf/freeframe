@@ -9,7 +9,7 @@ import type {TranscriptSegment} from './transcripts'
 
 type Scene={number?:string;start:number;end:number;characters:string[]}
 export type Guess={name:string;why:string;visual:boolean;score:number}
-export type ReviewFace={photo?:Candidate['photo'];key:string;row:Appearance;at:number;anchor?:string;shot?:Shot;clip?:string;scene?:Scene;guesses:Guess[];eligible:boolean}
+export type ReviewFace={disputed?:boolean;photo?:Candidate['photo'];key:string;row:Appearance;at:number;anchor?:string;shot?:Shot;clip?:string;scene?:Scene;guesses:Guess[];eligible:boolean}
 export const faceKey=(id:string,start:number)=>id+':'+start
 const norm=(s:string)=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
 
@@ -59,7 +59,6 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
   })
   const confirmed=new Map<string,ReviewFace[]>()
   const inShot=new Map<Shot,ReviewFace[]>()
-  const separated=new Map<string,ReviewFace[]>()
   const all=new Map<string,ReviewFace>()
   for(const c of faces)for(const row of c.rows){
     const at=row.box?row.start:row.located?.at??(c.photo&&c.photo.at>=row.start&&c.photo.at<=row.end?c.photo.at:row.start)
@@ -73,16 +72,10 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
     all.set(key,entry)
     if(c.linked){
       if(!blocked.has(c.id))entry.anchor=allowed.get(norm(c.name))
-      if(entry.anchor&&entry.shot){
+      if(entry.anchor&&entry.shot&&row.sourceGroup==null){
         const rows=inShot.get(entry.shot)??[]
         rows.push(entry)
         inShot.set(entry.shot,rows)
-      }
-      if(entry.anchor&&row.sourceGroup!=null){
-        const original='F'+row.sourceGroup
-        const parts=separated.get(original)??[]
-        parts.push(entry)
-        separated.set(original,parts)
       }
       const name=norm(c.name),list=confirmed.get(name)??[]
       list.push(entry)
@@ -105,22 +98,22 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
       }
       if(c.suggestion)vote(c.suggestion,5,c.reason,c.automatic||/similar|project match|same source frames/i.test(c.reason))
       for(const [name,score] of similar.get(c.id)??[])vote(name,score>=.94?5:3,'Similar confirmed face',true)
-      // A split cannot train a whole group, but the editor can review other
-      // sightings of that group in the same scene or source clip.
-      for(const part of separated.get(c.id)??[]){
-        if(part.anchor&&(clip&&part.clip===clip||scene&&part.scene===scene))
-          vote(part.anchor,3,'Previously grouped with your confirmed appearance',true)
-      }
+      // Keep independent evidence for siblings via reviewEvidence. Sharing
+      // an original group with a corrected appearance is not a new vote.
       for(const s of dialogue.get(c.id)??[])if(s.start<=row.end&&s.end>row.start)vote(s.speaker!,3,'Mouth movement during dialogue')
       if(compare){
         for(const [name,v] of compare(entry,scores.keys())){
           if(v.independent||scores.has(norm(name)))vote(name,v.score,v.why)
         }
       }
-      if(!scores.size&&entry.shot&&entry.eligible){
+      if(scores.size&&entry.shot&&entry.eligible){
         const neighbors=(inShot.get(entry.shot)??[]).filter(r=>nearby(entry,r))
         const names=new Set(neighbors.map(r=>r.anchor!))
-        if(names.size===1)vote(neighbors[0].anchor!,3,'Nearby face at the same position in this shot',true)
+        const neighbor=neighbors[0]?.anchor
+        // Blocking and framing often repeat. Position can explain a visual
+        // match, but cannot introduce a name or turn a tie into a batch.
+        if(neighbor&&names.size===1&&scores.get(norm(neighbor))?.visual)
+          vote(neighbor,0,'Nearby face at the same position in this shot')
       }
       // Cast lists only support independent evidence. A reaction shot can
       // show someone other than the character named in the script.
@@ -136,6 +129,8 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
         else if(scene&&refs.some(r=>r.scene===scene))vote(g.name,1,'Confirmed in this scene')
       }
       entry.guesses=[...scores.values()].filter(g=>g.score>=3).sort((a,b)=>b.score-a.score).slice(0,2)
+      if(entry.guesses.length&&c.corrections&&[...c.corrections].some(n=>norm(n)!==norm(entry.guesses[0].name)))
+        entry.disputed=true
     }
   }
   // Include unmarked candidates in the collision check. A missing
@@ -161,9 +156,9 @@ export function ambiguous(guesses:Guess[]){
 }
 
 export function reviewSet(all:Map<string,ReviewFace>,seed:ReviewFace,name:string){
-  if(!name||!withinBounds(seed)||(!seed.clip&&!seed.scene))return []
+  if(seed.disputed||!name||!withinBounds(seed)||(!seed.clip&&!seed.scene))return []
   if(seed.anchor?seed.anchor!==name:!seed.eligible||ambiguous(seed.guesses)||seed.guesses[0]?.name!==name)return []
-  const rows=[...all.values()].filter(r=>r.eligible&&withinBounds(r)&&
+  const rows=[...all.values()].filter(r=>r.eligible&&!r.disputed&&withinBounds(r)&&
     (seed.clip&&seed.clip===r.clip||seed.scene&&seed.scene===r.scene)&&
     !ambiguous(r.guesses)&&r.guesses[0]?.name===name&&(r.row.id===seed.row.id||r.guesses[0].visual&&(seed.anchor||seed.guesses[0].visual)))
     .sort((a,b)=>a.row.start-b.row.start)
@@ -175,4 +170,45 @@ export function reviewSet(all:Map<string,ReviewFace>,seed:ReviewFace,name:string
     if(!last||last.row.end<r.row.end)last=r
   }
   return conflicts.has(seed)?[]:rows.filter(r=>!conflicts.has(r))
+}
+
+export function missingOutlineMessage(faces:Map<string,ReviewFace>|undefined,name:string,
+  seed?:ReviewFace,range?:string){
+  if(!faces)return
+  let count=0
+  for(const r of faces.values()){
+    if(r.row.box||r.row.located||!r.guesses.length||ambiguous(r.guesses)||name&&r.guesses[0].name!==name)continue
+    if(seed){
+      const shot=seed.shot&&seed.shot===r.shot
+      const scene=seed.scene&&seed.scene===r.scene
+      const clip=seed.clip&&seed.clip===r.clip
+      if(!withinBounds(r)||!(range==='This shot'?shot:range==='This scene'?scene:scene||clip))continue
+    }
+    count++
+  }
+  if(count)return count+(count===1?' face excluded because it has no outline.':' faces excluded because they have no outlines.')+
+    ' Use Find face in All faces to mark them before confirming.'
+}
+
+// Manual follow-up to one explicit assignment. Proximity is a way to find
+// frames to inspect, never evidence for a name, training or a bulk suggestion.
+export function followUpFaces(all:Map<string,ReviewFace>,id:string,name:string,history:Decision[]){
+  const entries=[...all.values()]
+  const seeds=entries.filter(r=>r.row.id===id&&r.anchor===name)
+  if(!name||seeds.length!==1)return
+  const seed=seeds[0]
+  if(!withinBounds(seed))return
+  const blocked=new Set(history.filter(d=>d.action==='reject'&&norm(d.name)===norm(name)).map(d=>d.id))
+  const local=entries.filter(r=>seed.shot&&r.shot===seed.shot||seed.scene&&r.scene===seed.scene||
+    !seed.shot&&!r.shot&&r.scene===seed.scene&&Math.abs(seed.at-r.at)<=3)
+    .sort((a,b)=>a.row.start-b.row.start)
+  const conflicts=new Set<ReviewFace>()
+  let last:ReviewFace|undefined
+  for(const r of local){
+    if(last&&last.row.end>=r.row.start){conflicts.add(last);conflicts.add(r)}
+    if(!last||last.row.end<r.row.end)last=r
+  }
+  const rows=local.filter(r=>r!==seed&&r.eligible&&!r.disputed&&r.row.sourceGroup==null&&!blocked.has(r.row.id)&&
+    withinBounds(r)&&!conflicts.has(r)&&(!r.guesses.length||(!ambiguous(r.guesses)&&r.guesses[0].name===name)))
+  if(rows.length)return {seed,rows,name}
 }

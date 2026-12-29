@@ -3,7 +3,7 @@ import type {Appearance, Labels, Report} from './character-lab'
 import {ambiguous, faceKey, type ReviewFace} from './face-review'
 import {appearanceKey, clipKey, type Decision} from './recognition'
 
-export type Suggestion={row:Appearance;name:string;why:string;at:number;token:string}
+export type Suggestion={disputed?:boolean;row:Appearance;name:string;correctedName?:string;why:string;at:number;token:string}
 export type Suggestions=Map<Appearance,Suggestion>
 
 // The displayed group is a source of evidence, never the write target.
@@ -24,9 +24,10 @@ export function castSuggestions(items:Candidate[], faces:Map<string,ReviewFace>,
       const name=c.voice?c.suggestion:face?.guesses[0]?.name
       if(!name||!allowed.has(name)||rejected.has(c.id+':'+name.toLowerCase()))continue
       const at=face?.at??row.start
-      const why=face?.guesses[0]?.why??c.reason
+      const disputed=!!face?.disputed||!!c.corrections&&[...c.corrections].some(n=>n.toLowerCase()!==name.toLowerCase())
+      const why=disputed?'Check individually · another sample in this group was assigned a different name':face?.guesses[0]?.why??c.reason
       const token=JSON.stringify([c.id,row.start,row.end,at,row.box??row.located?.box,name,why])
-      suggestions.set(row,{row,name,at,why,token})
+      suggestions.set(row,{row,name,at,why,token,disputed})
     }
   }
   // Overlapping voices or simultaneous faces cannot both be confidently
@@ -47,15 +48,18 @@ export function castSuggestions(items:Candidate[], faces:Map<string,ReviewFace>,
 
 // Recheck the full selection on save. Reject stale or duplicate targets as a
 // unit so the count on the undo entry always matches the button the editor used.
-export function suggestionChanges(report:Report,labels:Labels,current:Suggestions,chosen:Suggestion[]){
+export function suggestionChanges(report:Report,labels:Labels,current:Suggestions,chosen:Suggestion[],names:string[]=[]){
   if(!chosen.length)return
   const changes:Labels={}
-  for(const {row,name,token} of chosen){
+  for(const {row,name,token,correctedName} of chosen){
+    // Keep the original suggestion intact for stale checks. A correction
+    // must still be an available character when the editor confirms.
+    if(correctedName!==undefined&&!names.includes(correctedName))return
     const live=current.get(row)
     if(!live||live.token!==token||live.name!==name||Object.hasOwn(labels,row.id))return
     const id=row.speaking?row.clip&&clipKey(report,row.clip):appearanceKey(report,row.id,row.start)
     if(!id||Object.hasOwn(labels,id)||Object.hasOwn(changes,id))return
-    changes[id]=name
+    changes[id]=correctedName??name
   }
   return changes
 }

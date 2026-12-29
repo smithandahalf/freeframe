@@ -80,7 +80,7 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
         <div className="min-w-0 flex-1">
           <Moments quickConfirm={editSample&&tools?.confirmSuggestions?row=>{
             const suggestion=tools.suggestions?.get(row as Appearance)
-            if(!suggestion)return
+            if(!suggestion||suggestion.disputed)return
             return {name:suggestion.name,save:()=>{
               stop()
               check(checked.filter(id=>id!==c.id))
@@ -89,7 +89,8 @@ export function CastSamples({dismiss,stepGroup,guide,items,link,audition,names,b
           }:undefined} heading={row=>{
             const ranked=tools?.faces?.get(faceKey(c.id,row.start))?.guesses
             const showGuess=ranked?.length&&!c.linked&&!c.automatic
-            const heading=showGuess?(ambiguous(ranked)?'Possibly '+ranked.map(g=>g.name).join(' or '):'Best guess · '+ranked[0].name):
+            const disputed=tools?.suggestions?.get(row as Appearance)?.disputed
+            const heading=disputed?'Check individually · conflicting names':showGuess?(ambiguous(ranked)?'Possibly '+ranked.map(g=>g.name).join(' or '):'Best guess · '+ranked[0].name):
               ranked&&!c.linked&&!c.automatic?'Unknown':proposed||'Unknown'
             return <div className="relative min-w-0 break-words pl-2 before:absolute before:inset-y-0.5 before:left-0 before:w-[3px] before:rounded-full group-focus-within/moment:before:bg-teal-300">
               <strong className="block text-base font-bold leading-tight text-text-primary">{heading}</strong>

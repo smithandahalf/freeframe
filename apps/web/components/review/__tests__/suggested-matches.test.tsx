@@ -164,3 +164,64 @@ it('keeps project hints after individual ignores and respects paused links and r
   history.push({id:'V2',action:'reject',at:1,name:'GUIDE'},{id:'F1',action:'reject',at:1,name:'Pilot'})
   expect(list(false).size).toBe(0)
 })
+
+it('explains excluded faces and clears stale selections after a blocked save',async()=>{
+  render(<SampleTools.Provider value={{...job,names,faces,quick:vi.fn()}}>
+    <SuggestedMatches suggestions={suggestions} confirm={async()=>false} busy={false} tc={String} audition={vi.fn()}/>
+  </SampleTools.Provider>)
+  fireEvent.click(screen.getByText('Review suggestions (4)'))
+  expect(screen.getByText(/1 face excluded.*outline.*Find face/)).toBeVisible()
+  fireEvent.click(screen.getAllByText('Load')[0])
+  fireEvent.click(screen.getByText('Select loaded faces and played clips (1)'))
+  fireEvent.click(screen.getByText('Confirm selected (1)'))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Reopen the cut/)
+  expect(screen.getByText('Confirm selected (0)')).toBeDisabled()
+})
+
+it('corrects only the chosen face and played voice with the current character list',async()=>{
+  const confirm=vi.fn(async()=>true)
+  render(<SampleTools.Provider value={{...job,names,faces,quick:vi.fn()}}>
+    <SuggestedMatches suggestions={suggestions} confirm={confirm} busy={false} tc={String}
+      audition={(_a,_b,sequence)=>sequence?.done(true)}/>
+  </SampleTools.Provider>)
+  fireEvent.click(screen.getByText('Review suggestions (4)'))
+  const facePicker=screen.getByLabelText('Character for face at 1')
+  const voicePicker=screen.getByLabelText('Character for voice at 1')
+  expect(facePicker).toBeDisabled()
+  expect(voicePicker).toBeDisabled()
+  fireEvent.click(screen.getAllByText('Load')[0])
+  fireEvent.click(screen.getAllByText('Play clip')[0])
+  fireEvent.change(facePicker,{target:{value:'Guide'}})
+  fireEvent.change(voicePicker,{target:{value:'Pilot'}})
+  expect(screen.getByLabelText('Character for face at 3')).toHaveValue('Pilot')
+  expect(screen.getByLabelText('Character for voice at 4')).toHaveValue('Guide')
+  expect(confirm).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Confirm selected (2)'))
+  const chosen=[{...voice,correctedName:'Pilot'},{...first,correctedName:'Guide'}]
+  await waitFor(()=>expect(confirm).toHaveBeenCalledWith(chosen))
+  const changes=suggestionChanges(report,{},suggestions,chosen,names)!
+  const result=splitSamples(report,changes)
+  expect(changes['F'+result.faces[0].group]).toBe('Guide')
+  expect(changes['V'+result.voices[0].group]).toBe('Pilot')
+  expect(Object.keys(changes)).toHaveLength(2)
+  expect(suggestionChanges(report,{},suggestions,chosen,['Pilot'])).toBeUndefined()
+  expect(suggestionChanges(report,{},suggestions,[{...chosen[0],token:'old'}],names)).toBeUndefined()
+})
+
+it('flags an original scan conflicting with a correction and excludes it from select all',async()=>{
+  const scan:Report={...report,faces:[...report.faces,{at:8,group:0}],
+    related:[{kind:'face',group:1,other:0,score:.97}]}
+  const labels={F0:'Pilot',...suggestionChanges(scan,{},suggestions,[{...first,correctedName:'Guide'}],names)}
+  const view={...lab,report:scan,labels,index:indexReport(splitSamples(scan,labels))}
+  const ids=[...new Set(view.index.appearances.map(r=>r.id))]
+  const candidates=castEvidence(view,ids.map(id=>[id,view.index.appearances.filter(r=>r.id===id)]),[],[])
+  const rows=faceReview(candidates,view,names,[],[],[],[],[],[])
+  const left=castSuggestions(candidates,rows,names,labels,[])
+  expect([...left.values()].map(s=>[s.at,s.disputed])).toEqual([[3,true]])
+  render(<SuggestedMatches suggestions={left} confirm={vi.fn()} busy={false} tc={String} audition={vi.fn()}/>)
+  fireEvent.click(screen.getByText('Review suggestions (1)'))
+  fireEvent.click(screen.getByText('Load'))
+  expect(screen.getByText(/Check individually/)).toBeVisible()
+  expect(screen.getByText('Select loaded faces and played clips (0)')).toBeDisabled()
+  expect(screen.getByRole('checkbox')).toBeEnabled()
+})

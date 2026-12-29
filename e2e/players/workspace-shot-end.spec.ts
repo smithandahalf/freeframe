@@ -204,11 +204,11 @@ for (const { from, tool, how } of CASES)
       await ctx.resume()
     })
     // Never without a picture as a player is changed: neither one nor a still.
-    await page.evaluate(([sel, audio, optical]) => {
+    await page.evaluate(([sel, audio]) => {
       const w = window as unknown as { __blank: number }
       w.__blank = 0
       // Chrome reports HAVE_METADATA during paused double-click seeks
-      // even when it still paints a numbered picture. Every Opticals
+      // even when it still paints a numbered picture. Every VFX and Opticals
       // fixture frame here is nonzero. Check the white bands, never alpha.
       const strip = document.createElement('canvas')
       strip.width = 12
@@ -229,11 +229,11 @@ for (const { from, tool, how } of CASES)
         // deliberately covered until the first in-range picture arrives.
         if (c?.style.visibility !== 'visible' && !v?.parentElement?.querySelector('[data-shot-tail]') &&
             (!v || (v.readyState < 2 && !(v.readyState === 1 && v.paused && v.seeking &&
-              (audio || (optical && hasPicture(v))))))) w.__blank++
+              (audio || hasPicture(v)))))) w.__blank++
         requestAnimationFrame(look)
       }
       requestAnimationFrame(look)
-    }, [VIDEO, bursts, tool === 'Opticals'] as const)
+    }, [VIDEO, bursts] as const)
     const limit = bursts ? 1 + (1024 / 48000) * FPS + 0.001 : 1.03
     const got: string[] = [], wrong: string[] = []
     const rows: [string | number, number, number][] = tool === 'VFX' ? ranges : OPTICALS

@@ -105,3 +105,12 @@ it('refreshes through a capability gated encrypted relay without requesting a sc
   expect(result.unavailable).toBe(1)
   expect(actions).toEqual(['refresh-start','poll','clear'])
 })
+
+it('keeps a single split decision local even when it covers every detection in its group',async()=>{
+  const only=sampleKeyAt(report,false,3)!
+  const state=groupEvidence(report,{[only]:'Guide'},[])
+  const plan=await makePlan('film',[],state,[],[])
+  expect(plan.request.unanimous).toEqual([])
+  expect(plan.request.targets).not.toContainEqual(target)
+  expect((await makePlan('film',[],state,[{...target,name:'Guide'}],[])).request.confirmed).toHaveLength(1)
+})

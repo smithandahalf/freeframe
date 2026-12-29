@@ -51,7 +51,8 @@ import { confirmed, screenplayIndex, hints, indexReport, unlock, type Job, type 
 import { type MatchEdit, activeLab, replaceLab, setLabScript, useLab } from '@/lib/character-session'
 import { readLooks } from '@/lib/character-archive'
 import { lookIndex,previousLooks } from '@/lib/wardrobe'
-import { faceReview, type ReviewFace } from '@/lib/face-review'
+import { BatchDialog } from './face-batch'
+import { faceReview, followUpFaces, type ReviewFace } from '@/lib/face-review'
 import { recordClock } from '@/lib/record-clock'
 import { pictureShots } from '@/lib/scene-identity'
 import { mappedScenes, type MapState } from '@/lib/script-map'
@@ -732,16 +733,22 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     }
     return result
   },[candidates,photos])
-  async function confirmFaces(rows:ReviewFace[],name:string){
+  const followUp=React.useMemo(()=>{
+    const label=lastMatch?.labels.length===1?lastMatch.labels[0]:undefined
+    if(faces&&label?.id.startsWith('F')&&label.after&&choices.includes(label.after)&&!historyError)
+      return followUpFaces(faces,label.id,label.after,history??[])
+  },[faces,lastMatch,choices,history,historyError])
+  async function confirmFaces(rows:ReviewFace[],name:string,manual=false){
     if(!saved?.report||!choices.includes(name)||!rows.length||busy||writing||restoring)return false
     const changes:Record<string,string>={}
     for(const entry of rows){
-      if(!entry.eligible||faces?.get(entry.key)!==entry||entry.guesses[0]?.name!==name)return false
+      if(!entry.eligible||faces?.get(entry.key)!==entry||
+        (manual?followUp?.name!==name||!followUp.rows.includes(entry):entry.guesses[0]?.name!==name))return false
       const id=appearanceKey(saved.report,entry.row.id,entry.row.start)
       if(!id||Object.hasOwn(saved.labels,id)||Object.hasOwn(changes,id))return false
       changes[id]=name
     }
-    return changeMatch('Assigned '+rows.length+' appearances to '+name,changes,[])
+    return changeMatch('Assigned '+rows.length+(rows.length===1?' appearance':' appearances')+' to '+name,changes,[])
   }
   const finder=faces&&archive&&sourceReport&&positions!==undefined&&!positionError?{
     report:sourceReport,state:positions,connection:paired,links:activeLinks??[],wardrobe,
@@ -757,10 +764,10 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     [archive,candidates,choices,faces,history,historyError,saved])
   async function confirmSuggestions(chosen:Suggestion[]){
     if(!saved?.report||!suggestions||busy||writing||restoring)return false
-    const changes=suggestionChanges(saved.report,saved.labels,suggestions,chosen)
+    const changes=suggestionChanges(saved.report,saved.labels,suggestions,chosen,choices)
     if(!changes)return false
     const first=chosen[0]
-    const description=chosen.length===1?(first.row.speaking?'Clip ':'Appearance ')+tc(first.at)+' assigned to '+first.name:
+    const description=chosen.length===1?(first.row.speaking?'Clip ':'Appearance ')+tc(first.at)+' assigned to '+(first.correctedName??first.name):
       'Confirmed '+chosen.length+' suggested matches'
     return changeMatch(description,changes,[])
   }
@@ -774,6 +781,8 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const undoBar=lastMatch&&<div className="flex shrink-0 items-center gap-2 border-t border-border pt-1.5">
     <button className={control+' bg-accent-muted text-text-primary'} disabled={busy||writing||restoring} title={'Undo · '+lastMatch.description}
       onClick={()=>void changeMatch(lastMatch.description,{},[],lastMatch)}><span aria-hidden>↶</span> Undo match</button>
+    {followUp&&<BatchDialog key={JSON.stringify([asset,version,followUp.seed.key,followUp.name,followUp.rows.map(r=>[r.key,r.at,r.row.box??r.row.located?.box,r.shot?.a,r.scene?.start])])}
+      {...followUp} manual tc={tc} busy={busy||writing||restoring} confirm={(rows,name)=>confirmFaces(rows,name,true)}/>}
     <span role="status" className="min-w-0 flex-1 truncate pr-20" title={lastMatch.description}>{lastMatch.description}</span>
   </div>
   const recognition=user&&mode==='Characters'&&<>

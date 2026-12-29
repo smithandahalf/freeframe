@@ -1,10 +1,10 @@
 import {fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {expect,it,vi} from 'vitest'
 import {castEvidence} from '@/lib/cast-evidence'
-import {faceReview,reviewSet,ambiguous} from '@/lib/face-review'
+import {faceReview,reviewSet,ambiguous,followUpFaces} from '@/lib/face-review'
 import {indexReport,type Appearance,type FaceBox,type Report} from '@/lib/character-lab'
 import {appearanceKey,splitSamples,visibleReport,type Decision} from '@/lib/recognition'
-import {FaceBatch} from '../face-batch'
+import {FaceBatch,BatchDialog} from '../face-batch'
 import {SampleAssignment,SampleTools} from '../face-assignment'
 
 vi.mock('@/lib/api',()=>({api:{post:vi.fn(async(_:string,{target}:{target:number})=>({url:'https://preview.invalid/'+target}))}}))
@@ -47,7 +47,8 @@ it('leaves out co-visible people, removed speakers, rejections, ignores and expl
   expect(all.get('F2:5')?.guesses).toEqual([])
   const corrected=build(report,[],{F0:'Pilot',[appearanceKey(report,'F1',4)!]:'Guide'})
   expect(corrected.has('F1:4')).toBe(false)
-  expect(corrected.get('F1:2')?.guesses[0].name).toBe('Guide')
+  expect(corrected.get('F1:2')?.guesses).toEqual([])
+  expect(corrected.get(appearanceKey(report,'F1',4)!+':4')?.anchor).toBe('Guide')
 })
 
 it('keeps two close visual guesses for individual review',()=>{
@@ -128,10 +129,12 @@ it('limits a shot to one edit and clears picks when moving to the full scene',as
   }finally{mock.mockRestore()}
 })
 
-it('suggests adjacent detections from one confirmed shot without chaining or crossing edits',()=>{
+it('requires matching face evidence for nearby positions and never chains across edits',()=>{
   const scan={...report,related:[],faces:[{at:1,group:0,box},{at:1.25,group:1,box},
     {at:1.5,group:2,box},{at:9,group:3,box},{at:1.3,group:4,box:[.65,.1,.2,.2] as FaceBox}]}
-  const faces=build(scan)
+  expect(build(scan).get('F1:1.25')?.guesses).toEqual([])
+  const faces=build({...scan,related:[{kind:'face',group:1,other:0,score:.91}]})
+  expect(faces.get('F1:1.25')?.guesses[0].why).toContain('Nearby')
   const seed=faces.get('F0:1')!
   expect(reviewSet(faces,seed,'Pilot').map(f=>f.at)).toEqual([1.25])
   expect(faces.get('F1:1.25')?.anchor).toBeUndefined()
@@ -151,4 +154,52 @@ it('excludes an appearance spanning the edit from both sides of batch review',()
   expect(crossing.row.end).toBe(3.1)
   expect(reviewSet(all,crossing,'Pilot')).toEqual([])
   expect(reviewSet(all,all.get('F0:1')!,'Pilot')).not.toContain(crossing)
+})
+
+it('explains missing outlines in a batch and directs failed saves back to the cut',async()=>{
+  const faces=build({...report,faces:[...report.faces,{at:6.75,group:1}]})
+  const confirmFaces=vi.fn(async()=>false)
+  const mock=vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:vi.fn(),strokeRect:vi.fn()} as unknown as CanvasRenderingContext2D)
+  try{
+    render(<SampleTools.Provider value={{...job,names:['Pilot'],faces,quick:vi.fn(),confirmFaces}}>
+      <FaceBatch seed={faces.get('F1:2')!} tc={String} busy={false}/>
+    </SampleTools.Provider>)
+    fireEvent.click(screen.getByText('Review 4 possible matches'))
+    const dialog=within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/1 face excluded.*outline.*Find face/)).toBeVisible()
+    const image=(await dialog.findAllByAltText('Cut preview'))[0]
+    Object.defineProperties(image,{naturalWidth:{value:480},naturalHeight:{value:270}})
+    fireEvent.load(image)
+    fireEvent.click(dialog.getByText('Select all loaded (1)'))
+    fireEvent.click(dialog.getByText('Confirm 1 as Pilot'))
+    expect(await dialog.findByRole('alert')).toHaveTextContent(/Reopen the cut/)
+    expect(dialog.getByText('Confirm 0 as Pilot')).toBeDisabled()
+  }finally{mock.mockRestore()}
+})
+
+it('does not offer unverified siblings in the next batch after one wrong assignment',()=>{
+  const key=appearanceKey(report,'F1',2)!
+  const faces=build({...report,related:[]},[],{[key]:'Guide'})
+  expect(faces.get(key+':2')?.anchor).toBe('Guide')
+  for(const at of [4,9,21])expect(faces.get('F1:'+at)?.guesses).toEqual([])
+  expect(reviewSet(faces,faces.get(key+':2')!,'Guide')).toEqual([])
+})
+
+it('offers separate unknown groups from the shot and scene without creating guesses or crossing decisions',()=>{
+  const input={...report,related:[],faces:[0.5,1.1,2.3,2.9,4,5,6,9].map((at,group)=>({at,group,box}))}
+  const id=appearanceKey(input,'F0',0.5)!
+  const history:Decision[]=[{action:'reject',id:'F5',name:'Pilot',at:1}]
+  const all=build(input,history,{[id]:'Pilot',F6:'Guide'})
+  const batch=followUpFaces(all,id,'Pilot',history)!
+  expect(batch.rows.map(r=>r.at)).toEqual([1.1,2.3,2.9,4])
+  expect(batch.rows.every(r=>!r.guesses.length)).toBe(true)
+  render(<SampleTools.Provider value={{...job,faces:all,names:['Pilot'],quick:vi.fn()}}>
+    <BatchDialog {...batch} manual tc={String} busy={false} confirm={vi.fn()}/>
+  </SampleTools.Provider>)
+  fireEvent.click(screen.getByText('Review nearby faces'))
+  expect(screen.getByText('This shot (3)')).toHaveAttribute('aria-pressed','true')
+  fireEvent.click(screen.getByText('This scene (4)'))
+  expect(screen.getAllByRole('checkbox')).toHaveLength(4)
+  expect(screen.getByText('Select visual matches (0)')).toBeVisible()
+  expect(screen.getByText('Confirm 0 as Pilot')).toBeDisabled()
 })

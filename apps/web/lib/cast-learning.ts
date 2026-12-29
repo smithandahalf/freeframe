@@ -9,7 +9,7 @@ import type {StudioConnection} from './studio-pairing'
 
 type Target=Reference & {group:number}
 type Example=Reference & {profile:string}
-type Evidence={ref:Target;name?:string;blocked:boolean;reject:string[]}
+type Evidence={ref:Target;localOnly?:boolean;name?:string;blocked:boolean;reject:string[]}
 const normalize=(name:string)=>name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
 const groupKey=(r:Pick<Target,'kind'|'group'>)=>(r.kind==='face'?'F':'V')+r.group
 const encode=(value:string)=>new TextEncoder().encode(value)
@@ -46,7 +46,10 @@ export function groupEvidence(report:Report,labels:Labels,history:Decision[]):Ev
     const clean=!!name&&ids.every(k=>normalize(labels[k]??'')===normalize(name)&&!veto.has(k)&&
       !negative.get(k)?.includes(normalize(name)))&&!reject.includes(normalize(name))
     const blocked=!ids.length||veto.has(id)||changed&&!clean
-    return {ref,blocked,name:!blocked&&clean?name:undefined,reject}
+    // One per-appearance confirmation is not independent corroboration,
+    // even if the scanner happened to give it a group of its own.
+    const localOnly=clean&&ids.length===1&&ids[0]!==id
+    return {ref,blocked,...(localOnly?{localOnly}:{}),name:!blocked&&clean?name:undefined,reject}
   })
 }
 
@@ -74,14 +77,14 @@ export async function makePlan(project:string,previous:Evidence[],current:Eviden
     if(!link.name||link.paused||exclude.has(normalize(link.name)))blocked.add(refKey(link))
     else examples.set(refKey(link),link)
   }
-  for(const {ref,blocked:skip,name,reject} of [...previous,...current]){
+  for(const {ref,blocked:skip,name,reject,localOnly} of [...previous,...current]){
     const key=refKey(ref)
     if(skip)blocked.add(key)
     if(reject.length)negatives.set(key,new Set([...negatives.get(key)??[],...reject]))
     if(!name)continue
     const existing=examples.get(key)
     if(exclude.has(normalize(name))||existing&&normalize(existing.name)!==normalize(name))blocked.add(key)
-    else if(!existing)examples.set(key,{kind:ref.kind,id:ref.id,name})
+    else if(!existing&&!localOnly)examples.set(key,{kind:ref.kind,id:ref.id,name})
   }
   for(const [key,e] of examples)if(negatives.get(key)?.has(normalize(e.name)))blocked.add(key)
   for(const key of blocked)examples.delete(key)

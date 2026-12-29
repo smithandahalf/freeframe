@@ -96,6 +96,15 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
   source?.forEach((names,id)=>names.forEach(name=>vote(id,name,'AAF · same source frames in another cut')))
   const photos=new Map(extras.portraits?.map(p=>['F'+p.group,p]))
   const refs=new Map(extras.references?.map(r=>[key(r.kind,r.group),r]))
+  const corrections=new Map<string,Set<string>>()
+  for(const row of lab.index.appearances){
+    const label=lab.labels[row.id]?.trim()
+    if(row.sourceGroup==null||!label)continue
+    const id=(row.speaking?'V':'F')+row.sourceGroup
+    const names=corrections.get(id)??new Set<string>()
+    names.add(label)
+    corrections.set(id,names)
+  }
   return groups.map(([id,rows])=>{
     const choices=votes.get(id)
     const linked=lab.labels[id]?.trim()
@@ -105,7 +114,7 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
     const name=linked||(!manual&&suggestion)||''
     const sources=choices?.get(suggestion)
     const rank=(timing.get(id)??0)+(sources?.has('Project match')?20:0)+(sources?.has('Similar sample')?12:0)
-    return {id,rows,name,suggestion,rank,manual,linked:!!linked,photo:photos.get(id),ref:refs.get(id),voice:id.startsWith('V'),
+    return {id,rows,name,suggestion,rank,manual,...(corrections.has(id)?{corrections:corrections.get(id)}:{}),linked:!!linked,photo:photos.get(id),ref:refs.get(id),voice:id.startsWith('V'),
       reason:linked?'Confirmed':conflict?'Conflicting matches · '+[...choices!.keys()].join(' / '):
         sources?[...sources].join(' · ')+(manual?' · Check carefully, this cut only':''):
         manual?'Check manually · this cut only':'Unidentified'}

@@ -33,7 +33,7 @@ test('Workspace reads the original encrypted cut and pairing without replacing e
     })
     const report = await seal(id,{schema:1, job, seconds:30, voiceEnabled:true,
       faces:[{at:1,group:0,box:[0.2,0.2,0.2,0.2]},{at:4,group:3,box:[0.1,0.1,0.3,0.3]},
-        {at:7,group:3,box:[0.3,0.3,0.2,0.2]},{at:8,group:2}],
+        {at:7,group:3,box:[0.3,0.3,0.2,0.2]},{at:8,group:2},{at:4.2,group:5,box:[0.1,0.1,0.3,0.3]}],
       voices:[{group:1,start:1,end:2},{group:4,start:20,end:21},{group:4,start:22,end:23}],
       related:[{kind:'voice',group:4,other:1,score:.9},{kind:'face',group:3,other:0,score:.96}]})
     await save('ff-character-results','cuts',{
@@ -75,6 +75,25 @@ test('Workspace reads the original encrypted cut and pairing without replacing e
   await matches.getByRole('button',{name:'Confirm selected (2)'}).click()
   const undo=page.getByRole('button',{name:/Undo match/})
   await expect(page.getByText('Confirmed 2 suggested matches',{exact:true})).toBeVisible()
+  await undo.click()
+  await expect(batch).toBeVisible()
+  await batch.click()
+  const picker=matches.getByRole('combobox',{name:/Character for face at/}).first()
+  await expect(picker).toBeEnabled()
+  await picker.selectOption({label:'ASTRID'})
+  await expect(matches.getByText(/Original suggestion · Example/)).toBeVisible()
+  await matches.getByRole('button',{name:'Confirm selected (1)'}).click()
+  await expect(page.getByText(/Appearance .* assigned to ASTRID/)).toBeVisible()
+  await expect(page.getByRole('button',{name:'Review suggestions (3)'})).toBeVisible()
+  await page.getByRole('button',{name:'Review nearby faces'}).click()
+  const nearby=page.getByRole('dialog',{name:'Is this ASTRID?'})
+  await expect(nearby.getByText('Unknown · check this face')).toBeVisible()
+  await expect(nearby.getByRole('button',{name:'Confirm 0 as ASTRID'})).toBeDisabled()
+  await nearby.getByRole('checkbox').check()
+  await nearby.getByRole('button',{name:'Confirm 1 as ASTRID'}).click()
+  await expect(page.getByText('Assigned 1 appearance to ASTRID')).toBeVisible()
+  await undo.click()
+  await expect(page.getByText(/Appearance .* assigned to ASTRID/)).toBeVisible()
   await undo.click()
   await expect(batch).toBeVisible()
   await page.getByRole('button',{name:/All voices/}).click()

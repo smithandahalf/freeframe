@@ -12,8 +12,14 @@ Open **Transcript → Characters**. Start with **Unidentified** to work through 
 Cast keeps speakers, saved names and matching candidates in view. **Include script only** also shows names found solely in Script Map or Continuity. This may include scene numbers and directions as well as silent roles. The toggle changes only the display.
 
 - When a suggestion is clear, **Confirm [name]** assigns the current appearance or voice clip. **Identify** and its dropdown are still available for a different choice. For faces, wait for the outlined image.
-- Choose **Review suggestions** from Cast. Filter by character, faces or voices. Each page holds up to eight samples. Check individual boxes, or select all loaded faces and clips that finished playing. Clear any uncertain ones before **Confirm selected**. Changing the page or filter clears the selection.
+- Choose **Review suggestions** from Cast. Filter by character, faces or voices. Each page holds up to eight samples. Check individual boxes, or select all loaded faces and clips that finished playing. Clear any uncertain ones before **Confirm selected**. Changing the page or filter clears unsaved choices.
+- To correct a suggestion, wait for the outlined face to load or play the voice clip through. Use **Character** on its card. The new name checks that sample automatically. Review the checked cards and choose **Confirm selected** before leaving the page. **Undo match** reverses the saved batch.
+- Faces without an outline are excluded. Use **All faces → Find face** to mark the correct person. If a save is blocked, reopen the cut and review the latest decisions before trying again.
 - One **Undo match** reverses the entire batch. These edits apply to individual samples in this cut. They leave the rest of each group and transcript speakers alone.
+
+After assigning one face, choose **Review nearby faces** beside **Undo match**. **This shot** collects outlined faces within the edit. Without shot timing, **Nearby** looks up to three seconds either side. **This scene** uses the mapped scene and lets you select visual matches together. Check unknowns individually in the scene. Only loaded, checked faces are saved. Use **Undo match** once to reverse the batch and again to reverse the original assignment.
+
+If another sample in the group has a different confirmed name, Review suggestions flags the conflict and leaves that sample out of Select all. Check it individually or correct the name.
 
 ## When a frame has no box
 
@@ -31,4 +37,4 @@ Choose **Review possible matches** on a face card. Use **This shot** to stay wit
 
 Check the outlined faces and select the ones you recognize. Switching views clears the selection. Only selected, loaded appearances are confirmed. The scene cast and wardrobe can help rank suggestions. A scene alone never assigns a name. Check uncertain or overlapping appearances individually.
 
-Confirming or ignoring one appearance or voice clip leaves the remaining samples available for review. They can still show suggestions from the original scan. Each needs your confirmation. Edited groups stay out of automatic matching and project training.
+Confirming or ignoring one appearance or voice clip leaves the remaining samples available for review. They can still show suggestions from the original scan. Each needs your confirmation. A shared position or a single corrected appearance cannot supply a new name for the next batch. Existing project links and independent matches can still suggest names.

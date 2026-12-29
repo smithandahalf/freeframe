@@ -62,9 +62,19 @@ it('keeps both pictures at an adaptive switch when audio ends before the video',
   hls.on(BUFFER_APPENDING, (_, d) => seen.push(d.frag.level))
   try {
     hls.trigger(BUFFER_APPENDING, append)
+    // hls.js replaces the playlist duration with measured track timing.
+    append.frag.duration += 1/300
     hls.trigger(FRAG_BUFFERED, append as unknown as import('hls.js').FragBufferedData)
     hls.trigger(BUFFER_APPENDING, upgrade)
     expect(seen).toHaveLength(1)
+    upgrade.frag.duration += .2
+    hls.trigger(BUFFER_APPENDING, upgrade)
+    expect(seen.pop()).toBe(2)
+    upgrade.frag.duration -= .2
+    upgrade.frag.sn = 2
+    hls.trigger(BUFFER_APPENDING, upgrade)
+    expect(seen.pop()).toBe(2)
+    upgrade.frag.sn = 1
     end -= 0.025
     hls.trigger(BUFFER_APPENDING, upgrade)
     expect(seen).toHaveLength(2)
