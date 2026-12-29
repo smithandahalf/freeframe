@@ -282,6 +282,29 @@ describe('ganged', () => {
     })
   }
 
+  it('drops the silent speed correction when sound switches mid-correction', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.old.lag = 80
+    w.t.play()
+    for (let i = 0; i < 200 && w.film.old.playbackRate === 1; i++) vi.advanceTimersByTime(16)
+    expect(w.film.old.playbackRate).not.toBe(1)
+    w.mute({ old: false, new: true })
+    vi.advanceTimersByTime(18)
+    expect(w.film.old.playbackRate).toBe(1)
+  })
+
+  it('restores sound before unmuting even while the leader is being trimmed', () => {
+    const w = world([same(0, 1440, 0)])
+    w.film.old.lag = 80
+    w.t.play()
+    w.mute({old:false, new:true})
+    for (let i=0;i<200 && w.film.new.playbackRate===1;i++) vi.advanceTimersByTime(16)
+    expect(w.film.new.playbackRate).not.toBe(1)
+    w.t.soundChanging()
+    expect(w.film.new.playbackRate).toBe(1)
+    expect(w.film.old.playbackRate).toBe(1)
+  })
+
   it('a heard cut is never sped up or slowed to match', () => {
     const w = world([same(0, 1440, 0)])
     w.film.new.lag = 420

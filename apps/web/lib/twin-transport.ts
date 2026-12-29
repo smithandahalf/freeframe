@@ -85,12 +85,11 @@ const RIGHT = 0.06
 /** ...and in seconds, for the quicker rates: less than this isn't chased. */
 const SLACK = 0.008
 /** The most a side's speed is changed to bring it back: silent and visibly
- *  off, silent, and heard (both cuts can't be; one can be the only one). */
+ *  off, or silent with a small correction. */
 const HARD = 0.25
 const SOFT = 0.05
 /** Under its still, where nobody sees it. */
 const HIDDEN = 0.5
-const HEARD = 0.02
 /** A player starting has got up to speed by now, ms: before that its clock
  *  says little. */
 const STEADY_MS = 120
@@ -184,6 +183,7 @@ export function makeTransport(host: TwinHost) {
   let resting: { by: Which; n: number } | null = null
   let follow: Follow = { is: 'hold' }
   let trim = 0
+  let trimOwner: Which | null = null
   /** Just put back to its own speed: left alone until then, and then looked at. */
   let calm = 0
   let turned = false
@@ -595,8 +595,30 @@ export function makeTransport(host: TwinHost) {
     return at - slow[w] > LOADING_MS
   }
 
+  // A jump or hold can discard the tracking state before the next rate
+  // correction. Restore both clocks while we still know a trim is active.
+  const endCorrection = () => {
+    if (trim) {
+      const L = cutOf(lead), F = cutOf(other(lead))
+      const rate = solo[lead].rate
+      if (L) setRate(L.video, rate)
+      if (L && F) setRate(F.video, (rate * L.fps) / F.fps)
+    }
+    trim = 0
+    trimOwner = null
+    turned = false
+    lag.old = lag.new = null
+  }
+  let switchedAt = -Infinity
+  const soundChanging = () => {
+    endCorrection()
+    switchedAt = performance.now()
+    calm = switchedAt + STEADY_MS
+  }
+
   /** Off to frame `at` of its cut, in `link`, with its last picture kept up. */
   const jump = (F: Cut, w: Which, link: Link, at: number, t: number) => {
+    endCorrection()
     cover(w)
     if (!trims() && at > lastOf(link, w)) {
       // The leader will be through it before this could be going: the still
@@ -672,6 +694,9 @@ export function makeTransport(host: TwinHost) {
     // Its end, or something else stopped it (another player, the browser).
     if (L.video.paused || L.video.ended) return pause()
     const { rate } = solo[lead]
+    // A sound change can land during a correction, even while keep()
+    // is waiting for the clocks to settle. Never inherit the silent rate.
+    if (trim && trimOwner && !host.muted(trimOwner)) soundChanging()
     if (loading(lead, L.video, at) || (F && follow.is === 'with' && loading(w, F.video, at))) {
       // One is loading: both wait, and go on together.
       return hang(L, F, at)
@@ -727,7 +752,9 @@ export function makeTransport(host: TwinHost) {
       const lLag = lag[lead], fLag = lag[w]
       // Only steer a silent follower in the middle of a matched run.
       // Edge guards, loop anchors and seek targets always use raw clocks.
-      const bias = rate === 1 && trims() && host.muted(w) && left > F.fps * 0.35 &&
+      // During rapid A/B comparisons rely on the clocks. A decoder's
+      // measured delay before a sound change is a poor predictor afterwards.
+      const bias = at - switchedAt >= 1000 && rate === 1 && trims() && host.muted(w) && left > F.fps * 0.35 &&
         lLag && fLag && Math.min(lLag.count, fLag.count) >= 5 && at - Math.min(lLag.at,fLag.at) < 120
         ? Math.max(-0.55, Math.min(0.55, fLag.frames-lLag.frames)) : 0
       keep(L, F, w, off - bias, rate, base)
@@ -872,6 +899,7 @@ export function makeTransport(host: TwinHost) {
 
   /** Nothing goes with the leader here: its last matching picture stays. */
   const hold = (F: Cut, w: Which, frame: number, spent?: Link) => {
+    endCorrection()
     F.video.pause()
     setRate(F.video, 1)
     trim = 0
@@ -931,7 +959,8 @@ export function makeTransport(host: TwinHost) {
     if (!trims()) return again(F, w, off, rate, at)
     const scale = Math.max(1, rate)
     const quiet = host.muted(w) ? w : host.muted(lead) ? lead : null
-    const mine = quiet === lead ? lead : w
+    if (!quiet) return
+    const mine = quiet
     // Which way the one trimmed moves `off` as it falls back.
     const falls = mine === lead ? -1 : 1
     if (turned) {
@@ -950,10 +979,11 @@ export function makeTransport(host: TwinHost) {
       turned = true
       return
     }
-    const most = !quiet ? HEARD : covered[w] && quiet === w ? HIDDEN : Math.abs(off) > scale ? HARD : SOFT
+    const most = covered[w] && quiet === w ? HIDDEN : Math.abs(off) > scale ? HARD : SOFT
     const by = Math.min(most, Math.max(0.01, Math.abs(over) / (F.fps * 0.3 * scale)))
     // Set once and left, unless it turns out to need a good deal more.
     if (Math.abs(trim) > by / 1.5) return
+    trimOwner = mine
     trim = Math.sign(over) * by
     if (mine === lead) setRate(L.video, rate * (1 + trim))
     else setRate(F.video, base * (1 - trim))
@@ -1127,6 +1157,7 @@ export function makeTransport(host: TwinHost) {
   const heard = (): Which => (!host.muted('new') ? 'new' : !host.muted('old') ? 'old' : 'new')
 
   return {
+    soundChanging,
     play: () => play(),
     pause,
     toggle: () => (isPlaying() ? pause() : play()),

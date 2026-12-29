@@ -3,14 +3,15 @@ import * as React from 'react'
 import {decisionLabel} from '@/lib/recognition'
 import {useSWRConfig} from 'swr'
 import {projectCast} from '@/lib/character-archive'
-import {type Collision,type ProjectCut,finishLater,syncCharacters,syncCuts} from '@/lib/project-characters'
+import type {Audition} from './cast-samples'
+import {sharedCast,choice,type Collision,type ProjectCut,finishLater,syncCharacters,syncCuts} from '@/lib/project-characters'
 import {queueEnrollment,refKey} from '@/lib/studio-library'
 import type {StudioConnection} from '@/lib/studio-pairing'
 
-type Props={owner:string;project:string;version:string;paired?:StudioConnection;seek:(time:number)=>void;tc:(n:number)=>string;busy:boolean}
+type Props={audition?:Audition;owner:string;project:string;version:string;paired?:StudioConnection;seek:(time:number)=>void;tc:(n:number)=>string;busy:boolean}
 const control='rounded border border-border px-2 py-1 hover:bg-bg-hover disabled:opacity-50'
 
-export function ProjectCharacters({owner,project,version,paired,seek,tc,busy}:Props){
+export function ProjectCharacters({audition,owner,project,version,paired,seek,tc,busy}:Props){
   const {mutate}=useSWRConfig()
   const [notice,show]=React.useState('Checking project library…')
   const [conflicts,setConflicts]=React.useState<Collision[]>([])
@@ -51,7 +52,7 @@ export function ProjectCharacters({owner,project,version,paired,seek,tc,busy}:Pr
         setPending(saved.pending)
         const refs=response.links.filter(l=>l.name&&!l.paused)
         const key=JSON.stringify([paired?.channel,owner,project,response.generation])
-        if(!paired||!response.generation)show(refs.length?'Project saved · Pair Mac Studio to sync samples':'Character library saved')
+        if(!paired||!response.generation)show(refs.length?'Project saved · Studio pairing is optional for browsing':'Character library saved')
         else{
           try{
             if(generation.current!==key||!poll.current){
@@ -81,12 +82,18 @@ export function ProjectCharacters({owner,project,version,paired,seek,tc,busy}:Pr
     function online(){schedule(0)}
     window.addEventListener('ff-cast-changed',changed)
     window.addEventListener('online',online)
+    window.addEventListener('focus',online)
     schedule(100)
-    return ()=>{live=false;if(dirty||running)finishLater(owner,project,version);window.clearTimeout(timer);window.removeEventListener('ff-cast-changed',changed);window.removeEventListener('online',online)}
+    return ()=>{live=false;if(dirty||running)finishLater(owner,project,version);window.clearTimeout(timer);window.removeEventListener('ff-cast-changed',changed);window.removeEventListener('online',online);window.removeEventListener('focus',online)}
   },[owner,project,version,paired,mutate,retry])
   async function resolve(c:Collision,useLocal:boolean){
     try{
       const current=await projectCast(owner,project)
+      const latest=current.find(r=>refKey(r)===refKey(c.local))
+      if(!latest||choice(latest)!==choice(c.local)||latest.rev!==c.local.rev){
+        recheck()
+        return
+      }
       await projectCast(owner,project,current.map(r=>refKey(r)!==refKey(c.local)?r:
         useLocal?{...c.remote,name:c.local.name,paused:c.local.paused}:c.remote))
       recheck()
@@ -94,7 +101,7 @@ export function ProjectCharacters({owner,project,version,paired,seek,tc,busy}:Pr
   }
   return <div className="max-h-40 shrink-0 overflow-auto">
     <div role="status">{conflicts.length?'Review conflicting character links':pending?'Cut sync pending':notice}
-      {(!!pending||notice.includes('pending'))&&<button className="ml-2 text-accent" onClick={recheck}>Retry</button>}</div>
+      <button className="ml-2 text-accent" disabled={busy} onClick={recheck}>{pending||notice.includes('pending')?'Retry':'Refresh project'}</button></div>
     {!!pending&&<p role="alert">{pending} cut records still local. Existing project decisions were preserved.</p>}
     {conflicts.map(c=><div className="flex flex-wrap gap-1" key={refKey(c.local)}>
       <span>Different names for one {c.local.kind}</span>
@@ -105,10 +112,7 @@ export function ProjectCharacters({owner,project,version,paired,seek,tc,busy}:Pr
       <summary className="cursor-pointer text-accent">Saved identifications for this cut</summary>
       {cuts.map((c,i)=><div key={c.analysis}>
         {cuts.length>1&&<strong>Analysis {i+1}</strong>}
-        {Object.entries(c.labels).filter(([,name])=>name).map(([id,name])=><details key={id}>
-          <summary className="cursor-pointer">{name} · {id[0]==='F'?'Face':'Voice'} {Number(id.slice(1))+1} · {c.moments[id]?.length??0} {c.moments[id]?.length===1?'sample':'samples'}</summary>
-          <SavedTimes rows={c.moments[id]??[]} tc={tc} seek={seek}/>
-        </details>)}
+        <SharedCast cut={c} tc={tc} seek={seek} audition={audition}/>
         {!!c.decisions.length&&<details><summary className="cursor-pointer">{c.decisions.length} review decisions saved</summary>
           {c.decisions.map((d,n)=><p key={n}>{d.id[0]==='F'?'Face':'Voice'} {Number(d.id.slice(1))+1} · {d.action==='omit'||d.action==='ignore'?'Ignored · '+decisionLabel(d,tc):[d.action,d.name,d.answer].join(' ')}</p>)}
         </details>}
@@ -116,8 +120,31 @@ export function ProjectCharacters({owner,project,version,paired,seek,tc,busy}:Pr
     </details>}
   </div>
 }
-function SavedTimes({rows,tc,seek}:{rows:number[][];tc:Props['tc'];seek:Props['seek']}){
+export function SharedCast({cut,tc,seek,audition}:Pick<Props,'tc'|'seek'|'audition'>&{cut:Pick<ProjectCut,'labels'|'moments'>}){
+  const [query,search]=React.useState('')
+  const [kind,filter]=React.useState('All')
+  const cast=React.useMemo(()=>sharedCast(cut),[cut])
+  const matches=cast.filter(c=>c.name.toLowerCase().includes(query.trim().toLowerCase()))
+    .map(c=>({...c,rows:c.rows.filter(r=>kind==='All'||r.voice===(kind==='Voices'))})).filter(c=>c.rows.length)
+  return <>
+    <div className="flex gap-2 py-1">
+      <input className={control+' min-w-0 flex-1 bg-bg-primary'} aria-label="Search shared cast" placeholder="Find a saved character" value={query} onChange={e=>search(e.target.value)}/>
+      <select className={control+' bg-bg-primary'} aria-label="Shared sample type" value={kind} onChange={e=>filter(e.target.value)}>
+        <option>All</option><option>Faces</option><option>Voices</option>
+      </select>
+    </div>
+    {!matches.length&&<p>No matching saved samples.</p>}
+    {matches.map(({name,rows})=><details key={name}>
+      <summary className="cursor-pointer">{name} · {rows.length} {rows.length===1?'sample':'samples'}</summary>
+      <SavedTimes key={kind} rows={rows} tc={tc} seek={seek} audition={audition}/>
+    </details>)}
+  </>
+}
+function SavedTimes({rows,tc,seek,audition}:Pick<Props,'tc'|'seek'|'audition'>&{rows:ReturnType<typeof sharedCast>[number]['rows']}){
   const [limit,more]=React.useState(10)
-  return <>{rows.slice(0,limit).map(([start],i)=><button key={i} className={control} onClick={()=>seek(start)}>{tc(start)}</button>)}
+  return <>{rows.slice(0,limit).map(({start,end,voice,id},i)=><button key={i} className={control}
+    onClick={()=>voice&&audition?audition(start,end):seek(start)}>
+    {voice&&audition?'Play voice':voice?'Voice':'Face'} {Number(id.slice(1))+1} · {tc(start)}
+  </button>)}
     {rows.length>limit&&<button onClick={()=>more(limit+20)}>Show more</button>}</>
 }

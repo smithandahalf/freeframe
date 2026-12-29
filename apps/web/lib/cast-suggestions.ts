@@ -3,7 +3,7 @@ import type {Appearance, Labels, Report} from './character-lab'
 import {ambiguous, faceKey, type ReviewFace} from './face-review'
 import {appearanceKey, clipKey, type Decision} from './recognition'
 
-export type Suggestion={disputed?:boolean;row:Appearance;name:string;correctedName?:string;why:string;at:number;token:string}
+export type Suggestion={supported?:boolean;disputed?:boolean;row:Appearance;name:string;correctedName?:string;why:string;at:number;token:string}
 export type Suggestions=Map<Appearance,Suggestion>
 
 // The displayed group is a source of evidence, never the write target.
@@ -26,8 +26,12 @@ export function castSuggestions(items:Candidate[], faces:Map<string,ReviewFace>,
       const at=face?.at??row.start
       const disputed=!!face?.disputed||!!c.corrections&&[...c.corrections].some(n=>n.toLowerCase()!==name.toLowerCase())
       const why=disputed?'Check individually · another sample in this group was assigned a different name':face?.guesses[0]?.why??c.reason
-      const token=JSON.stringify([c.id,row.start,row.end,at,row.box??row.located?.box,name,why])
-      suggestions.set(row,{row,name,at,why,token,disputed})
+      // A group vote alone cannot establish that this specific sample agrees.
+      const supported=!disputed&&c.suggestion===name&&!!c.support?.some(line=>
+        line.speaker?.trim()===name&&Math.min(line.end,row.end)-Math.max(line.start,row.start)>=
+          Math.min(.45,(row.end-row.start)/2)&&line.start<=row.end&&line.end>row.start)
+      const token=JSON.stringify([c.id,row.start,row.end,at,row.box??row.located?.box,name,why,supported])
+      suggestions.set(row,{row,name,at,why,token,disputed,...(supported?{supported}:{})})
     }
   }
   // Overlapping voices or simultaneous faces cannot both be confidently

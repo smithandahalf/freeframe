@@ -42,6 +42,8 @@ function goesWith(by: Side, f: number): { picture: number; note: string } {
 }
 
 interface Row {
+  clocks: Record<Side,number>
+  offSpeed: boolean
   at: number
   old: number
   new: number
@@ -76,10 +78,11 @@ async function open(page: Page, rate: string, gang = true) {
         const stage = document.querySelectorAll('[data-stage]')[i]
         const still = stage.querySelector<HTMLCanvasElement>('[data-still]')!
         const held = still.style.visibility === 'visible'
-        return { n: number(held ? still : stage.querySelector('video')!), held, note: stage.querySelector('[role=status]')?.textContent ?? '' }
+        const v = stage.querySelector('video')!
+        return { clock:v.currentTime, offSpeed:!v.muted && !v.paused && Math.abs(v.playbackRate-1)>.0001, n: number(held ? still : v), held, note: stage.querySelector('[role=status]')?.textContent ?? '' }
       }
       const [o, n] = [side(0), side(1)]
-      return { at: performance.now(), old: o.n, new: n.n, held: { old: o.held, new: n.held }, note: { old: o.note, new: n.note } }
+      return { clocks:{old:o.clock,new:n.clock}, offSpeed:o.offSpeed||n.offSpeed, at: performance.now(), old: o.n, new: n.n, held: { old: o.held, new: n.held }, note: { old: o.note, new: n.note } }
     }
     let on = false
     w.__rows = []
@@ -196,7 +199,17 @@ for (const { key, fps } of RATES) {
     await until(page, 'new', 545, fps)
     await page.keyboard.press(' ')
     await watch(page, false)
-    const got = judge(await rows(page), 'new', fps)
+    const samples = await rows(page)
+    const got = judge(samples, 'new', fps)
+    const gaps = samples.flatMap(r=>{
+      const f=Math.floor(r.clocks.new*fps)
+      if(r.held.old||r.held.new||f<0||f>=CUT.new.length)return []
+      const match=goesWith('new',f)
+      if(match.note)return []
+      return [Math.abs((r.clocks.old-r.clocks.new)*fps-(CUT.old.indexOf(match.picture)-f))]
+    })
+    const dropped=await page.locator('video').evaluateAll(vs=>vs.map(v=>(v as HTMLVideoElement).getVideoPlaybackQuality?.().droppedVideoFrames??null))
+    console.log('Dropped frames (old/new)',dropped,'peak matched clock gap (frames)',Math.max(0,...gaps).toFixed(2))
     console.log(`${browserName} ${key}: within a frame ${(got.near * 100).toFixed(1)}% of refreshes, a still up ${(got.held * 100).toFixed(1)}%`)
     expect(got.wrong).toEqual([])
     expect(got.near).toBeGreaterThan(0.8)
@@ -430,6 +443,7 @@ test('Gang loops keep one audible side when switching sound across a trim', asyn
   }
   await watch(page, false)
   const seen = await rows(page)
+  expect(seen.filter(r=>r.offSpeed)).toEqual([])
   const indices = seen.map(r => CUT.new.indexOf(r.new))
   const turns = seen.filter((_, i) => i > 0 && indices[i - 1] - indices[i] > 10)
   expect(turns.length).toBeGreaterThanOrEqual(2)
@@ -437,5 +451,25 @@ test('Gang loops keep one audible side when switching sound across a trim', asyn
     expect(turn.old).toBe(CUT.old[60])
     expect(turn.new).toBe(CUT.new[60])
   }
+  expect(errors).toEqual([])
+})
+
+test('Gang keeps the audible cut at speed through repeated switches and edits', async ({ page }) => {
+  const errors = await open(page, '24')
+  await watch(page, true)
+  await page.keyboard.press(' ')
+  for (let i = 0; i < 12; i++) {
+    await page.waitForTimeout(750)
+    await page.getByRole('button', { name: 'Muted', exact: true }).click()
+  }
+  await watch(page, false)
+  await page.keyboard.press(' ')
+  const samples = await rows(page)
+  expect(samples.length).toBeGreaterThan(12)
+  expect(samples.filter(r => r.offSpeed)).toEqual([])
+  const got = judge(samples, 'new')
+  console.log('Sound switches', {withinOneFrame: got.near, held: got.held})
+  expect(got.wrong).toEqual([])
+  expect(got.near).toBeGreaterThan(0.8)
   expect(errors).toEqual([])
 })

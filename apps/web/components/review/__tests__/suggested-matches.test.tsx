@@ -225,3 +225,23 @@ it('flags an original scan conflicting with a correction and excludes it from se
   expect(screen.getByText('Select loaded faces and played clips (0)')).toBeDisabled()
   expect(screen.getByRole('checkbox')).toBeEnabled()
 })
+
+it('plays a page in sequence and accepts only finished clips without selecting them',()=>{
+  const audition=vi.fn()
+  render(<SuggestedMatches suggestions={suggestions} confirm={vi.fn()} busy={false} tc={String} audition={(a,b,seq)=>{
+    audition(a,b)
+    seq?.done(a===1)
+  }}/>)
+  fireEvent.click(screen.getByText('Review suggestions (4)'))
+  fireEvent.click(screen.getByText('Play clips on page'))
+  expect(audition.mock.calls).toEqual([[1,2],[4,5]])
+  expect(screen.getByText('Select loaded faces and played clips (1)')).toBeEnabled()
+  expect(screen.getByText('Confirm selected (0)')).toBeDisabled()
+})
+
+it('requires confirmed dialogue on the actual clip before highlighting reference agreement',()=>{
+  const withSupport=items.map(c=>({...c,support:[{start:1,end:2,text:'Hi',speaker:'Guide',speaker_manual:true}]}))
+  const selected=[...castSuggestions(withSupport,faces,names,{},[]).values()].filter(e=>e.supported)
+  expect(selected.map(e=>e.at)).toEqual([1])
+  expect(selected[0].row.speaking).toBe(true)
+})

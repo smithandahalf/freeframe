@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In Workspace, search saved character samples by name and type, play shared voice clips, and refresh the project library without pairing a second Mac.
+- Review suggestions in cut order, listen through a page of voices, or focus on conflicting assignments and matches backed by confirmed dialogue.
+- Search Picture Changes across shots, timecodes, dialogue, cues, scenes and notes. Jump to the next unreviewed result and export only the filtered changes.
+
 - Workspace preview adds Review changes in Picture Changes with a per-device checklist, links to affected tools, delivery checks and filtered CSV export.
 - Open Workspace from a tool to switch views and check project uploads, transcript and Script Map status. Screenplay can jump to scenes by character and play the current scene.
 - Compare face appearances in a filmstrip. Use Check music for repeated uses and missing master or rights details.
@@ -54,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
 
 ### Fixed
+
+- Gang restores playback speed before switching sound, jumping to an edit or holding a picture. Rapid switches temporarily use the playback clocks for alignment.
+- Picture Changes asks for verification of manual VFX offsets after a cut change and flags source limits that the tracker cannot confirm. Timecode-based checks recognize fractional delivery rates paired with nominal cut rates.
 
 - In Picture Changes, Gang now shows both sides of a loop restart together when one cut takes longer to seek.
 - Character Lab lets you correct a face or voice directly in Review suggestions. After identifying one face, you can review others in the same shot or scene. It flags conflicting names, explains missing outlines and blocked saves, and keeps one corrected sample from supplying new guesses on its own.

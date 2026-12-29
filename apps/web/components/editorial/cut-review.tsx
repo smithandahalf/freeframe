@@ -6,7 +6,7 @@ import useSWR from 'swr'
 import { ArrowUpRight, Check, Download, ListChecks, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
-import { musicChecks, reviewCsv, reviewRows } from '@/lib/cut-review'
+import { musicChecks, reviewCsv, reviewSearchText, reviewRows } from '@/lib/cut-review'
 import { DIFF_KIND, type CutDiff } from '@/lib/cut-diff'
 import { timecode, type CueSheet } from '@/lib/cue-sheet'
 import { transcriptKey, type Transcript } from '@/lib/transcripts'
@@ -92,8 +92,18 @@ function ReviewBody({diff,project,selected,inspect,close}:Props&{close:()=>void}
     All:true,'Needs review':!marked.has(r.token),VFX:r.vfx.length>0,Music:!!(r.cues.length||r.oldCues.length||r.change.music.length),
     Dialogue:!!r.dialogue,ADR:!!r.adr.length,Continuity:!!r.scenes.length,Notes:!!r.notes.length,Reviewed:marked.has(r.token)
   })[f]
-  const visible=rows.filter(r=>matches(r,filter))
+  const [query,search]=React.useState('')
+  const indexText=React.useMemo(()=>rows.map(r=>reviewSearchText(r)+' '+timecode(r.change.new?.rec_in??r.change.at,to.fps)),[rows,to.fps])
+  const terms=query.trim().toLowerCase().split(/\s+/)
+  const results=query.trim()?rows.filter((_,i)=>terms.every(term=>indexText[i].includes(term))):rows
+  const visible=results.filter(r=>matches(r,filter))
   const row=visible.find(r=>r.i===index)??visible[0]
+  const remaining=visible.filter(r=>!marked.has(r.token)&&r!==row)
+  const nextOpen=remaining.find(r=>r.i>row.i)??remaining[0]
+  const list=React.useRef<HTMLDivElement>(null)
+  React.useEffect(()=>{
+    list.current?.querySelector('button[aria-pressed="true"]')?.scrollIntoView?.({block:'nearest'})
+  },[row,filter,query])
   function toggle(){
     if(!row)return
     const updated=new Set(marked)
@@ -134,13 +144,15 @@ function ReviewBody({diff,project,selected,inspect,close}:Props&{close:()=>void}
       <button type="button" disabled={!visible.length||loading} className={'ml-auto '+button} onClick={download}><Download size={14}/> Export {visible.length} changes</button>
       <button type="button" aria-label="Close review" onClick={close}><X size={18}/></button>
     </div>
-    <div className="flex flex-wrap gap-1">{filters.map(f=><button type="button" key={f} aria-pressed={filter===f}
+    <div className="flex flex-wrap gap-1">
+      <input type="search" className="rounded border border-border bg-bg-primary px-2 py-1" placeholder="Shot, dialogue, cue, note…" aria-label="Search changes" value={query} onChange={e=>search(e.target.value)}/>
+      {filters.map(f=><button type="button" key={f} aria-pressed={filter===f}
       className={'rounded-md px-2 py-1.5 '+(filter===f?'bg-accent-muted text-accent':'text-text-secondary hover:bg-bg-hover')}
-      onClick={()=>select(f)}>{f} {rows.filter(r=>matches(r,f)).length}</button>)}</div>
+      onClick={()=>select(f)}>{f} {results.filter(r=>matches(r,f)).length}</button>)}</div>
     {loading?<p role="status">Checking both cuts…</p>:!!missing.length&&<p className="text-amber-300">Unavailable · {missing.join(', ')}</p>}
     {warning&&<p role="alert">{warning}</p>}
     <div className="grid min-h-0 flex-1 grid-cols-[34%_1fr] gap-4">
-      <div className="overflow-auto rounded-lg border border-border bg-bg-primary p-1">
+      <div ref={list} className="overflow-auto rounded-lg border border-border bg-bg-primary p-1">
         {!visible.length&&<p className="p-3">No changes in this filter.</p>}
         {visible.map(r=><button key={r.token} type="button" onClick={()=>pick(r.i)} aria-pressed={row===r}
           className={'block w-full rounded-md p-2 text-left '+(r===row?'bg-accent-muted':'hover:bg-bg-hover')}>
@@ -152,6 +164,7 @@ function ReviewBody({diff,project,selected,inspect,close}:Props&{close:()=>void}
       {row&&<section key={row.i} className="min-w-0 space-y-3 overflow-auto break-words pr-2">
         <div className="flex flex-wrap gap-2">
           <button type="button" className={button+' bg-accent-muted'} onClick={()=>{close();inspect(row.i)}}>Compare in Gang</button>
+          <button type="button" disabled={!nextOpen||loading} className={button} onClick={()=>pick(nextOpen.i)}>Next unreviewed</button>
           <button type="button" disabled={loading} className={button} onClick={toggle}><Check size={14}/>{marked.has(row.token)?'Reopen':'Mark reviewed'}</button>
         </div>
         <h3 className="text-base font-semibold">{row.name}</h3>

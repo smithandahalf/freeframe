@@ -809,7 +809,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   }}
   const inGuide=!!(improving&&user&&archive&&history&&links)
   const sync=user&&workspaceEnabled()&&typeof indexedDB!=='undefined'&&
-    <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} owner={user} project={project} version={version}
+    <div hidden={mode!=='Characters'} className="shrink-0"><ProjectCharacters key={archiveId} audition={audition} owner={user} project={project} version={version}
       paired={paired} busy={busy||writing||restoring} seek={t=>seek(t,true)} tc={tc}/></div>
   const justExcluded=React.useMemo(()=>{
     if(!history||!recent.decisions||recent.cut!==reviewKey)return []
@@ -913,7 +913,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
         candidates={candidates} projectNames={projectNames} scriptNames={scriptNames} link={link}/>}
       {undoBar}
-    </>:!error&&<p>No saved analysis for this cut version here. Open the same cut and version in the app or browser where you ran the scan.</p>}
+    </>:!error&&<p>No local scan for this version. Shared samples appear under Saved identifications when available. To edit the original scan, open it on the device where you ran it.</p>}
   </div></EditSample.Provider></SampleTools.Provider>
   const count=mode==='Dialogue'||reviewing?results.length:group?turns.length:matches.length
   return <SampleTools.Provider value={sampleTools}><EditSample.Provider value={editSample}>{picker}<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-xs text-text-secondary">

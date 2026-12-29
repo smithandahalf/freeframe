@@ -68,3 +68,11 @@ it('does not accept anonymous background jobs',async()=>{
   const headers={'x-channel':'b'.repeat(64),'x-scan':'a'.repeat(64),'x-action':'library-enroll'}
   expect((await POST(new Request('https://synthetic.invalid/',{method:'POST',headers}))).status).toBe(401)
 })
+
+it('combines only named timed samples within a shared scan in cut order',async()=>{
+  const {sharedCast}=await import('../project-characters')
+  const cast=sharedCast({labels:{F1:'Guide',F2:'Guide',V1:'Guide',V2:''},
+    moments:{F1:[[4,4]],F2:[[0,0]],V1:[[1,2],[2,1]],V2:[[3,4]],F3:[[5,6]]}})
+  expect(cast).toHaveLength(1)
+  expect(cast[0].rows.map(r=>r.id)).toEqual(['F2','V1','F1'])
+})

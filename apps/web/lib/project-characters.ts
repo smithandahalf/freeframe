@@ -97,3 +97,22 @@ export function finishLater(owner:string,project:string,version:string){
   }
   timers.set(key,window.setTimeout(attempt,750))
 }
+
+// Read one analysis at a time. Group IDs are local to the scan that made them.
+export function sharedCast(cut:Pick<ProjectCut,'labels'|'moments'>){
+  type Moment={start:number;end:number;voice:boolean;id:string}
+  const cast=new Map<string,Moment[]>()
+  for(const [id,times] of Object.entries(cut.moments)){
+    const name=cut.labels[id]?.trim()
+    if(!name||!/^([FV])\d+$/.test(id))continue
+    const voice=id.startsWith('V')
+    for(const [start,end] of times){
+      if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<start||(voice&&end===start))continue
+      const rows=cast.get(name)??[]
+      rows.push({start,end,voice,id})
+      cast.set(name,rows)
+    }
+  }
+  return [...cast].map(([name,rows])=>({name,rows:rows.sort((a,b)=>a.start-b.start)}))
+    .sort((a,b)=>b.rows.length-a.rows.length||a.name.localeCompare(b.name))
+}

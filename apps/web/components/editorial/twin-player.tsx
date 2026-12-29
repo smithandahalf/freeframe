@@ -584,6 +584,7 @@ export const TwinPlayer = React.forwardRef<
   }
   // Sound from one side at a time; its own button again silences it.
   const hear = (side: 'a' | 'b') => {
+    if (ganged) transport.soundChanging()
     const on = side === 'a' ? muteA : muteB
     setMuteA(side === 'a' ? !on : true)
     setMuteB(side === 'b' ? !on : true)

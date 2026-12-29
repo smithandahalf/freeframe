@@ -28,6 +28,7 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
   // identities allowed to support a different group. Guesses never propagate.
   type Support={count:number;locked:number;weight:number;scenes:Set<number>;seconds:number}
   const counts=new Map<string,Map<string,Support>>()
+  const confirmedLines=new Map<string,TranscriptSegment[]>()
   const timing=new Map<string,number>()
   const rowsById=new Map(groups)
   lines.forEach((line,i)=>{
@@ -57,6 +58,11 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
           seconds+=Math.max(0,Math.min(s.end,rows[j].end)-Math.max(s.start,rows[j].start))
         }
         if(seconds<Math.min(.45,(s.end-s.start)*.5))continue
+      }
+      if(locked){
+        const lines=confirmedLines.get(id)??[]
+        lines.push(s)
+        confirmedLines.set(id,lines)
       }
       const tally=counts.get(id)??new Map<string,Support>()
       const t=tally.get(name)??{count:0,locked:0,weight:0,scenes:new Set<number>(),seconds:0}
@@ -114,7 +120,9 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
     const name=linked||(!manual&&suggestion)||''
     const sources=choices?.get(suggestion)
     const rank=(timing.get(id)??0)+(sources?.has('Project match')?20:0)+(sources?.has('Similar sample')?12:0)
-    return {id,rows,name,suggestion,rank,manual,...(corrections.has(id)?{corrections:corrections.get(id)}:{}),linked:!!linked,photo:photos.get(id),ref:refs.get(id),voice:id.startsWith('V'),
+    const reference=sources?.has('Project match')||sources?.has('Similar sample')
+    const support=reference&&confirmedLines.get(id)
+    return {id,rows,name,suggestion,rank,manual,...(support?{support}:{}),...(corrections.has(id)?{corrections:corrections.get(id)}:{}),linked:!!linked,photo:photos.get(id),ref:refs.get(id),voice:id.startsWith('V'),
       reason:linked?'Confirmed':conflict?'Conflicting matches · '+[...choices!.keys()].join(' / '):
         sources?[...sources].join(' · ')+(manual?' · Check carefully, this cut only':''):
         manual?'Check manually · this cut only':'Unidentified'}

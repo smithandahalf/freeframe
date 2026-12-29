@@ -35,6 +35,7 @@ export function checkShot(s: VfxShot, shots: VfxShot[], deliveries?: Delivery[],
   if (s.source?.recut) flags.push('Source recut')
   if (s.source?.speed) flags.push('Speed effect')
   if (s.source?.short) flags.push('Short source')
+  else if (s.source && !s.source.missing) flags.push('Verify source limits')
   if (/^(approved|final)$/i.test(s.status)) flags.push('Approved shot · review change')
   if (!deliveries) return [...flags, 'Delivery coverage unknown']
   const versions=deliveries.filter(d=>d.shot_id===s.shot_id)
@@ -44,11 +45,17 @@ export function checkShot(s: VfxShot, shots: VfxShot[], deliveries?: Delivery[],
   else if (versions.some(d=>['approved','final'].includes(d.status))) flags.push('Newer delivery awaiting approval')
   for(const check of latest.checks??[]) if(check.ok===false) flags.push(check.text)
   if (versions.filter(v=>v.version===latest.version).length>1) return [...flags,'Verify delivery version']
-  if (fps && (!latest.fps || Math.abs(latest.fps-fps)>0.02)) return [...flags,'Verify delivery frame rate']
+  // AAF cut rates can be nominal integers. Preserve the fractional
+  // delivery rate for source timecode while comparing frame counts here.
+  const nominal = fps && [24,30,60].includes(fps) && latest.fps && Math.abs(latest.fps-fps*1000/1001)<.001
+  if (fps && !nominal && (!latest.fps || Math.abs(latest.fps-fps)>0.02)) return [...flags,'Verify delivery frame rate']
+  if (nominal) flags.push('Check fractional rate against original cut')
   const head=latest.alignment?.head
   if (!latest.frames_exact || latest.frames==null || head==null || !latest.in_cut ||
       latest.record_in!==s.record_in || latest.record_out!==s.record_out ||
-      !['manual','timecode'].includes(latest.alignment?.how??'')) return [...flags,'Verify handles']
+      // Manual offsets have no cut revision. The API echoes current
+      // record times even if the offset came from a previous cut.
+      latest.alignment?.how!=='timecode') return [...flags,'Verify handles']
   const tail=latest.frames-head-(s.record_out-s.record_in)
   const needed=s.handles??latest.handles
   if (head<0 || tail<0) return [...flags,'Delivery does not cover cut']
@@ -91,7 +98,8 @@ export function reviewRows(diff:CutDiff, data:Evidence) {
     for(const id of change.vfx) if(!shots.some(s=>s.shot_id===id)) vfx.push(id+' · check earlier cut')
     const name=eventName(next??old)
     const key=JSON.stringify([i,change])
-    return {key,i,change,name,trim:trimText(change),before,after,dialogue,adr,scenes,notes,oldCues,cues,vfx}
+    return {key,i,change,name,trim:[old,next].some(e=>e&&(e.speed!==1||e.src_in==null||e.src_out==null))&&
+      (change.head||change.tail)?'Verify trim against source':trimText(change),before,after,dialogue,adr,scenes,notes,oldCues,cues,vfx}
   })
 }
 export type ReviewRow=ReturnType<typeof reviewRows>[number]
@@ -107,4 +115,12 @@ export function reviewCsv(rows:ReviewRow[]) {
       oldCues.map(v=>v.source_name).join(' | '),cues.map(v=>v.source_name).join(' | '),dialogue,
       adr.map(v=>v.number).join(' '),scenes.map(s=>s.number).join(' '),notes.length])]
     .map(row=>row.map(quote).join(',')).join('\r\n')
+}
+
+export function reviewSearchText(r:ReviewRow) {
+  return ['#'+(r.i+1),r.name,r.change.kind,r.change.old?.clip,r.change.new?.clip,r.trim,r.dialogue,
+    ...r.vfx,...r.change.music,...[...r.oldCues,...r.cues].map(c=>[c.cue_number,c.source_name].join(' ')),
+    ...[...(r.before??[]),...(r.after??[])].map(s=>[s.speaker,s.text].join(' ')),
+    ...r.adr.map(a=>[a.number,a.character,a.line].join(' ')),...r.scenes.map(s=>[s.number,s.heading].join(' ')),
+    ...r.notes.map(n=>n.body)].join(' ').toLowerCase()
 }
