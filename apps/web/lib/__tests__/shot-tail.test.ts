@@ -3,6 +3,7 @@ import { holdShotTail } from '../shot-tail'
 
 afterEach(() => {
   document.body.replaceChildren()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
@@ -65,4 +66,37 @@ it('protects an early stop before the first callback and never takes a late samp
   expect(late.protect()).toBe(false)
   expect(drawImage).toHaveBeenCalledOnce()
   late.stop()
+})
+
+it('does not overwrite a safe still when the high-rate decoder can already show the following shot', () => {
+  const { v, frame, drawImage } = setup()
+  vi.stubGlobal('VideoFrame', undefined)
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/537.36 Chrome/140')
+  const f = 1001/60000
+  const tail = holdShotTail(v, 2, 3, f)!
+  frame(3 - 2.5*f, 3 - 2*f)
+  expect(tail.held()).toBe(true)
+  frame(3 - 1.48*f, 3 - f)
+  expect(drawImage).toHaveBeenCalledOnce()
+  tail.stop()
+})
+
+it('checks the decoded picture instead of trusting a lagging frame callback at 59.94', () => {
+  const { v, frame, drawImage } = setup()
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/537.36 Chrome/140')
+  const f = 1001/60000
+  let pts = 3 - 2*f
+  const release = vi.fn()
+  vi.stubGlobal('VideoFrame', class {
+    timestamp = Math.round(pts * 1e6)
+    close = release
+  })
+  const tail = holdShotTail(v, 2, 3, f)!
+  frame(3 - 2.5*f, pts)
+  pts = 3
+  frame(3 - 1.48*f, 3 - f)
+  expect(drawImage).toHaveBeenCalledOnce()
+  expect(tail.held()).toBe(true)
+  expect(release).toHaveBeenCalledTimes(2)
+  tail.stop()
 })

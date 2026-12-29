@@ -19,7 +19,7 @@ const ranges = bursts && process.env.SHOT_EDGES === '1'
   : SHOTS
 const OPTICALS: [number, number, number][] = [[0, 30, 54], [1, 96, 120], [3, 160, 196]]
 
-interface Ended { high: number; stopped: number; held: number; far: number; rest: number; paused: boolean }
+interface Ended { first: number; high: number; stopped: number; held: number; far: number; rest: number; paused: boolean }
 /** From now until it has played and stopped, by the element's own clock. */
 const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, sample]) => {
   const v = document.querySelector<HTMLVideoElement>(sel as string)!
@@ -31,21 +31,22 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
     const t0 = performance.now()
     // Sample the visible layer through the pause, including the temporary
     // still. A final screenshot by itself misses a flash before the seek.
-    let high = -1, finished = false
+    let first = -1, high = -1, finished = false
     const strip = document.createElement('canvas')
     strip.width = 12
     strip.height = 1
     const ctx = strip.getContext('2d', { willReadFrequently: true })!
+    const visibleFrame = () => {
+      const still = v.parentElement?.querySelector<HTMLCanvasElement>('[data-shot-tail]')
+      ctx.drawImage(still ?? v, 0, 0, 12, 1)
+      const px = ctx.getImageData(0, 0, 12, 1).data
+      let frame = 0
+      for (let i = 0; i < 12; i++) if (px[i * 4] > 128) frame |= 1 << i
+      return frame
+    }
     const look = () => {
       if (finished) return
-      if (playing && at() > -5 && v.readyState >= 2) {
-        const still = v.parentElement?.querySelector<HTMLCanvasElement>('[data-shot-tail]')
-        ctx.drawImage(still ?? v, 0, 0, 12, 1)
-        const px = ctx.getImageData(0, 0, 12, 1).data
-        let frame = 0
-        for (let i = 0; i < 12; i++) if (px[i * 4] > 128) frame |= 1 << i
-        high = Math.max(high, frame)
-      }
+      if (playing && at() > -5 && v.readyState >= 2) high = Math.max(high, visibleFrame())
       requestAnimationFrame(look)
     }
     if (sample) requestAnimationFrame(look)
@@ -55,10 +56,15 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
         clearInterval(poll)
         v.removeEventListener('play', play); v.removeEventListener('pause', pause); v.removeEventListener('seeked', seeked)
         finished = true
-        done({ high, stopped, held: stopped < 0 && seekedAt ? seekedAt - pausedAt : 0, far, rest: Math.floor(v.currentTime * (fps as number) + 1e-3), paused: v.paused })
+        done({ first, high, stopped, held: stopped < 0 && seekedAt ? seekedAt - pausedAt : 0, far, rest: Math.floor(v.currentTime * (fps as number) + 1e-3), paused: v.paused })
       }
     }, 4)
-    const play = () => { playing = true; pausedAt = 0; seekedAt = 0; far = -999 }
+    const play = () => {
+      if (sample && v.readyState >= 2) first = visibleFrame()
+      playing = true
+      pausedAt = seekedAt = 0
+      far = -999
+    }
     const pause = () => { if (playing) { pausedAt = performance.now(); stopped = at(); far = Math.max(far, stopped) } }
     const seeked = () => { if (pausedAt) seekedAt = performance.now() }
     v.addEventListener('play', play); v.addEventListener('pause', pause); v.addEventListener('seeked', seeked)
@@ -186,6 +192,7 @@ for (const { from, tool, how } of CASES)
           expect(peaks.length, 'control tone missing').toBeGreaterThan(5)
           expect(peaks.filter(p => p > 0.25).length, 'final 20 ms marker missing').toBeGreaterThanOrEqual(3)
         }
+        if (bursts && e.first !== a) wrong.push(`${id}: first frame ${e.first}, want ${a}`)
         if (bursts && e.high !== b - 1) wrong.push(`${id}: furthest visible frame ${e.high}, want ${b - 1}`)
         const n = await picture(page)
         const later = n === b - 1 ? n : (await page.waitForTimeout(500), await picture(page))

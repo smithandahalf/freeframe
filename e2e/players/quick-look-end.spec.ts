@@ -145,7 +145,12 @@ for (const end of ['ride', 'early'] as const) {
           const bad = seen.filter((s) => s.n > 0 && (s.n < a || s.n > z)).map((s) => s.n)
           const row = `${a}-${z} play ${play + 1} [${engine}] ${h.map((x) => `${x.frame}:${x.ms}`).join(' ')} rest ${seen[seen.length - 1].n - z} worst refresh ${Math.round(worst)} ${note ? `${note.how} asked ${note.asked} took ${note.took}` : 'no note'}${bad.length ? ` OUTSIDE ${bad.join(',')}` : ''}`
           rows.push(row)
-          if (bad.length) outside.push(row)
+          // An in-range picture alone is insufficient. A replay may still
+          // show the parked last frame until its first seek is painted.
+          const first = seen.find(s => s.n > 0 && (!play || s.n !== z))?.n
+          if (bad.length || first !== a || seen[seen.length - 1].n !== z) {
+            outside.push(row + ' first ' + first + ' expected ' + a + ' through ' + z)
+          }
           // Held longer than two frames and a refresh, on a machine that was keeping up: a catch before the end.
           const before = h.find((x) => x.frame === -1)
           if (end === 'ride' && worst < 25 && f > 30 && before && before.ms > 2 * f + 17) slow.push(row)

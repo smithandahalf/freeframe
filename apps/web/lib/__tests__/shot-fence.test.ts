@@ -220,6 +220,18 @@ describe('nothing after the shot', () => {
     expect(fence.over()).toBe(false)
   })
 
+  it('recovers a sealed stream at its last real position, even after the media clock resets', async () => {
+    const { video, heard, fence, hls } = make()
+    await fence.close(8, 7.98, vi.fn())
+    film.at = 6.25
+    // recoverMediaError reads the playhead before detaching the old video.
+    expect(video.currentTime).toBe(6.25)
+    film.at = 0
+    heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
+    expect(hls.startLoad).toHaveBeenCalledWith(6.25)
+    expect(hls.startLoad).toHaveBeenCalledTimes(1)
+  })
+
   it('re-enables the section clock without re-trimming a reset to zero', async () => {
     const { video, heard, hls } = make()
     const lost = vi.fn()

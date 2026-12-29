@@ -1,3 +1,4 @@
+import { isWebKitOnly } from './hls-bandwidth'
 import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from './video-frames'
 
 // Keep a picture from inside the section on top while the audio finishes and
@@ -47,12 +48,31 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
       timer = setTimeout(stop, 600)
     }
   }
+  // At high rates Chrome can already be drawing the next shot while
+  // currentTime and the callback still describe this one. Check and draw
+  // the very same decoded frame, then keep it once we have the last one.
+  const highRate = f <= 1 / 50 && !isWebKitOnly()
+  let finalPicture = false
   const copy = () => {
+    if (finalPicture) return
+    let frame: VideoFrame | undefined
+    if (highRate && typeof VideoFrame !== 'undefined') {
+      try { frame = new VideoFrame(v) } catch { /* unavailable on some sources */ }
+    }
+    if (highRate && !frame && v.currentTime >= out - 1.75 * f) return
     if (!held) {
       canvas.width = v.videoWidth
       canvas.height = v.videoHeight
     }
-    try { g.drawImage(v, 0, 0, canvas.width, canvas.height) } catch { return stop() }
+    try {
+      if (frame) {
+        const pts = frame.timestamp / 1e6
+        if (pts < from - f / 2 || pts >= out - 0.001) return
+        finalPicture = pts >= out - f - 0.001
+      }
+      g.drawImage(frame ?? v, 0, 0, canvas.width, canvas.height)
+    } catch { return stop() }
+    finally { frame?.close() }
     if (!held) {
       v.after(canvas)
       held = true
@@ -69,7 +89,7 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
         pts >= from - f / 2 && pts < out - 0.001 && v.readyState >= 2) {
       copy()
       if (stopped) return
-      if (pts >= out - f - 0.001) return
+      if (finalPicture || (!highRate && pts >= out - f - 0.001)) return
     }
     if (t < out) handle = requestFrame(v, capture)
   }

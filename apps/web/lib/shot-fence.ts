@@ -109,7 +109,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   let source: MediaSource | null = sources.get(video) ?? null
   let turn = 0
   let generation = 0
-  let closed: { end: number; rest: number; lost: () => void } | null = null
+  let closed: { end: number; rest: number; lost: () => void; resume?: number } | null = null
   /** The film's own duration, while the stream says another. */
   let film: number | null = null
   /** The element's own way of being sought, if it had one (lib/keep-seeks). */
@@ -159,7 +159,17 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     Object.defineProperty(video, 'seeking', { configurable: true, get: () => pending !== null || (moving.get!.call(video) as boolean) })
     Object.defineProperty(video, 'currentTime', {
       configurable: true,
-      get: () => pending ?? (closed ? Math.min(now(), closed.rest) : now()),
+      get: () => {
+        if (pending !== null) return pending
+        const at = now()
+        if (!closed) return at
+        const position = Math.min(at, closed.rest)
+        // hls.js reads currentTime immediately before detaching for recovery.
+        // stopLoad() disables its normal resume, so retain that same position
+        // across the clock reset, only for this sealed stream.
+        if (!opening && !closing && position > 0) closed.resume = position
+        return position
+      },
       set: (t: number) => {
         if (closed && !opening && t < closed.end) return kept?.set ? kept.set.call(video, t) : move(t)
         pending = t
@@ -322,7 +332,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     if (source) sources.set(video, source)
     else sources.delete(video)
     source?.addEventListener('sourceopen', onOpened)
-    if (previous && source && !hls.loadingEnabled) hls.startLoad(-1)
+    if (previous && source && !hls.loadingEnabled) hls.startLoad(previous.resume ?? -1)
     notify?.()
   }
   // Opened by something else (a change of quality): the fence is down. (Told of
