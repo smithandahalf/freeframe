@@ -494,6 +494,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     }
     sealed.current?.release()
     sealed.current = sealShot(v, {
+      inline: !!stage,
       from: v.currentTime,
       to,
       rest: to - f / 2,

@@ -101,6 +101,19 @@ describe('nothing after the shot', () => {
     ])
   })
 
+  it('never trims combined WebKit audio for an audible inline shot', () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
+    const { video, heard, buffer, hls } = make()
+    heard.created.forEach(fn => fn('created', { tracks: { audiovideo: { buffer } } }))
+    const options = { from: 5, to: 8, rest: 7.98, start: vi.fn(), out: vi.fn(), inline: true }
+    expect(sealShot(video, options)).toBeNull()
+    expect(hls.stopLoad).not.toHaveBeenCalled()
+    video.muted = true
+    const silent = sealShot(video, options)
+    expect(silent).not.toBeNull()
+    silent?.release()
+  })
+
   it('finalizes a combined WebKit stream before judging its temporarily short audio range', async () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
     const { source, heard, film: f, hls, buffer, fence } = make()

@@ -395,10 +395,18 @@ export interface Sealed {
  */
 export function sealShot(
   v: HTMLVideoElement,
-  { from, to, rest, start, out, lost }: { from: number; to: number; rest: number; start: () => void; out: () => void; lost?: () => void },
+  { from, to, rest, start, out, lost, inline }: { inline?: boolean; from: number; to: number; rest: number; start: () => void; out: () => void; lost?: () => void },
 ): Sealed | null {
   const fence = shotFence(v)
   if (!fence || fence.unfit(to)) return null
+  // In WebKit, removing the tail of a combined fMP4 buffer can drop
+  // hundreds of milliseconds of AAC. endOfStream then extends the reported
+  // range to the picture end without restoring the missing sound. The inline
+  // monitor can protect the last picture while the untrimmed audio finishes.
+  if (inline && !v.muted && isWebKitOnly()) {
+    const source = sources.get(v)
+    if (source && Array.from(source.sourceBuffers).some(b => muxedBuffers.has(b))) return null
+  }
   let on = false
   let over = false
   let done = false
