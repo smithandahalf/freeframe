@@ -139,7 +139,7 @@ type Follow =
   /** `spent`: the link it has shown all of, the leader maybe not quite yet. */
   | { is: 'hold'; spent?: Link; skip?: boolean }
   /** Moving to `at` (a frame of its own cut) in `link`, under its still. */
-  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean; presented?: number; paired?: number; pairs?: number; from: number; top: number }
+  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean; prepared?: boolean; presented?: number; paired?: number; pairs?: number; from: number; top: number }
 
 interface Solo {
   dir: 0 | 1 | -1
@@ -479,7 +479,9 @@ export function makeTransport(host: TwinHost) {
     settle(lead)
     wake()
   }
+  let opening: Follow | null = null
   const waitForBoth = (at: number) => {
+    opening = null
     phase = 'start'
     since = at
     asked = 0
@@ -542,6 +544,21 @@ export function makeTransport(host: TwinHost) {
         show: () => { old(); next() },
       }
     }
+    // Prepare the silent player's audio-beat offset under its still before
+    // releasing the audible cut. Never run the leader through a cold seek.
+    const { rate } = solo[lead]
+    const prepared = opening === follow && follow.is === 'jump' && follow.link === m.link
+    if (!prepared && !restart && !trims() && m.runs && m.link && rate === 1 &&
+        host.muted(other(lead)) && !L.video.ended) {
+      const w = other(lead)
+      const target = linkStart(m.link, w) + now(L) + behind * beat0 * L.fps - linkStart(m.link, lead)
+      if (target <= lastOf(m.link, w)) {
+        jump(F, w, m.link, target, at)
+        opening = follow
+        return
+      }
+    }
+    opening = null
     const wasRestart = !!restart
     restart = null
     if (overlap) hideLeaderFor = DRAWN
@@ -549,7 +566,6 @@ export function makeTransport(host: TwinHost) {
       uncover(lead)
       if (wasRestart) uncover(other(lead))
     }
-    const { rate } = solo[lead]
     phase = 'run'
     trim = 0
     slow = { old: 0, new: 0 }
@@ -567,6 +583,13 @@ export function makeTransport(host: TwinHost) {
         onBeat = L.video.currentTime
         go(L.video)
         follows(lead)
+        if (prepared && follow.is === 'jump') {
+          follow.first = true
+          follow.prepared = true
+          left = at
+          run(at, 0)
+          return
+        }
         jump(F, w, m.link, linkStart(m.link, w) + now(L) + behind * beat0 * rate * L.fps - linkStart(m.link, lead), at)
         ;(follow as { first?: boolean }).first = true
         return
@@ -824,7 +847,7 @@ export function makeTransport(host: TwinHost) {
             j.drawn = true
             j.presented = meta.mediaTime
           }
-          if (!j.drawn || (looping() && !trims())) requestFrame(F.video, seen)
+          if (!j.drawn || ((looping() || j.prepared) && !trims())) requestFrame(F.video, seen)
         }
         requestFrame(F.video, seen)
       } else j.drawn = true
@@ -842,6 +865,28 @@ export function makeTransport(host: TwinHost) {
         learn.start = Math.min(0.6, Math.max(-0.1, learn.start - (0.7 * off) / (F.fps * rate)))
       }
     } else {
+      // For a pre-positioned start we know the seek completed before
+      // either play call. Lift the still as soon as both decoders present
+      // the same moving pair. Never calibrate from startup clocks.
+      const leadTime = drawnAt[lead]
+      if (j.prepared && j.presented != null && leadTime != null &&
+          lastOf(j.link, w) - fF > Math.max(3, F.fps * 0.1)) {
+        const a = Math.round(recAt(L, leadTime))
+        const b = Math.round(recAt(F, j.presented))
+        // A startup clock can read one audio buffer ahead of its picture.
+        const fresh = 1.5 + beat0 * L.fps
+        if (a > j.from && b >= Math.floor(j.at) && b === target(j.link, a) &&
+            Math.abs(a - fL) <= fresh && Math.abs(b - fF) <= fresh) {
+          uncover(w)
+          left = 0
+          missed = 0
+          // Cold starts can spend most of TRUE_MS waiting for the first
+          // frame. Give the moving clocks time to settle before re-seeking.
+          calm = at + runsIn()
+          follow = { is: 'with', link: j.link }
+          return
+        }
+      }
       // Both clocks running, and no longer parting: that's what it will be.
       const fixed = Math.abs(off - j.was) < 0.1
       j.was = off

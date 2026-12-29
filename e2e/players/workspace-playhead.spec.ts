@@ -1180,32 +1180,32 @@ test('Workspace opens the same cut in Screenplay from the music check list',asyn
   await expect(page.getByLabel('Jump to scene')).toBeVisible()
 })
 
-test('Cut List accepts immediate replay while refetching a trimmed segment', async ({ page }) => {
-  const prefix = process.env.WORKSPACE_PREFIX ?? ''
-  const world = makeWorld({ clip: APP + prefix + '/harness/ladder/r23976/0/playlist.m3u8' })
-  const vfx = world.vfx
-  world.vfx = (...args) => {
-    const result = vfx(...args)
-    result.import.cut_points = [0, 6, 16, 123, 174].map(frame => START + frame)
-    result.import.cut_clips = ['Before', 'Short', 'Long', 'After', 'End']
-    return result
-  }
-  await serveApi(page, world)
-  const seen = new Set<string>()
-  await page.route('**/seg_*.m4s', async route => {
-    const url = route.request().url()
-    // Delay only replacement data. Slowing the initial load hides the race.
-    if (seen.has(url)) await new Promise(resolve => setTimeout(resolve, 30))
-    seen.add(url)
-    await route.continue()
-  })
-  await page.goto(prefix + review('?version=v3'))
-  await page.locator('button[data-tab="sync"]').click()
-  const video = page.locator('[data-workspace-picture] [data-stage] video')
-  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2)
-  await page.locator('[data-cut-row="1"]').click()
-  await video.evaluate((v: HTMLVideoElement) => { v.muted = true })
-  for (const delay of [0, 3, 20]) {
+for (const delay of [0, 3, 20]) {
+  test(`Cut List accepts immediate replay after ${delay} ms while refetching a trimmed segment`, async ({ page }) => {
+    const prefix = process.env.WORKSPACE_PREFIX ?? ''
+    const world = makeWorld({ clip: APP + prefix + '/harness/ladder/r23976/0/playlist.m3u8' })
+    const vfx = world.vfx
+    world.vfx = (...args) => {
+      const result = vfx(...args)
+      result.import.cut_points = [0, 6, 16, 123, 174].map(frame => START + frame)
+      result.import.cut_clips = ['Before', 'Short', 'Long', 'After', 'End']
+      return result
+    }
+    await serveApi(page, world)
+    const seen = new Set<string>()
+    await page.route('**/seg_*.m4s', async route => {
+      const url = route.request().url()
+      // Delay only replacement data. Slowing the initial load hides the race.
+      if (seen.has(url)) await new Promise(resolve => setTimeout(resolve, 30))
+      seen.add(url)
+      await route.continue()
+    })
+    await page.goto(prefix + review('?version=v3'))
+    await page.locator('button[data-tab="sync"]').click()
+    const video = page.locator('[data-workspace-picture] [data-stage] video')
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2)
+    await page.locator('[data-cut-row="1"]').click()
+    await video.evaluate((v: HTMLVideoElement) => { v.muted = true })
     // Send the second double-click from inside the page so the browser
     // automation round trip does not consume the window under test.
     const plays = await video.evaluate((v: HTMLVideoElement, ms) => new Promise<number[]>((resolve) => {
@@ -1230,5 +1230,5 @@ test('Cut List accepts immediate replay while refetching a trimmed segment', asy
     for (const start of plays) expect(Math.floor(start * FPS)).toBe(6)
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && !v.seeking
       ? Math.floor(v.currentTime * 24000 / 1001) : -1)).toBe(15)
-  }
-})
+  })
+}

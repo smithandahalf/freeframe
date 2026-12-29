@@ -626,6 +626,32 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
   }
   const IDENTICAL = [same(0, 1440, 0)]
 
+  it('waits for the opening seek, then starts both WebKit players in the same refresh', () => {
+    const w = safari(IDENTICAL)
+    w.film.old.hop = 480
+    w.t.play()
+    ms(320)
+    expect(w.film.new.plays).toBe(0)
+    expect(w.film.old.plays).toBe(0)
+    for (let i = 0; i < 40 && !w.film.new.plays; i++) ms(16)
+    expect(w.film.new.plays).toBe(1)
+    expect(w.film.old.plays).toBe(1)
+    expect(w.watch(1800).wrong).toEqual([])
+    expect(w.covered.old).toBeNull()
+  })
+
+  it('cancels a prepared WebKit start on Pause and restores the exact pair', () => {
+    const w = safari(IDENTICAL)
+    w.film.old.hop = 480
+    w.t.play()
+    ms(160)
+    w.t.pause()
+    ms(1400)
+    expect(w.film.new.plays + w.film.old.plays).toBe(0)
+    expect(w.frame('old')).toBe(w.frame('new'))
+    expect(w.covered.old).toBeNull()
+  })
+
   it('seeks that take unevenly long: still right the first time it starts', () => {
     for (const uneven of [40, 90, 140]) {
       beats.clear()
