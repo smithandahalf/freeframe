@@ -3,7 +3,7 @@ import type {Candidate} from './cast-evidence'
 import type {Lab} from './character-session'
 import type {CastLink} from './character-archive'
 import type {Appearance} from './character-lab'
-import type {Decision} from './recognition'
+import {reviewEvidence,type Decision} from './recognition'
 import type {Shot} from './scene-identity'
 import type {TranscriptSegment} from './transcripts'
 
@@ -41,7 +41,8 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
     similar.set(id,list)
   }
   const anchors=new Map(faces.filter(c=>c.linked&&!blocked.has(c.id)).map(c=>[c.id,c.name]))
-  const {extras,lines}=lab.index
+  const {lines}=lab.index
+  const extras=reviewEvidence(lab,history)
   for(const m of extras.matches??[])if(m.kind==='face')add('F'+m.group,known.get(m.reference),m.score)
   for(const m of extras.related??[])if(m.kind==='face'){
     add('F'+m.group,anchors.get('F'+m.other),m.score)

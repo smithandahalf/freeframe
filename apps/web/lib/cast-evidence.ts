@@ -1,6 +1,6 @@
 import {recordClock,recordFrameAt,type SourceBase} from './record-clock'
 import type {Picture} from './scene-identity'
-import type {Decision} from './recognition'
+import {reviewEvidence,type Decision} from './recognition'
 import type { Lab } from './character-session'
 import type { CastLink } from './character-archive'
 import type { TranscriptSegment } from './transcripts'
@@ -13,7 +13,7 @@ export function samples<T extends {start:number;end:number}>(rows:T[]) {
 }
 
 export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:TranscriptSegment[],links:CastLink[],
-  scenes:{start:number;end:number;characters:string[]}[]=[],source?:Map<string,Set<string>>) {
+  scenes:{start:number;end:number;characters:string[]}[]=[],source?:Map<string,Set<string>>,history:Decision[]=[]) {
   const {lines,extras={}}=lab.index
   const votes=new Map<string,Map<string,Set<string>>>()
   function vote(id:string,name:string|undefined,why:string){
@@ -82,11 +82,12 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
     timing.set(id,best.weight+best.scenes.size+listed+Math.min(5,best.seconds/5))
   }
   const key=(kind:string,g:number)=>(kind==='face'?'F':'V')+g
-  const known=new Map(links.map(l=>[l.kind+l.id,l.name]))
+  const hints=reviewEvidence(lab,history)
+  const known=new Map(links.filter(l=>!l.paused).map(l=>[l.kind+l.id,l.name]))
   const threshold=(kind:string)=>kind==='face' ? .94 : .45
-  for(const ref of extras.references??[])vote(key(ref.kind,ref.group),known.get(ref.kind+ref.id),'Project match')
-  for(const m of extras.matches??[])if(m.score>=threshold(m.kind))vote(key(m.kind,m.group),known.get(m.kind+m.reference),'Project match')
-  for(const m of extras.related??[]){
+  for(const ref of hints.references??[])vote(key(ref.kind,ref.group),known.get(ref.kind+ref.id),'Project match')
+  for(const m of hints.matches??[])if(m.score>=threshold(m.kind))vote(key(m.kind,m.group),known.get(m.kind+m.reference),'Project match')
+  for(const m of hints.related??[]){
     if(m.score<threshold(m.kind))continue
     const a=key(m.kind,m.group),b=key(m.kind,m.other)
     vote(a,lab.labels[b],'Similar sample')
@@ -98,7 +99,7 @@ export function castEvidence(lab:Lab,groups:[string,Appearance[]][],segments:Tra
   return groups.map(([id,rows])=>{
     const choices=votes.get(id)
     const linked=lab.labels[id]?.trim()
-    const manual=!!extras.references&&!refs.has(id)
+    const manual=hints.edited.has(id)||!!extras.references&&!refs.has(id)
     const conflict=(choices?.size??0)>1
     const suggestion=(!linked&&!conflict&&choices?.keys().next().value)||''
     const name=linked||(!manual&&suggestion)||''

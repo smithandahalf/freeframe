@@ -229,7 +229,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const {data:prior}=useSWR(canMatch&&ranges.size?['cast-sources',user,project,version]:null,
     ()=>previousSources(user!,project,version),{revalidateOnFocus:false})
   const source=React.useMemo(()=>sourceHints(ranges,prior??[],activeLinks??[]),[ranges,prior,activeLinks])
-  const rawCandidates=React.useMemo(()=>lab&&mode!=='Screenplay'?castEvidence(lab,groups,segments,activeLinks??[],scenes,source):[],[lab,mode,groups,segments,activeLinks,scenes,source])
+  const rawCandidates=React.useMemo(()=>lab&&mode!=='Screenplay'?castEvidence(lab,groups,segments,activeLinks??[],scenes,source,history):[],[lab,mode,groups,segments,activeLinks,scenes,source,history])
   React.useEffect(()=>{
     if(!canMatch||!archive||!allLinks||!lab)return
     const known=new Map(allLinks.filter(l=>l.kind==='face').map(l=>[l.id,l.name]))

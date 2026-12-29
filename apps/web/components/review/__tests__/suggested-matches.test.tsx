@@ -124,3 +124,43 @@ it('respects case-insensitive rejections and withholds overlapping guesses withi
   const overlapping=items.map(c=>c.voice?{...c,rows:[voice.row,{...other.row,start:1.9}]}:c)
   expect([...castSuggestions(overlapping,faces,names,{},[]).values()].map(s=>s.name)).toEqual(['Pilot','Pilot'])
 })
+
+it('keeps unselected face and voice suggestions after a split without restoring training references',()=>{
+  const scan:Report={...report,
+    faces:[...report.faces,{at:8,group:0}],
+    voices:[...report.voices,{start:8,end:9,group:0}],
+    related:[{kind:'face',group:1,other:0,score:.97},{kind:'voice',group:0,other:2,score:.9}],
+    references:[{kind:'face',group:1,id:'f'},{kind:'voice',group:2,id:'v'}]}
+  const labels={F0:'Pilot',V0:'Guide',...suggestionChanges(scan,{},suggestions,[first,voice])}
+  const split=splitSamples(scan,labels)
+  const view={...lab,report:scan,labels,index:indexReport(split)}
+  const groups=['F0','F1','V0','V2'].map(id=>[id,view.index.appearances.filter(r=>r.id===id)] as [string,typeof index.appearances])
+  const candidates=castEvidence(view,groups,[],[])
+  const remaining=castSuggestions(candidates,faceReview(candidates,view,names,[],[],[],[],[],[]),names,labels,[])
+  expect([...remaining.values()].map(s=>[s.row.start,s.name])).toEqual([[3,'Pilot'],[4,'Guide']])
+  expect(view.index.extras.related).toEqual([])
+  expect(view.index.extras.references).toEqual([])
+  for(const c of candidates.filter(c=>!c.linked)){
+    expect(c.name).toBe('')
+    expect(c.ref).toBeUndefined()
+    expect(c.manual).toBe(true)
+  }
+})
+
+it('keeps project hints after individual ignores and respects paused links and rejections',()=>{
+  const scan:Report={...report,matches:[{kind:'voice',group:2,reference:'v',score:.8},
+    {kind:'face',group:1,reference:'f',score:.9}]}
+  const history=[ignoreDecision('F1','',first.row),ignoreDecision('V2','',voice.row)]
+  const view={...lab,report:scan,index:indexReport(visibleReport(scan,history))}
+  function list(paused:boolean){
+    const links=[{kind:'voice' as const,id:'v',name:'Guide',paused},{kind:'face' as const,id:'f',name:'Pilot',paused}]
+    const candidates=castEvidence(view,items.map(c=>[c.id,view.index.appearances.filter(r=>r.id===c.id)]),[],links,[],undefined,history)
+    const rows=faceReview(candidates,view,names,links,history,[],[],[],[])
+    return castSuggestions(candidates,rows,names,{},history)
+  }
+  expect([...list(false).values()].map(s=>s.at)).toEqual([3,4])
+  expect(view.index.extras.matches).toEqual([])
+  expect(list(true).size).toBe(0)
+  history.push({id:'V2',action:'reject',at:1,name:'GUIDE'},{id:'F1',action:'reject',at:1,name:'Pilot'})
+  expect(list(false).size).toBe(0)
+})

@@ -1,4 +1,5 @@
 import { indexReport, type Report, type Labels } from './character-lab'
+import type { Lab } from './character-session'
 import type { Candidate } from './cast-evidence'
 import type { CastLink } from './character-archive'
 
@@ -151,18 +152,23 @@ export function clipKey(report:Report,clip:Report['voices'][number]){
   if(index>=0&&Number.isSafeInteger(group))return 'V'+group
 }
 
+function originalGroup(report:Report,id:string){
+  const voice=id.startsWith('V')
+  const index=Number(id.slice(1))-(voice?firstVoice(report):firstLocal(report))
+  const row=voice?report.voices[index]:report.faces[index]
+  return row?id[0]+row.group:undefined
+}
+
 // Undoing a split removes its temporary ID. Preserve any later sample
 // dismissal against the original scanner group and the same scan interval.
 export function restoreOmissions(report:Report,before:Labels,after:Labels,rows:Decision[]){
   let changed=false
   const next=rows.map(d=>{
     if(d.action!=='omit'||!d.sample||!Object.hasOwn(before,d.id)||Object.hasOwn(after,d.id))return d
-    const voice=d.id.startsWith('V')
-    const index=Number(d.id.slice(1))-(voice?firstVoice(report):firstLocal(report))
-    const original=voice?report.voices[index]:report.faces[index]
-    if(!original)return d
+    const id=originalGroup(report,d.id)
+    if(!id)return d
     changed=true
-    return {...d,id:(voice?'V':'F')+original.group}
+    return {...d,id}
   })
   return changed?next:rows
 }
@@ -171,6 +177,32 @@ export function localSamples(report:Report,labels:Labels){
   const voice=firstVoice(report)
   const face=firstLocal(report)
   return Object.keys(labels).filter(k=>Number(k.slice(1))>=(k.startsWith('V')?voice:face))
+}
+
+// Retain original similarity scores for the remaining samples in a
+// partially edited group. The filtered index stays authoritative for all
+// links, automatic identification, enrolment and cross-cut learning.
+export function reviewEvidence(lab:Lab,history:Decision[]){
+  const {report,labels,index:{extras}}=lab
+  const edited=new Set(history.filter(d=>d.action==='omit'&&d.sample).map(d=>d.id))
+  if(!report)return {...extras,edited}
+  for(const id of localSamples(report,labels)){
+    const group=originalGroup(report,id)
+    if(group)edited.add(group)
+  }
+  if(!edited.size)return {...extras,edited}
+  const blocked=new Set(history.filter(d=>['mixed','ignore','later'].includes(d.action)).map(d=>d.id))
+  const target=(id:string)=>edited.has(id)&&!Object.hasOwn(labels,id)&&!blocked.has(id)
+  const key=(kind:string,n:number)=>(kind==='face'?'F':'V')+n
+  const related=[...extras.related??[]]
+  for(const r of report.related??[]){
+    const a=key(r.kind,r.group),b=key(r.kind,r.other)
+    if(blocked.has(a)||blocked.has(b))continue
+    if((target(a)&&!edited.has(b)&&labels[b])||(target(b)&&!edited.has(a)&&labels[a]))related.push(r)
+  }
+  const matches=[...extras.matches??[],...(report.matches??[]).filter(m=>target(key(m.kind,m.group)))]
+  const references=[...extras.references??[],...(report.references??[]).filter(r=>target(key(r.kind,r.group)))]
+  return {edited,related,matches,references}
 }
 
 export function splitSamples(report:Report,labels:Labels):Report{
