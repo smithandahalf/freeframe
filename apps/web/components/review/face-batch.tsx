@@ -14,7 +14,7 @@ export function FaceBatch({seed,tc,busy}:{seed:ReviewFace;tc:(n:number)=>string;
   const all=tools?.faces
   const rows=React.useMemo(()=>all?reviewSet(all,seed,name):[],[all,seed,name])
   if(rows.length<(seed.anchor?1:2)||!tools?.confirmFaces)return null
-  const scope=JSON.stringify([tools.asset,tools.version,name,rows.map(r=>[r.key,r.at,r.row.box??r.row.located?.box])])
+  const scope=JSON.stringify([tools.asset,tools.version,name,seed.key,seed.shot?.a,seed.shot?.b,seed.scene?.start,seed.scene?.end,rows.map(r=>[r.key,r.at,r.row.start,r.row.end,r.shot?.a,r.shot?.b,r.scene?.start,r.scene?.end,r.row.box??r.row.located?.box])])
   return <BatchDialog key={scope} {...{rows,seed,name,tc,busy}} confirm={tools.confirmFaces}/>
 }
 
@@ -22,30 +22,51 @@ function BatchDialog({rows,seed,name,tc,busy,confirm}:{
   rows:ReviewFace[];seed:ReviewFace;name:string;tc:(n:number)=>string;busy:boolean
   confirm:(rows:ReviewFace[],name:string)=>Promise<boolean>
 }){
+  const photo=React.useContext(SampleTools)?.portraits?.get(name)
   const [open,setOpen]=React.useState(false)
   const [ready,setReady]=React.useState(new Set<string>())
   const [picked,pick]=React.useState(new Set<string>())
   const [error,fail]=React.useState(false)
-  const chosen=rows.filter(r=>picked.has(r.key)&&ready.has(r.key))
+  // A source clip can occur in several different edits. Use the actual
+  // timeline intervals, never its filename or the printed scene number.
+  const groups=[
+    {label:'This shot',items:rows.filter(r=>seed.shot&&r.shot===seed.shot)},
+    {label:'This scene',items:rows.filter(r=>seed.scene&&r.scene===seed.scene)},
+    {label:'All matches',items:rows},
+  ].filter(g=>g.items.length>=(seed.anchor?1:2))
+  const [scope,setScope]=React.useState(0)
+  const visible=(groups[scope]??groups[0]).items
+  const loaded=visible.filter(r=>ready.has(r.key))
+  const chosen=loaded.filter(r=>picked.has(r.key))
   return <Dialog.Root open={open} onOpenChange={value=>{
     if(busy)return
-    setOpen(value);setReady(new Set());pick(new Set());fail(false)
+    setScope(0);setOpen(value);setReady(new Set());pick(new Set());fail(false)
   }}>
     <Dialog.Trigger disabled={busy} className={button+' text-accent'}>Review {rows.length} possible {rows.length===1?'match':'matches'}</Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[115] bg-black/60"/>
       <Dialog.Content className="fixed left-1/2 top-1/2 z-[116] flex max-h-[88vh] w-[min(56rem,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl border border-border bg-bg-secondary p-4 text-sm text-text-primary">
-        <Dialog.Title className="text-lg font-semibold">Is this {name}?</Dialog.Title>
+        <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
+          {/* eslint-disable-next-line @next/next/no-img-element -- locally saved cast photo */}
+          {photo&&<img src={'data:image/jpeg;base64,'+photo} alt="" className="size-10 rounded object-cover"/>}
+          Is this {name}?
+        </Dialog.Title>
         <Dialog.Description className="text-text-secondary">Check each outlined face. Only selected appearances in this cut will change.</Dialog.Description>
-        <div className="grid min-h-0 grid-cols-1 gap-3 overflow-auto sm:grid-cols-2">
-          {rows.map(r=><div key={r.key} className={'rounded-lg border p-2 text-xs '+(picked.has(r.key)?'border-teal-400 bg-teal-400/10':'border-border')}>
+        {groups.length>1&&<div role="group" aria-label="Review range" className="flex flex-wrap gap-2">
+          {groups.map((g,i)=><button type="button" key={g.label} className={button+' aria-pressed:bg-accent-muted'}
+            aria-pressed={i===scope} disabled={busy} onClick={()=>{
+              if(i!==scope){setScope(i);pick(new Set());setReady(new Set());fail(false)}
+            }}>{g.label} ({g.items.length})</button>)}
+        </div>}
+        <div key={scope} className="grid min-h-0 grid-cols-1 gap-3 overflow-auto sm:grid-cols-2">
+          {visible.map(r=><div key={r.key} className={'rounded-lg border p-2 text-xs '+(picked.has(r.key)?'border-teal-400 bg-teal-400/10':'border-border')}>
             <label className="mb-2 flex items-center gap-2">
               <input type="checkbox" disabled={busy||!ready.has(r.key)} checked={picked.has(r.key)} onChange={()=>pick(old=>{
                 const next=new Set(old)
                 if(next.has(r.key))next.delete(r.key);else next.add(r.key)
                 return next
               })}/>
-              {tc(r.at)} · {r.key===seed.key?'Current appearance':r.clip&&seed.clip===r.clip?'Same source clip':'Same scene'}
+              {tc(r.at)} · {r.key===seed.key?'Current appearance':seed.shot&&r.shot===seed.shot?'Same shot':seed.scene&&r.scene===seed.scene?'Same scene':'Same source clip'}
             </label>
             <FramePreview at={r.at} box={r.row.box??r.row.located?.box} onReady={()=>setReady(old=>new Set(old).add(r.key))}/>
             <p className="text-text-secondary">{r.guesses[0].why}</p>
@@ -53,7 +74,7 @@ function BatchDialog({rows,seed,name,tc,busy,confirm}:{
         </div>
         {error&&<p role="alert">Could not save this selection. Close and review the matches again.</p>}
         <div className="flex flex-wrap gap-2">
-          <button disabled={busy} className={button} onClick={()=>pick(new Set(ready))}>Select all loaded ({ready.size})</button>
+          <button disabled={busy} className={button} onClick={()=>pick(new Set(loaded.map(r=>r.key)))}>Select all loaded ({loaded.length})</button>
           <button disabled={busy} className={button} onClick={()=>pick(new Set())}>Clear</button>
           <Dialog.Close disabled={busy} className={'ml-auto '+button}>Cancel</Dialog.Close>
           <button className={button+' bg-accent-muted'} disabled={!chosen.length||busy} onClick={async()=>{

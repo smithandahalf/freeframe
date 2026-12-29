@@ -24,3 +24,9 @@ Open **Analysis tools** if you want to fill gaps. Start with **Find all unmarked
 **Recover missing positions** is optional. It uses a temporary download on the paired Studio to check gaps against existing positions. It keeps earlier boxes and corrections. A new pass may add no boxes. The latest completed pass shows the date and number of detections checked and boxes added. One appearance can span multiple detections. Older scans may lack this history.
 
 Neither search assigns names. You can keep reviewing the existing analysis without running either search.
+
+### Review related appearances
+
+Choose **Review possible matches** on a face card. Use **This shot** to stay within the current edit or **This scene** to check other angles. **All matches** can include another use of the same source clip. Available choices depend on the matches found.
+
+Check the outlined faces and select the ones you recognize. Switching views clears the selection. Only selected, loaded appearances are confirmed. The scene cast and wardrobe can help rank suggestions. A scene alone never assigns a name. Check uncertain or overlapping appearances individually.

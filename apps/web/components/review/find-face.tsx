@@ -3,7 +3,7 @@
 import * as React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import type {FaceBox} from '@/lib/character-lab'
-import type {ReviewFace} from '@/lib/face-review'
+import {ambiguous,type ReviewFace} from '@/lib/face-review'
 import {choicesFor,detectionIndex,findFaces,manualBox,markPosition,still,type Choice,type Finder} from '@/lib/find-face'
 import {EditSample,SampleTools} from './face-assignment'
 import {SamplePlayer,sampleTarget} from './sample-media'
@@ -50,8 +50,8 @@ export function FaceLocator({entry,finder,at,tc,busy}:{entry:ReviewFace;finder:F
   </>
 }
 
-export function FaceWindow({navigation,entry,finder,at,tc,save,error,locked,search,canIdentify,close}:{
-  navigation?:React.ReactNode;entry:ReviewFace;finder:Finder;at:number;tc:(at:number)=>string;locked:boolean;search:boolean;canIdentify:boolean
+export function FaceWindow({queue,navigation,entry,finder,at,tc,save,error,locked,search,canIdentify,close}:{
+  queue?:string;navigation?:React.ReactNode;entry:ReviewFace;finder:Finder;at:number;tc:(at:number)=>string;locked:boolean;search:boolean;canIdentify:boolean
   save:(box:FaceBox,identify:boolean)=>Promise<void>;error:string;close:()=>void
 }){
   const tools=React.useContext(SampleTools)!
@@ -63,6 +63,10 @@ export function FaceWindow({navigation,entry,finder,at,tc,save,error,locked,sear
   const drag=React.useRef<number[]|null>(null)
   const imageRef=React.useRef<HTMLImageElement>(null)
   const {connection,report}=finder
+  const guess=!entry.anchor&&!ambiguous(entry.guesses)?entry.guesses[0]?.name:undefined
+  const {photo}=entry
+  const target=entry.anchor?'Find '+entry.anchor:photo?'Find the face in this reference':guess?'Possible match · '+guess:'No name or reference available'
+  const noTarget=!entry.anchor&&!photo&&!guess
   const cached=finder.state?.patch?.searched?.[detectionIndex(report,entry.row,at)]
   const rank=React.useEffectEvent((detections:Parameters<typeof choicesFor>[0])=>
     choicesFor(detections,finder.links,tools.faces!,entry,finder.wardrobe,tools.names))
@@ -76,7 +80,7 @@ export function FaceWindow({navigation,entry,finder,at,tc,save,error,locked,sear
       setImage('data:image/jpeg;base64,'+selected.jpeg)
       if(search&&cached){
         setChoices(rank(cached))
-        status(cached.length?'Choose a numbered face or mark your own.':'No faces found. You can mark one manually.')
+        status(cached.length?'':'No faces found. You can mark one manually.')
         return
       }
       if(!search||!connection){status('');return}
@@ -84,7 +88,7 @@ export function FaceWindow({navigation,entry,finder,at,tc,save,error,locked,sear
       const found=await findFaces(report,connection,selected,fps,refs(),signal)
       signal.throwIfAborted()
       setChoices(rank(found))
-      status(found.length?'Choose a numbered face or mark your own.':'No faces found. You can mark one manually.')
+      status(found.length?'':'No faces found. You can mark one manually.')
     }
     void run().catch(e=>{
       if(!signal.aborted)status(e instanceof Error&&e.message.startsWith('Mac Studio is busy')?e.message:'Could not complete the request. Check the preview connection or mark the loaded frame manually.')
@@ -107,8 +111,21 @@ export function FaceWindow({navigation,entry,finder,at,tc,save,error,locked,sear
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[120] bg-black/60"/>
       <Dialog.Content className="fixed left-1/2 top-1/2 z-[121] max-h-[92vh] w-[min(46rem,94vw)] -translate-x-1/2 -translate-y-1/2 space-y-3 overflow-auto rounded-xl border border-border bg-bg-secondary p-4 text-sm text-text-primary shadow-xl">
-        <Dialog.Title className="font-semibold">{search?'Find face':'Mark face'} · {tc(at)}</Dialog.Title>
-        <Dialog.Description className="text-text-secondary">Click the face or drag a box around it. Saving marks only this appearance and keeps existing names.</Dialog.Description>
+        <Dialog.Title className="font-semibold">{queue??(search?'Find face':'Mark face')} · {tc(at)}</Dialog.Title>
+        <div className="flex items-center gap-3">
+          {photo&&<>
+            {/* eslint-disable-next-line @next/next/no-img-element -- local scan reference */}
+            <img className="size-16 shrink-0 rounded object-cover" alt="Group reference" src={'data:image/jpeg;base64,'+photo.jpeg}/>
+          </>}
+          <div>
+            <p className="text-base font-semibold">{target}</p>
+            {photo&&<p className="text-xs text-text-secondary">Group reference · {tc(photo.at)}{guess?' · Possible match · '+guess:''}</p>}
+            <Dialog.Description className="text-text-secondary">
+              {noTarget&&queue?'We can’t tell which face belongs to this scan result. '+(navigation?'Skip it if you’re unsure.':'Cancel to leave it unresolved.'):
+                'Click the matching face or draw a box around it.'} Saving only sets the position in this appearance. Names stay unchanged.
+            </Dialog.Description>
+          </div>
+        </div>
         {image&&<div className="relative cursor-crosshair touch-none select-none"
           onPointerDown={e=>{
             if(e.button!==0||!imageRef.current?.naturalWidth)return
@@ -121,6 +138,7 @@ export function FaceWindow({navigation,entry,finder,at,tc,save,error,locked,sear
           </span>)}
           {box&&<span style={rect(box)} className="pointer-events-none absolute border-[3px] border-teal-300"/>}
         </div>}
+        {choices.length>1&&<p className="text-text-secondary">The numbers label faces in this frame. Tracking across frames doesn’t identify the person.</p>}
         {message&&<p role="status">{message}</p>}
         {choices.map((c,i)=><button type="button" className={button+' mr-2 aria-pressed:bg-accent-muted'} key={i}
           aria-pressed={box===c.box} onClick={()=>select(c.box)}>{c.likely?'Likely · ':''}Face {i+1}{c.reason?' · '+c.reason:''}</button>)}

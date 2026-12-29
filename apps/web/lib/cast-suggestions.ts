@@ -14,7 +14,7 @@ export function castSuggestions(items:Candidate[], faces:Map<string,ReviewFace>,
   const allowed=new Set(names)
   const protectedIds=new Set(history.filter(d=>!['audit','omit','reject'].includes(d.action)).map(d=>d.id))
   const omitted=new Set(history.filter(d=>d.action==='omit'&&d.sample).map(d=>d.id+':'+d.sample!.join(':')))
-  const rejected=new Set(history.filter(d=>d.action==='reject').map(d=>d.id+':'+d.name))
+  const rejected=new Set(history.filter(d=>d.action==='reject').map(d=>d.id+':'+d.name.toLowerCase()))
   for(const c of items){
     if(c.linked||c.carried||protectedIds.has(c.id)||Object.hasOwn(labels,c.id))continue
     for(const row of c.rows){
@@ -22,24 +22,25 @@ export function castSuggestions(items:Candidate[], faces:Map<string,ReviewFace>,
       const face=c.voice?undefined:faces.get(faceKey(c.id,row.start))
       if(c.voice?!row.clip:!face?.eligible||face.row!==row||ambiguous(face.guesses)||c.automatic)continue
       const name=c.voice?c.suggestion:face?.guesses[0]?.name
-      if(!name||!allowed.has(name)||rejected.has(c.id+':'+name))continue
+      if(!name||!allowed.has(name)||rejected.has(c.id+':'+name.toLowerCase()))continue
       const at=face?.at??row.start
       const why=face?.guesses[0]?.why??c.reason
       const token=JSON.stringify([c.id,row.start,row.end,at,row.box??row.located?.box,name,why])
       suggestions.set(row,{row,name,at,why,token})
     }
   }
-  // Two different boxes visible at once cannot both be confidently
+  // Overlapping voices or simultaneous faces cannot both be confidently
   // assigned to the same person. Leave them for manual identification.
-  const ordered=[...suggestions.values()].filter(e=>!e.row.speaking).sort((a,b)=>a.row.start-b.row.start)
+  const ordered=[...suggestions.values()].sort((a,b)=>a.row.start-b.row.start)
   const last=new Map<string,Appearance>()
   for(const {row,name} of ordered){
-    const previous=last.get(name)
-    if(previous&&previous.end>=row.start){
+    const key=(row.speaking?'voice:':'face:')+name.toLowerCase()
+    const previous=last.get(key)
+    if(previous&&(row.speaking?previous.end>row.start:previous.end>=row.start)){
       suggestions.delete(previous)
       suggestions.delete(row)
     }
-    if(!previous||previous.end<row.end)last.set(name,row)
+    if(!previous||previous.end<row.end)last.set(key,row)
   }
   return suggestions
 }

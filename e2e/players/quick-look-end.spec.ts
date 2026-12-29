@@ -110,7 +110,7 @@ async function open(page: Page, key: Key, a: number, z: number, store: Record<st
     for (const [k, v] of Object.entries({ 'ff:vfx-preview-muted': '1', ...s })) localStorage.setItem(k, v)
   }, store)
   asked = []
-  await page.goto(`http://localhost:${port}/harness/playback?rate=${key}&look=${a}-${z}`)
+  await page.goto(`http://localhost:${port}${process.env.WORKSPACE_PREFIX ?? ''}/harness/playback?rate=${key}&look=${a}-${z}`)
 }
 
 const replay = async (page: Page) => {

@@ -87,7 +87,7 @@ export function FindRemaining({finder,faces,tc,blocked,running,setRunning}:{
     {!!review.length&&<button className={button+' text-accent'} disabled={running||blocked}
       onClick={()=>{fail('');select(review[0].index)}}>Review unresolved ({review.length})</button>}
     {running?<span>Keep Characters open. Leaving pauses the search.</span>:<span role="status">{notice}</span>}
-    {current&&<FaceWindow key={current.index} entry={current.entry} finder={finder} at={current.entry.at} tc={tc}
+    {current&&<FaceWindow key={current.index} queue={'Review unresolved · '+(review.indexOf(current)+1)+' of '+review.length} entry={current.entry} finder={finder} at={current.entry.at} tc={tc}
       locked={saving||blocked} search canIdentify={false} error={error}
       close={()=>{if(!saving)select(undefined)}}
       navigation={review.length>1?<button className={button} disabled={saving} onClick={()=>{

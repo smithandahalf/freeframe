@@ -365,7 +365,8 @@ export function CharacterDirectory({excluded,photos,choosePhoto,reviewDecision,c
         </div>
       })}
       {!unknown&&!linking&&!count&&<div className="p-4 text-center">
-        {query?'No matches.':selected&&tab==='picture'?'Open Faces and link a group to see appearances here.':
+        {query?(!selected&&!unknown&&!includeScript&&profiles.some(p=>label(p).toLowerCase().includes(query))
+          ?'Try Include script only to see matching script names.':'No matches.'):selected&&tab==='picture'?'Open Faces and link a group to see appearances here.':
           selected&&tab==='scenes'&&!scenes.length?'No matching Continuity scenes loaded.':'No entries for this view.'}
       </div>}
     </div>

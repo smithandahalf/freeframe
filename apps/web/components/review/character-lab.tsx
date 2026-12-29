@@ -24,7 +24,7 @@ import { CastCarry } from './cast-carry'
 import { CastBackup } from './cast-backup'
 import { missingLinks } from '@/lib/cast-backup'
 import {castSuggestions,suggestionChanges,type Suggestion} from '@/lib/cast-suggestions'
-import { decisionCandidate, appearanceKey, clipKey, localSamples, splitSamples, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
+import { decisionCandidate, appearanceKey, clipKey, restoreOmissions, localSamples, splitSamples, ignoreDecision, library, reviewed, visibleReport, type Decision, type Dismiss } from '@/lib/recognition'
 import { recognitionHistory, projectCast, type CastLink } from '@/lib/character-archive'
 import { carryProjectMatches, identifyFaces, castEvidence, type Candidate } from '@/lib/cast-evidence'
 import { SpeakerTools, SampleTools, assignmentNames, EditSample, SampleAssignment, type SampleSelection } from './face-assignment'
@@ -302,6 +302,11 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         const batch=new Set(edit.imported.map(d=>JSON.stringify([d.id,d.at,d.action,d.sample])))
         feedback={before:history,after:undo?
           history.filter(d=>!batch.has(JSON.stringify([d.id,d.at,d.action,d.sample]))):[...edit.imported,...history]}
+      }
+      if(undo&&saved.report&&history){
+        const rows=feedback?.after??history
+        const next=restoreOmissions(saved.report,saved.labels,labels,rows)
+        if(next!==rows)feedback={before:history,after:next}
       }
       if(saved.archive)await saveMatch(archiveId,saved.archive,saved.labels,labels,cast,feedback??(history?{before:history}:undefined))
       else if(cast)await projectCast(user,project,after)

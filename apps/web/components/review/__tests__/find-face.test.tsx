@@ -11,9 +11,9 @@ vi.mock('@/lib/find-face',async original=>({
   markPosition:vi.fn(async()=>({patch:{boxes:[]}}))
 }))
 
-function mount(paired:boolean){
+function mount(paired:boolean,details:Partial<ReviewFace>={}){
   const job={asset:'film',project:'p',version:'v',spans:[]}
-  const entry:ReviewFace={row:{id:'F1',start:3,end:3,speaking:false},at:3,key:'F1:3',eligible:false,guesses:[]}
+  const entry:ReviewFace={row:{id:'F1',start:3,end:3,speaking:false},at:3,key:'F1:3',eligible:false,guesses:[],...details}
   const finder:Finder={report:{schema:1,job,seconds:10,faces:[{group:1,at:3}],voices:[],voiceEnabled:false},
     connection:paired?{channel:'test',key:{} as CryptoKey}:undefined,links:[],wardrobe:{current:new Map(),prior:[]},blocked:false,state:null,save:vi.fn()}
   const edit=vi.fn()
@@ -51,4 +51,13 @@ it('can drag over the loaded still without Studio and identify only this appeara
   await waitFor(()=>expect(edit).toHaveBeenCalledWith({id:'F1',start:3,only:true}))
   expect(markPosition).toHaveBeenCalledWith(finder.report,entry.row,3,null,[.25,.25,.25,.5])
   expect(findFaces).not.toHaveBeenCalled()
+})
+
+it('shows the linked name and reference separately from numbered detections',async()=>{
+  mount(true,{anchor:'Guide',photo:{at:2,group:1,jpeg:'/9j/'}})
+  fireEvent.click(screen.getByText('Find face'))
+  await screen.findByText('Face 2')
+  expect(screen.getByText('Find Guide')).toBeVisible()
+  expect(screen.getByAltText('Group reference')).toBeVisible()
+  expect(screen.getByText('Save position')).toBeDisabled()
 })

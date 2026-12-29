@@ -4,7 +4,7 @@ import {castSuggestions,suggestionChanges} from '@/lib/cast-suggestions'
 import {castEvidence} from '@/lib/cast-evidence'
 import {faceReview} from '@/lib/face-review'
 import {indexReport,type Report} from '@/lib/character-lab'
-import {splitSamples,visibleReport} from '@/lib/recognition'
+import {restoreOmissions,ignoreDecision,splitSamples,visibleReport} from '@/lib/recognition'
 import {SuggestedMatches} from '../suggested-matches'
 import {CharacterDirectory} from '../character-directory'
 import {CastSamples} from '../cast-samples'
@@ -104,4 +104,23 @@ it('checks only loaded faces and finished clips, clearing selection when filteri
   fireEvent.click(screen.getAllByRole('checkbox')[0])
   fireEvent.click(screen.getByText('Confirm selected (1)'))
   await waitFor(()=>expect(confirm).toHaveBeenCalledWith([voice]))
+})
+
+it('keeps later ignores on their original samples after undoing a bulk or individual split',()=>{
+  for(const chosen of [[voice],[second],[voice,second]]){
+    const labels=suggestionChanges(report,{},suggestions,chosen)!
+    const edits=chosen.map(s=>ignoreDecision(Object.keys(labels).find(k=>k[0]===s.row.id[0])!,'',s.row))
+    const restored=restoreOmissions(report,labels,{},edits)
+    expect(restored.map(d=>d.id)).toEqual(chosen.map(s=>s.row.id))
+    const visible=visibleReport(report,restored)
+    expect(visible.voices).toEqual(chosen.includes(voice)?report.voices.slice(1):report.voices)
+    expect(visible.faces).toEqual(report.faces.filter(f=>!chosen.includes(second)||f.at!==second.row.start))
+    expect(restoreOmissions(report,labels,labels,edits)).toBe(edits)
+  }
+})
+it('respects case-insensitive rejections and withholds overlapping guesses within the same modality',()=>{
+  const rejected=castSuggestions(items,faces,names,{},[{id:'V2',action:'reject',name:'GUIDE',at:1}])
+  expect(rejected.has(voice.row)).toBe(false)
+  const overlapping=items.map(c=>c.voice?{...c,rows:[voice.row,{...other.row,start:1.9}]}:c)
+  expect([...castSuggestions(overlapping,faces,names,{},[]).values()].map(s=>s.name)).toEqual(['Pilot','Pilot'])
 })

@@ -9,9 +9,21 @@ import type {TranscriptSegment} from './transcripts'
 
 type Scene={number?:string;start:number;end:number;characters:string[]}
 export type Guess={name:string;why:string;visual:boolean;score:number}
-export type ReviewFace={key:string;row:Appearance;at:number;anchor?:string;clip?:string;scene?:Scene;guesses:Guess[];eligible:boolean}
+export type ReviewFace={photo?:Candidate['photo'];key:string;row:Appearance;at:number;anchor?:string;shot?:Shot;clip?:string;scene?:Scene;guesses:Guess[];eligible:boolean}
 export const faceKey=(id:string,start:number)=>id+':'+start
 const norm=(s:string)=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ')
+
+// Separate detector groups can cover consecutive frames of one shot.
+// Only an editor-confirmed sighting can seed this short-range hint. Never
+// chain it across cuts or use a nearby position to displace another guess.
+function nearby(a:ReviewFace,b:ReviewFace){
+  if(!a.shot||a.shot!==b.shot||Math.abs(a.at-b.at)>.4)return false
+  const x=a.row.box??a.row.located?.box,y=b.row.box??b.row.located?.box
+  if(!x||!y)return false
+  const w=Math.min(x[0]+x[2],y[0]+y[2])-Math.max(x[0],y[0])
+  const h=Math.min(x[1]+x[3],y[1]+y[3])-Math.max(x[1],y[1])
+  return w>0&&h>0&&w*h>=.65*Math.max(x[2]*x[3],y[2]*y[3])
+}
 
 // These rankings are display-only. Never feed them into identification or training.
 export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLink[],history:Decision[],
@@ -45,18 +57,26 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
     dialogue.set(id,list)
   })
   const confirmed=new Map<string,ReviewFace[]>()
+  const inShot=new Map<Shot,ReviewFace[]>()
   const separated=new Map<string,ReviewFace[]>()
   const all=new Map<string,ReviewFace>()
   for(const c of faces)for(const row of c.rows){
     const at=row.box?row.start:row.located?.at??(c.photo&&c.photo.at>=row.start&&c.photo.at<=row.end?c.photo.at:row.start)
-    const clip=shots.find(s=>s.a<=at&&at<s.b)?.clip
-    const scene=scenes.find(s=>s.start<=at&&at<s.end)
+    const shot=shots.find(s=>s.a<=at&&at<s.b)
+    const clip=shot?.clip
+    const scene=scenes.find(s=>s.start<=at&&at<s.end)??script.find(s=>s.start<=at&&at<s.end)
     const key=faceKey(c.id,row.start)
-    const entry:ReviewFace={key,at,clip,scene,row,guesses:[],
+    const entry:ReviewFace={key,at,shot,clip,scene,row,guesses:[],
+      photo:c.photo,
       eligible:!c.linked&&!blocked.has(c.id)&&!Object.hasOwn(lab.labels,c.id)&&!!(row.box||row.located)}
     all.set(key,entry)
     if(c.linked){
       if(!blocked.has(c.id))entry.anchor=allowed.get(norm(c.name))
+      if(entry.anchor&&entry.shot){
+        const rows=inShot.get(entry.shot)??[]
+        rows.push(entry)
+        inShot.set(entry.shot,rows)
+      }
       if(entry.anchor&&row.sourceGroup!=null){
         const original='F'+row.sourceGroup
         const parts=separated.get(original)??[]
@@ -96,11 +116,16 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
           if(v.independent||scores.has(norm(name)))vote(name,v.score,v.why)
         }
       }
+      if(!scores.size&&entry.shot&&entry.eligible){
+        const neighbors=(inShot.get(entry.shot)??[]).filter(r=>nearby(entry,r))
+        const names=new Set(neighbors.map(r=>r.anchor!))
+        if(names.size===1)vote(neighbors[0].anchor!,3,'Nearby face at the same position in this shot',true)
+      }
       // Cast lists only support independent evidence. A reaction shot can
       // show someone other than the character named in the script.
       const independent=new Set(scores.keys())
       const mapped=script.find(s=>s.start<=at&&at<s.end)
-      for(const name of scene?.characters??[])vote(name,1,'In scene cast')
+      if(scene!==mapped)for(const name of scene?.characters??[])vote(name,1,'In scene cast')
       for(const name of mapped?.characters??[])vote(name,1,'In script scene')
       for(const [k,g] of scores){
         if(!independent.has(k)){scores.delete(k);continue}
@@ -112,7 +137,22 @@ export function faceReview(items:Candidate[],lab:Lab,names:string[],links:CastLi
       entry.guesses=[...scores.values()].filter(g=>g.score>=3).sort((a,b)=>b.score-a.score).slice(0,2)
     }
   }
+  // Include unmarked candidates in the collision check. A missing
+  // outline doesn't rule out a second person with the same suggestion.
+  const active=new Map<string,ReviewFace>()
+  for(const r of [...all.values()].sort((a,b)=>a.row.start-b.row.start)){
+    const guess=r.guesses[0]
+    if(!guess)continue
+    const k=norm(guess.name),prev=active.get(k)
+    if(prev&&prev.row.end>=r.row.start){prev.eligible=false;r.eligible=false}
+    if(!prev||prev.row.end<r.row.end)active.set(k,r)
+  }
   return all
+}
+
+function withinBounds(r:ReviewFace){
+  return (!r.shot||r.row.start>=r.shot.a&&r.row.end<r.shot.b)&&
+    (!r.scene||r.row.start>=r.scene.start&&r.row.end<r.scene.end)
 }
 
 export function ambiguous(guesses:Guess[]){
@@ -120,9 +160,9 @@ export function ambiguous(guesses:Guess[]){
 }
 
 export function reviewSet(all:Map<string,ReviewFace>,seed:ReviewFace,name:string){
-  if(!name||(!seed.clip&&!seed.scene))return []
+  if(!name||!withinBounds(seed)||(!seed.clip&&!seed.scene))return []
   if(seed.anchor?seed.anchor!==name:!seed.eligible||ambiguous(seed.guesses)||seed.guesses[0]?.name!==name)return []
-  const rows=[...all.values()].filter(r=>r.eligible&&
+  const rows=[...all.values()].filter(r=>r.eligible&&withinBounds(r)&&
     (seed.clip&&seed.clip===r.clip||seed.scene&&seed.scene===r.scene)&&
     !ambiguous(r.guesses)&&r.guesses[0]?.name===name&&(r.row.id===seed.row.id||r.guesses[0].visual&&(seed.anchor||seed.guesses[0].visual)))
     .sort((a,b)=>a.row.start-b.row.start)

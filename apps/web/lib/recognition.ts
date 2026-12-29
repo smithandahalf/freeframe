@@ -151,6 +151,22 @@ export function clipKey(report:Report,clip:Report['voices'][number]){
   if(index>=0&&Number.isSafeInteger(group))return 'V'+group
 }
 
+// Undoing a split removes its temporary ID. Preserve any later sample
+// dismissal against the original scanner group and the same scan interval.
+export function restoreOmissions(report:Report,before:Labels,after:Labels,rows:Decision[]){
+  let changed=false
+  const next=rows.map(d=>{
+    if(d.action!=='omit'||!d.sample||!Object.hasOwn(before,d.id)||Object.hasOwn(after,d.id))return d
+    const voice=d.id.startsWith('V')
+    const index=Number(d.id.slice(1))-(voice?firstVoice(report):firstLocal(report))
+    const original=voice?report.voices[index]:report.faces[index]
+    if(!original)return d
+    changed=true
+    return {...d,id:(voice?'V':'F')+original.group}
+  })
+  return changed?next:rows
+}
+
 export function localSamples(report:Report,labels:Labels){
   const voice=firstVoice(report)
   const face=firstLocal(report)

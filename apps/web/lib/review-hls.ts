@@ -5,18 +5,85 @@ import { hasOffsets } from './shot-fence'
 // playlist clock, but AAC can begin before a segment's first keyframe.
 // When opening there hls.js treats the audio lead as a timestamp origin
 // and shifts both tracks later. Preserve the same zero origin as segment 0.
-export function usesVideoOrigin({ type, parent, frag, offset, data }: BufferAppendingData) {
+function signedVideo({ type, parent, frag, data }: BufferAppendingData) {
   return type === 'audiovideo' && parent === 'main' && frag.cc === 0 &&
-    typeof frag.sn === 'number' && offset !== undefined && offset > 0 && offset < 0.15 &&
+    typeof frag.sn === 'number' &&
     hasOffsets(data, true)
 }
 
-// The buffer controller consumes the offset synchronously before any
-// application event listener runs. Only change the append metadata.
+export function usesVideoOrigin(d: BufferAppendingData) {
+  return d.offset !== undefined && d.offset > 0 && d.offset < 0.15 && signedVideo(d)
+}
+
+export function audioOnlyLead(ranges: TimeRanges, time: number, joins: Set<number>) {
+  for (let i = 0; i < ranges.length; i++) {
+    const start = ranges.start(i)
+    if (start <= 0 || time < start || time >= start + 0.15 || time >= ranges.end(i)) continue
+    for (const join of joins) {
+      if (time < join && join - start < 0.15 && join < ranges.end(i)) return true
+    }
+  }
+  return false
+}
+
+// Replacing an already complete B-frame segment in Chromium can discard
+// the last two pictures of the preceding segment, even for identical bytes.
+// Keep the existing rendition until the next unbuffered segment. Explicit
+// quality changes flush the buffer and must always get fresh bytes.
+export function coversJoin(ranges: TimeRanges, start: number, end: number) {
+  if (!(start > 0 && end > start)) return false
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.start(i) < start - 0.15 && ranges.end(i) >= end - 0.001) return true
+  }
+  return false
+}
+
 export class ReviewHls extends Hls {
+  private readonly joins = new Set<number>()
+  private readonly complete = new Set<number>()
+  private recovering = false
+
+  // Combined SourceBuffers in Chromium can report buffered audio before
+  // the first decoded picture. hls.js then never asks for the previous
+  // segment. Reopen at the requested clock with the current quality policy.
+  private readonly checkJoin = () => {
+    const v = this.media
+    if (!v || this.recovering || !v.paused || !this.joins.size) return
+    if (audioOnlyLead(v.buffered, v.currentTime, this.joins)) {
+      this.recovering = true
+      this.currentLevel = this.manualLevel
+    }
+  }
+
+  constructor(...args: ConstructorParameters<typeof Hls>) {
+    super(...args)
+    this.on(Hls.Events.MEDIA_ATTACHED, (_, { media }) => media.addEventListener('seeking', this.checkJoin))
+    this.on(Hls.Events.MEDIA_DETACHING, () => {
+      this.media?.removeEventListener('seeking', this.checkJoin)
+      this.complete.clear()
+      this.recovering = false
+    })
+    this.on(Hls.Events.BUFFER_FLUSHING, () => this.complete.clear())
+    this.on(Hls.Events.BUFFER_RESET, () => this.complete.clear())
+    this.on(Hls.Events.MANIFEST_LOADING, () => { this.joins.clear(); this.complete.clear(); this.recovering = false })
+    this.on(Hls.Events.FRAG_BUFFERED, (_, { frag, part }) => {
+      if (frag.type !== 'main' || typeof frag.sn !== 'number') return
+      this.recovering = false
+      if (!part && !frag.gap && this.joins.has(frag.playlistOffset)) this.complete.add(frag.playlistOffset)
+    })
+  }
+
   override trigger<E extends keyof HlsListeners>(event: E, payload: Parameters<HlsListeners[E]>[1]): boolean {
-    if (event === Hls.Events.BUFFER_APPENDING && usesVideoOrigin(payload as BufferAppendingData)) {
-      return super.trigger(event, { ...payload, offset: 0 })
+    if (event === Hls.Events.BUFFER_APPENDING) {
+      const d = payload as BufferAppendingData
+      if (signedVideo(d)) {
+        const start = d.frag.playlistOffset
+        if (start > 0) this.joins.add(start)
+        if (this.complete.has(start) && !d.part && !d.chunkMeta.partial && this.autoLevelEnabled &&
+            this.media && coversJoin(this.media.buffered, start, start + d.frag.duration)) return true
+        // The buffer controller consumes the offset before app listeners run.
+        if (usesVideoOrigin(d)) return super.trigger(event, { ...payload, offset: 0 })
+      }
     }
     return super.trigger(event, payload)
   }

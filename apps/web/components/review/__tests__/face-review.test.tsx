@@ -67,6 +67,10 @@ it('only submits checked decoded appearances once, including across groups',asyn
     </SampleTools.Provider>)
     fireEvent.click(screen.getByText('Review 4 possible matches'))
     const dialog=within(screen.getByRole('dialog'))
+    await waitFor(()=>expect(dialog.getAllByAltText('Cut preview')).toHaveLength(3))
+    expect(dialog.getByText('This scene (3)')).toHaveAttribute('aria-pressed','true')
+    expect(dialog.queryByText(/9 · Same source clip/)).toBeNull()
+    fireEvent.click(dialog.getByText('All matches (4)'))
     await waitFor(()=>expect(dialog.getAllByAltText('Cut preview')).toHaveLength(4))
     const images=dialog.getAllByAltText('Cut preview')
     for(const img of images.slice(0,3)){
@@ -98,4 +102,53 @@ it('shows the two strongest guesses with the saved photo without choosing for th
   fireEvent.click(screen.getByText('Guide'))
   fireEvent.click(screen.getByText('Assign this appearance to Guide'))
   expect(save).toHaveBeenCalledExactlyOnceWith('Guide',false)
+})
+
+it('limits a shot to one edit and clears picks when moving to the full scene',async()=>{
+  const faces=build({...report,faces:[...report.faces,{group:2,at:2.75,box}]})
+  const confirmFaces=vi.fn(async()=>true)
+  render(<SampleTools.Provider value={{...job,names:['Pilot'],faces,quick:vi.fn(),confirmFaces}}>
+    <FaceBatch seed={faces.get('F0:1')!} tc={String} busy={false}/>
+  </SampleTools.Provider>)
+  fireEvent.click(screen.getByText('Review 5 possible matches'))
+  const dialog=within(screen.getByRole('dialog'))
+  expect(dialog.getByText('This shot (2)')).toHaveAttribute('aria-pressed','true')
+  expect(dialog.getAllByRole('checkbox')).toHaveLength(2)
+  const mock=vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:vi.fn(),strokeRect:vi.fn()} as unknown as CanvasRenderingContext2D)
+  try{
+    const img=(await dialog.findAllByAltText('Cut preview'))[0]
+    Object.defineProperties(img,{naturalWidth:{value:480},naturalHeight:{value:270}})
+    fireEvent.load(img)
+    fireEvent.click(dialog.getByText('Select all loaded (1)'))
+    expect(dialog.getByText('Confirm 1 as Pilot')).toBeEnabled()
+    fireEvent.click(dialog.getByText('This scene (4)'))
+    expect(dialog.getAllByRole('checkbox')).toHaveLength(4)
+    expect(dialog.getByText('Confirm 0 as Pilot')).toBeDisabled()
+    expect(confirmFaces).not.toHaveBeenCalled()
+  }finally{mock.mockRestore()}
+})
+
+it('suggests adjacent detections from one confirmed shot without chaining or crossing edits',()=>{
+  const scan={...report,related:[],faces:[{at:1,group:0,box},{at:1.25,group:1,box},
+    {at:1.5,group:2,box},{at:9,group:3,box},{at:1.3,group:4,box:[.65,.1,.2,.2] as FaceBox}]}
+  const faces=build(scan)
+  const seed=faces.get('F0:1')!
+  expect(reviewSet(faces,seed,'Pilot').map(f=>f.at)).toEqual([1.25])
+  expect(faces.get('F1:1.25')?.anchor).toBeUndefined()
+  expect(build(scan,[{id:'F1',name:'Pilot',action:'reject',at:9}]).get('F1:1.25')?.guesses).toEqual([])
+  expect(build(scan,[],{F0:'Pilot',F1:''}).get('F1:1.25')?.guesses).toEqual([])
+})
+
+it('keeps simultaneous lookalikes out of bulk review even when one has no outline',()=>{
+  const all=build({...report,faces:[...report.faces,{at:4,group:2}]})
+  expect(all.get('F1:4')?.eligible).toBe(false)
+  expect(all.get('F2:4')?.eligible).toBe(false)
+})
+
+it('excludes an appearance spanning the edit from both sides of batch review',()=>{
+  const all=build({...report,faces:[...report.faces,...[2.4,2.8,3.1].map(at=>({at,group:1,box}))].sort((a,b)=>a.at-b.at)})
+  const crossing=all.get('F1:2')!
+  expect(crossing.row.end).toBe(3.1)
+  expect(reviewSet(all,crossing,'Pilot')).toEqual([])
+  expect(reviewSet(all,all.get('F0:1')!,'Pilot')).not.toContain(crossing)
 })
