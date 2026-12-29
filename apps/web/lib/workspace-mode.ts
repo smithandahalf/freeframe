@@ -6,7 +6,7 @@ export function workspaceEnabled() {
 }
 
 type Service = '/character-scan' | '/workspace-characters' | '/workspace-speakers'
-  | '/workspace-transcription' | '/workspace-music'
+  | '/workspace-playback' | '/workspace-transcription' | '/workspace-music'
 
 export function workspaceService(path: Service) {
   return (process.env.NEXT_PUBLIC_BASE_PATH || '') + '/api' + path

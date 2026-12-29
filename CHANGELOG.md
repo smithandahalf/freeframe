@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Workspace can hand the paused VFX shot and its version-specific server MP4 to the optional Review Native Lab build. The regular player stays unchanged.
+- Workspace preview now offers Web and Native playback in the VFX mini player with Review Native Lab. Open the preview over HTTPS. Signed-in version playback uses short-lived, per-version cookies and rechecks access on each media request.
 - In Workspace, search saved character samples by name and type, play shared voice clips, and refresh the project library without pairing a second Mac.
 - Review suggestions in cut order, listen through a page of voices, or focus on conflicting assignments and matches backed by confirmed dialogue.
 - Search Picture Changes across shots, timecodes, dialogue, cues, scenes and notes. Jump to the next unreviewed result and export only the filtered changes.

@@ -16,9 +16,9 @@ from apps.api.routers.transcripts import _apply_speaker, _asset_and_version, _sa
 from apps.api.services.permissions import require_project_role
 
 if __package__:
-    from . import workspace_cast, workspace_music
+    from . import workspace_cast, workspace_music, workspace_playback
 else:
-    import workspace_cast, workspace_music
+    import workspace_cast, workspace_music, workspace_playback
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -27,6 +27,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, lifespan=lifespan)
+app.include_router(workspace_playback.router)
 
 
 app.post("/music")(workspace_music.music)

@@ -11,7 +11,7 @@
 import { TimelineRuler } from './timeline-ruler'
 import { TimelineZoom, useTimelineWindow } from './timeline-window'
 import { MusicStrip } from '@/components/editorial/music-strip'
-import { bindNativeShot } from '@/lib/native-shot'
+import { useInlineShot } from '@/lib/native-shot'
 import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
 import { useWorkspacePref } from '@/hooks/use-workspace-pref'
@@ -243,6 +243,11 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     () => ({ ...givenShot, start: givenShot.start + nudge / cutFps, end: givenShot.end + nudge / cutFps }),
     [givenShot, nudge, cutFps],
   )
+  const shotFrames = givenShot.frames ?? Math.max(1, Math.round((givenShot.end - givenShot.start) / f1 + 0.5))
+  const native = useInlineShot(stage, videoEl, {
+    asset: options.assetId, version: options.versionId, key: shot.key,
+    start: shot.start, frames: shotFrames, fps,
+  }, muted, loop)
   const cancelStart = React.useRef<() => void>(() => {})
   const beginRef = React.useRef<() => void>(() => {})
   const delayed = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -524,7 +529,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
 
   React.useEffect(() => {
     const v = videoRef.current
-    if (!v || !videoEl || !src) return
+    if (!v || !videoEl || !src || native.active) return
     setWaiting('no')
     openedAt.current = performance.now()
     opening.current = true
@@ -689,7 +694,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       opening.current = false
       v.removeEventListener('loadedmetadata', begin)
     }
-  }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt, recover, stage])
+  }, [videoRef, videoEl, src, shot.key, begin, cover, interrupt, recover, stage, native.active])
 
   const toggle = () => {
     // Pressed while it opens: about to play, so this is a pause. It still
@@ -767,6 +772,18 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   }
 
   const onKey = (e: React.KeyboardEvent | KeyboardEvent) => {
+    if (native.active) {
+      const actions: Record<string, () => void> = {
+        ' ': native.toggle, k: native.toggle, r: native.replay, m: toggleMuted, l: toggleLoop,
+        arrowleft: () => native.seek(rel - 1), arrowright: () => native.seek(rel + 1),
+        i: () => native.seek(0), o: () => native.seek(shotFrames - 1),
+        home: () => native.seek(0), end: () => native.seek(shotFrames - 1),
+        arrowup: () => onPrev?.(), arrowdown: () => onNext?.(),
+      }
+      const act = actions[e.key.toLowerCase()]
+      if (act) { e.preventDefault(); act() }
+      return
+    }
     if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
       e.preventDefault()
       toggle()
@@ -856,15 +873,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   const progress = Math.max(0, Math.min(1, (nowFrame - viewStart) / viewLength))
   // Which frame of the shot is on screen (0 = its first), for the overlay.
   // Record frames into the shot: counted at the cut's rate.
-  const rel = Math.round((time - shot.start) * cutFps)
-  const shotFrames = givenShot.frames ?? Math.max(1, Math.round((givenShot.end - givenShot.start) / f1 + 0.5))
-  React.useLayoutEffect(() => {
-    if (!stage || !videoEl || !windowedRoot.current || !navigator.userAgent.includes('ReviewNativeLab/1')) return
-    return bindNativeShot(windowedRoot.current, videoEl, {
-      asset: options.assetId, version: options.versionId, key: shot.key,
-      start: shot.start, frames: shotFrames, fps,
-    })
-  }, [stage, videoEl, windowedRoot, options.assetId, options.versionId, shot.key, shot.start, shotFrames, fps])
+  const rel = native.active ? native.frame : Math.round((time - shot.start) * cutFps)
   const outside = rel < 0 || rel >= shotFrames
   const iconBtn = 'inline-flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary outline-none hover:bg-white/10 hover:text-text-primary focus-visible:outline-none disabled:opacity-30'
 
@@ -874,8 +883,9 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     return borrowShotPlayback(videoEl)
   }, [stage, videoEl])
   React.useLayoutEffect(() => {
-    if (stage && videoEl) setShotMuted(videoEl, muted)
-  }, [stage, videoEl, muted])
+    if (native.active) interrupt()
+    if (stage && videoEl) setShotMuted(videoEl, native.active || muted)
+  }, [stage, videoEl, muted, native.active, interrupt])
 
   React.useEffect(() => {
     if (!stage) return
@@ -1130,7 +1140,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   )
   if (stage) return (
     <div ref={windowedRoot} className="ff-shot-controls min-w-0" data-inline-shot={shot.key}>
-      {createPortal(<div className="absolute inset-0 z-10 cursor-pointer" onClick={toggle}>{layers}</div>, stage)}
+      {createPortal(<div className="absolute inset-0 z-10 cursor-pointer" onClick={native.active ? native.toggle : toggle}>{!native.active && layers}</div>, stage)}
       <div className="flex items-center gap-2 text-xs">
         <div className="min-w-0 flex-1">
           <div className="truncate font-mono tabular-nums text-text-primary">
@@ -1138,15 +1148,35 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
           </div>
           <div className="truncate text-text-tertiary" title={shot.subtitle}>{shot.subtitle}</div>
         </div>
-        {quality}
+        {native.available && <div role="group" aria-label="VFX playback" className="flex rounded-lg bg-black/30 p-0.5">
+          {['Web', 'Native'].map((name, i) => <button key={name} type="button"
+            aria-pressed={native.active === !!i} className="rounded-md px-2 py-1 text-text-secondary hover:bg-white/10 aria-pressed:bg-white/15 aria-pressed:text-text-primary"
+            onClick={() => native.select(!!i)}>{name}</button>)}
+        </div>}
+        {!native.active && quality}
         <button type="button" className="rounded border border-border px-2 py-1 hover:bg-bg-hover"
           title="Return to the full timeline (Esc)" onClick={onClose}>Longplay</button>
       </div>
+      {native.notice && <div role="status" className="text-xs text-amber-300">{native.notice}</div>}
+      {native.active ? <fieldset disabled={!native.ready} className="min-w-0 text-xs">
+        <input className="w-full" aria-label="Native shot frame" type="range" min={0} max={shotFrames-1}
+          value={rel} onChange={e => native.seek(Number(e.currentTarget.value))}/>
+        <div className="flex flex-wrap items-center gap-3 py-1">
+          <button type="button" onClick={() => native.seek(rel-1)} disabled={!rel} aria-label="Previous frame">‹</button>
+          <button type="button" onClick={native.toggle}>{native.playing ? 'Pause' : 'Play'}</button>
+          <button type="button" onClick={() => native.seek(rel+1)} disabled={rel === shotFrames-1} aria-label="Next frame">›</button>
+          <button type="button" onClick={native.replay}>Replay</button>
+          <button type="button" onClick={toggleLoop} aria-pressed={loop}>{loop ? 'Loop on' : 'Loop'}</button>
+          <button type="button" onClick={toggleMuted}>{muted ? 'Unmute' : 'Mute'}</button>
+          <span className="ml-auto tabular-nums">{native.ready ? (rel+1)+' / '+shotFrames : 'Opening…'}</span>
+        </div>
+      </fieldset> : <>
       <div className="ff-shot-zoom flex items-center gap-x-3 text-xs">
         {reelTc && <span className="font-mono" title="Reel timecode">Reel {reelTc(time)}</span>}
         {maxZoom > 0 && <TimelineZoom label="Zoom the shot" level={level} max={maxZoom} change={setShotZoom} follow={windowedPanned ? windowedFollow : undefined}/>}
       </div>
       {transport}
+      </>}
     </div>
   )
   return (

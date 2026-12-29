@@ -82,6 +82,7 @@ say "Building the workspace frontend."
 git archive "$SHA:apps/web" | "${DOCKER[@]}" build -f Dockerfile.prod \
   --build-arg NEXT_PUBLIC_API_URL=/api \
   --build-arg NEXT_PUBLIC_BASE_PATH=/workspace-preview \
+  --build-arg NEXT_PUBLIC_SECURE_PLAYBACK=1 \
   --label "freeframe.workspace.revision=$SHA" -t "$IMAGE" -
 # Catch a stale or incomplete build before replacing either preview container.
 "${DOCKER[@]}" run --rm --network none --entrypoint node "$IMAGE" \
@@ -133,7 +134,7 @@ if owned "$SPEAKERS"; then "${DOCKER[@]}" rm -f "$SPEAKERS"; fi
     --label freeframe.workspace-preview=yes --label traefik.enable=false \
     --cap-drop ALL --security-opt no-new-privileges:true --restart unless-stopped \
     "$API_IMAGE" python -m uvicorn workspace_speakers:app --host 0.0.0.0 --port 8000 --no-access-log >/dev/null
-git archive "$SHA:apps/api" workspace_speakers.py workspace_cast.py workspace_music.py | "${DOCKER[@]}" cp - "$SPEAKERS:/workspace/"
+git archive "$SHA:apps/api" workspace_speakers.py workspace_cast.py workspace_music.py workspace_playback.py | "${DOCKER[@]}" cp - "$SPEAKERS:/workspace/"
 "${DOCKER[@]}" start "$SPEAKERS" >/dev/null
 ready=no
 for _ in $(seq 1 30); do
@@ -150,6 +151,7 @@ if owned; then "${DOCKER[@]}" rm -f "$NAME"; fi
   --network "$NET" \
   --label freeframe.workspace-preview=yes \
   -e NEXT_PUBLIC_BASE_PATH=/workspace-preview \
+  -e NEXT_PUBLIC_SECURE_PLAYBACK=1 \
   -e FF_WORKSPACE_SPEAKERS=1 \
   -e FF_STUDIO_SPOOL=/app/studio-spool \
   -v freeframe-workspace-studio:/app/studio-spool \
@@ -194,7 +196,13 @@ for _ in $(seq 1 60); do
         .then(r=>{if(r.status!==401)process.exitCode=1}).catch(()=>{process.exitCode=1})' ||
       fail "The project music route is unavailable."
     say "Music library route verified."
-    say "Ready: open  http://<your server>/workspace-preview  (preview $SHA)."
+    "${DOCKER[@]}" exec "$NAME" node -e '
+      fetch("http://127.0.0.1:3000/workspace-preview/api/workspace-playback",
+        {method:"POST", redirect:"manual", signal:AbortSignal.timeout(5000)})
+        .then(r=>{if(r.status!==401)process.exitCode=1}).catch(()=>{process.exitCode=1})' ||
+      fail "The protected playback route is unavailable."
+    say "Playback route verified."
+    say "Ready: open  https://<your server>/workspace-preview  (preview $SHA)."
     say "Use a separate browser window. Edits and comments affect the real project."
     exit 0
   fi

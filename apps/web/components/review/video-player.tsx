@@ -3,6 +3,7 @@ import { useWorkspacePref } from '@/hooks/use-workspace-pref';
 
 import { usePlayheadMemory } from '@/hooks/use-playhead-memory';
 import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead';
+import { lease, protectedPlayback, usePlaybackRenewal } from "@/lib/playback-lease";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Maximize,
@@ -325,6 +326,7 @@ export function VideoPlayer({
 
   // Load the stream URL — reset immediately on asset OR version change so the old
   // video doesn't keep playing while the new URL is being fetched.
+  usePlaybackRenewal(!initialStreamUrl && versionId ? `/assets/${assetId}/stream?version_id=${versionId}` : null);
   const inheritedStream = React.useEffectEvent(() => {
     const video = videoRef.current;
     return video?.dataset.workspaceKey === assetId + '/' + versionId ? transferredUrl(video) : null;
@@ -353,8 +355,8 @@ export function VideoPlayer({
     const streamPath = versionId
       ? `/assets/${assetId}/stream?version_id=${versionId}`
       : `/assets/${assetId}/stream`;
-    api
-      .get<StreamUrlResponse>(streamPath)
+    const request = protectedPlayback && versionId ? lease(assetId, versionId) : api.get<StreamUrlResponse>(streamPath);
+    request
       .then((data) => {
         if (ignore) return;
         // HLS proxy returns relative paths — prepend API URL

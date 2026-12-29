@@ -26,12 +26,16 @@
  */
 import * as React from 'react'
 import useSWR from 'swr'
+import { lease, protectedStream, usePlaybackRenewal } from '@/lib/playback-lease'
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { expiresAt, stillGood } from '@/lib/stream-expiry'
 
 type Answer = { url: string }
-const fetchStream = (path: string) => api.get<Answer>(path)
+const fetchStream = (path: string) => {
+  const match = protectedStream(path)
+  return match ? lease(match[1], match[2]) : api.get<Answer>(path)
+}
 
 /** Not asked for again on its own sooner than this: a new address that fails too isn't the address's fault. */
 const RENEW_EVERY_MS = 60 * 1000
@@ -70,7 +74,8 @@ const playable = (url: string) => (url.startsWith('/') ? `${API_URL}${url}` : ur
 
 /** The address to play for `path` (streamPath); null asks for nothing. */
 export function useAssetStream(path: string | null): AssetStream {
-  const { data, mutate } = useSWR<Answer>(path, fetchStream, { revalidateOnFocus: false, dedupingInterval: 30000 })
+  usePlaybackRenewal(path)
+  const { data, mutate } = useSWR<Answer>(path && protectedStream(path) ? [path, "protected"] : path, () => fetchStream(path!), { revalidateOnFocus: false, dedupingInterval: 30000 })
   const [held, setHeld] = React.useState<Held | null>(null)
   const next = path && data?.url ? data.url : null
   // The answer another player left behind, if there was one as this one

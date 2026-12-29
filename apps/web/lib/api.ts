@@ -194,7 +194,7 @@ async function request<T>(
   if (musicUpload) return request<T>('POST', '/workspace-music', { action:'upload', asset:musicUpload[1], upload:body }, options)
   const issuesCookie = usesRefreshCookie() && COOKIE_ISSUERS.has(path)
   const execute = (token: string | null): Promise<Response> => {
-    const url = workspaceEnabled() && method === 'POST' && (path === '/workspace-transcription' || path === '/workspace-music' || path === '/workspace-characters')
+    const url = workspaceEnabled() && method === 'POST' && (path === '/workspace-playback' || path === '/workspace-transcription' || path === '/workspace-music' || path === '/workspace-characters')
       ? workspaceService(path) : `${API_URL}${path}`
     const send = () => fetch(url, {
       method,

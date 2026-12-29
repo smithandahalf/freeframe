@@ -1,45 +1,35 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { api } from '../api'
-import { bindNativeShot } from '../native-shot'
+import { lease } from '../playback-lease'
+import { openNative } from '../native-shot'
 
-vi.mock('../api', () => ({ api: { get: vi.fn() } }))
+vi.mock('../playback-lease', () => ({ lease: vi.fn(), protectedPlayback:true }))
 afterEach(() => { document.body.replaceChildren(); vi.resetAllMocks() })
 
 function setup() {
-  const root = document.createElement('div') as HTMLDivElement & {
-    ffNativeShot?: (sign: boolean) => Promise<unknown>
-  }
-  root.dataset.inlineShot = 'selected'
   const v = document.createElement('video')
   v.dataset.workspaceKey = 'cut/older'
   Object.defineProperties(v, { readyState: { value: 4 }, duration: { value: 10 } })
-  document.body.append(root, v)
+  document.body.append(v)
   const shot = { asset: 'cut', version: 'older', key: 'selected', start: 1.02, frames: 7, fps: 24 }
-  return { root, v, shot }
+  return { v, shot }
 }
 
-it.each([7, 35])('signs only the active version on demand for %i frames', async frames => {
-  const { root, v, shot } = setup()
-  const clear = bindNativeShot(root, v, { ...shot, frames })
-  expect(await root.ffNativeShot!(false)).toMatchObject({ frames, start: 1.02 })
-  expect(api.get).not.toHaveBeenCalled()
-  vi.mocked(api.get).mockResolvedValue({ url: 'signed' })
-  expect(await root.ffNativeShot!(true)).toMatchObject({ frames, url: 'signed' })
-  expect(api.get).toHaveBeenCalledWith('/assets/cut/stream?download=true&rendition=transcode&version_id=older')
-  clear!()
-  expect(root.ffNativeShot).toBeUndefined()
+it.each([7, 35])('leases only the active version for %i frames without passing a URL', async frames => {
+  const {v, shot} = setup()
+  vi.mocked(lease).mockResolvedValue({url:'private'})
+  expect(lease).not.toHaveBeenCalled()
+  expect(await openNative(v, {...shot, frames}, () => true)).toEqual({
+    frames, start:1.02, asset:'cut', version:'older', duration:10, fps:24,
+  })
+  expect(lease).toHaveBeenCalledWith('cut','older',true)
 })
 
 it('discards a pending request after navigation and refuses mismatched media', async () => {
-  const { root, v, shot } = setup()
-  expect(bindNativeShot(root, v, { ...shot, version: undefined })).toBeUndefined()
-  const clear = bindNativeShot(root, v, shot)
-  vi.mocked(api.get).mockResolvedValue({ url: 'signed' })
-  const result = root.ffNativeShot!(true)
-  clear!()
-  expect(await result).toBeNull()
-  bindNativeShot(root, v, shot)
+  const {v,shot} = setup()
+  expect(await openNative(v, {...shot,version:undefined}, () => true)).toBeNull()
+  const result = openNative(v,shot, () => true)
   v.dataset.workspaceKey = 'cut/newer'
-  expect(await root.ffNativeShot!(true)).toBeNull()
-  expect(api.get).toHaveBeenCalledTimes(1)
+  expect(await result).toBeNull()
+  expect(await openNative(v,shot, () => true)).toBeNull()
+  expect(lease).toHaveBeenCalledTimes(1)
 })
