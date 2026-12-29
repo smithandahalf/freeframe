@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { holdShotTail } from '../shot-tail'
+import { holdShotTail, pictureTime } from '../shot-tail'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -99,4 +99,36 @@ it('checks the decoded picture instead of trusting a lagging frame callback at 5
   expect(tail.held()).toBe(true)
   expect(release).toHaveBeenCalledTimes(2)
   tail.stop()
+})
+
+it('keeps the displayed clip and timecode inside the held shot through pause, then releases on seek', () => {
+  const { v, frame } = setup()
+  const other = document.createElement('video')
+  const tail = holdShotTail(v, 2, 3, 1 / 24)!
+  frame(2.92)
+  expect(pictureTime(v)).toBe(2.92)
+  v.currentTime = other.currentTime = 3.002
+  expect(pictureTime(other)).toBe(3.002)
+  expect(Math.floor(pictureTime(v) * 24)).toBe(71)
+  expect(v.currentTime).toBe(3.002)
+  tail.settle()
+  v.dispatchEvent(new Event('pause'))
+  expect(pictureTime(v)).toBeCloseTo(3 - 1 / 48)
+  v.currentTime = 4
+  v.dispatchEvent(new Event('seeked'))
+  expect(pictureTime(v)).toBe(4)
+  tail.stop()
+})
+
+it('releases the clip label when a held shot is cancelled or replayed', () => {
+  const { v, frame } = setup()
+  for (const action of ['cancel', 'play', 'emptied']) {
+    const tail = holdShotTail(v, 2, 3, 1 / 24)!
+    frame(2.98)
+    tail.settle()
+    if (action === 'cancel') tail.stop()
+    else v.dispatchEvent(new Event(action))
+    v.currentTime = 3.01
+    expect(pictureTime(v)).toBe(3.01)
+  }
 })

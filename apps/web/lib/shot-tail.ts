@@ -5,6 +5,16 @@ import { canFollowFrames, cancelFrame, requestFrame, type FrameCb } from './vide
 // the paused seek lands. The native player can present one more picture even
 // when asked to pause exactly at Out. Never seek or pause from this observer.
 const active = new WeakMap<HTMLVideoElement, () => void>()
+const heldUntil = new WeakMap<HTMLVideoElement, number>()
+
+// A combined stream may run through Out under a held picture. Labels,
+// row selection and rulers follow the picture, never the extra audio.
+// The transport must still use the element clock to know when to stop.
+export function pictureTime(v: HTMLVideoElement) {
+  const t = v.currentTime
+  const last = heldUntil.get(v)
+  return last === undefined || v.seeking ? t : Math.min(t, last)
+}
 
 export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: number) {
   active.get(v)?.()
@@ -35,9 +45,13 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     v.removeEventListener('emptied', stop)
     v.removeEventListener('play', stop)
     v.removeEventListener('seeked', reveal)
-    if (active.get(v) === stop) active.delete(v)
+    if (active.get(v) === stop) {
+      active.delete(v)
+      heldUntil.delete(v)
+    }
   }
   const reveal = () => {
+    heldUntil.delete(v)
     if (paint) cancelAnimationFrame(paint)
     paint = requestAnimationFrame(() => { paint = requestAnimationFrame(stop) })
   }
@@ -76,6 +90,7 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     if (!held) {
       v.after(canvas)
       held = true
+      heldUntil.set(v, Math.max(from, out - f / 2))
     }
   }
   const capture: FrameCb = (_, meta) => {

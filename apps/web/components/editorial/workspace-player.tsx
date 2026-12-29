@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
+import { pictureTime } from '@/lib/shot-tail'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { createPortal } from 'react-dom'
 import { MarkPlayer, type MarkPlayerHandle } from './mark-player'
@@ -60,7 +61,7 @@ export class WorkspaceHost extends React.Component<{children: React.ReactNode}, 
     const next = this.state.binding
     if (!next || next.slot === prev.binding?.slot) return
     const video = this.target?.querySelector('video')
-    if (video && video.readyState >= 1) next.props.onTime?.(video.currentTime)
+    if (video && video.readyState >= 1) next.props.onTime?.(pictureTime(video))
   }
   componentWillUnmount() {
     window.clearTimeout(this.expiry)

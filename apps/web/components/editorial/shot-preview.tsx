@@ -31,7 +31,7 @@ import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { firstFrame, ownPlayer } from '@/lib/first-frame'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
-import { holdShotTail } from '@/lib/shot-tail'
+import { holdShotTail, pictureTime } from '@/lib/shot-tail'
 import { sealShot, type Sealed } from '@/lib/shot-fence'
 import { RIDE, endsEarly, noteEnd, previewTime, rideIn, inlineShotClock, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
@@ -675,7 +675,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       }
       const waited = opens ? performance.now() - opens : 0
       setWaiting(waited < 600 ? 'no' : waited < GIVE_UP ? 'slow' : 'stuck')
-      setTime(v.currentTime)
+      setTime(pictureTime(v))
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)

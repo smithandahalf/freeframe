@@ -26,6 +26,7 @@ import { ShotTransport, type ShotPreviewProps } from './shot-preview'
 import { ZoomSlider } from '@/components/editorial/zoom-slider'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
+import { pictureTime } from '@/lib/shot-tail'
 import { useClipInfo } from '@/lib/clip-info'
 import { usePictureRate } from '@/lib/vfx'
 
@@ -224,8 +225,9 @@ export const MarkPlayer = React.forwardRef<
     const v = videoRef.current
     if (!v) return
     const tick = () => {
-      setNow(v.currentTime)
-      latestOnTime.current?.(v.currentTime)
+      const time = pictureTime(v)
+      setNow(time)
+      latestOnTime.current?.(time)
     }
     const meta = () => setDur(Number.isFinite(v.duration) ? v.duration : 0)
     // Already put on its place (usePlayheadMemory). The duration comes first.
@@ -290,7 +292,7 @@ export const MarkPlayer = React.forwardRef<
     const shown = Math.floor(v.currentTime / f1 + 1e-6) * f1
     seek(shown + frames * f1 + f1 / 2)
   }
-  React.useImperativeHandle(ref, () => ({ seek, toggle, time: () => videoRef.current?.currentTime ?? 0, duration: () => {
+  React.useImperativeHandle(ref, () => ({ seek, toggle, time: () => videoRef.current ? pictureTime(videoRef.current) : 0, duration: () => {
     const d = videoRef.current?.duration
     return d && Number.isFinite(d) ? d : 0
   }, video: () => videoRef.current, step, markIn, markOut,
