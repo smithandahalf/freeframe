@@ -38,9 +38,27 @@ export function coversJoin(ranges: TimeRanges, start: number, end: number) {
   return false
 }
 
+// A combined buffer reports the shorter track. On signed-CTS film the
+// audio can end ~80 ms before the playlist boundary even though all the
+// pictures arrived. Remember the observed end only at FRAG_BUFFERED, so
+// a later trim cannot be mistaken for the original audio lead.
+function bufferedEdge(ranges: TimeRanges, start: number, end: number) {
+  if (!(start > 0 && end > start)) return
+  for (let i = 0; i < ranges.length; i++) {
+    const edge = ranges.end(i)
+    if (ranges.start(i) <= start && edge > start && edge >= end - 0.15) return Math.min(edge, end)
+  }
+}
+
 export class ReviewHls extends Hls {
   private readonly joins = new Set<number>()
-  private readonly complete = new Set<number>()
+  private readonly complete = new Map<number, { end: number; edge: number }>()
+  private signed = new WeakSet<BufferAppendingData['frag']>()
+
+  private readonly clearSegments = () => {
+    this.complete.clear()
+    this.signed = new WeakSet()
+  }
   private recovering = false
 
   // Combined SourceBuffers in Chromium can report buffered audio before
@@ -60,16 +78,20 @@ export class ReviewHls extends Hls {
     this.on(Hls.Events.MEDIA_ATTACHED, (_, { media }) => media.addEventListener('seeking', this.checkJoin))
     this.on(Hls.Events.MEDIA_DETACHING, () => {
       this.media?.removeEventListener('seeking', this.checkJoin)
-      this.complete.clear()
+      this.clearSegments()
       this.recovering = false
     })
-    this.on(Hls.Events.BUFFER_FLUSHING, () => this.complete.clear())
-    this.on(Hls.Events.BUFFER_RESET, () => this.complete.clear())
-    this.on(Hls.Events.MANIFEST_LOADING, () => { this.joins.clear(); this.complete.clear(); this.recovering = false })
+    this.on(Hls.Events.BUFFER_FLUSHING, this.clearSegments)
+    this.on(Hls.Events.BUFFER_RESET, this.clearSegments)
+    this.on(Hls.Events.MANIFEST_LOADING, () => { this.joins.clear(); this.clearSegments(); this.recovering = false })
     this.on(Hls.Events.FRAG_BUFFERED, (_, { frag, part }) => {
       if (frag.type !== 'main' || typeof frag.sn !== 'number') return
       this.recovering = false
-      if (!part && !frag.gap && this.joins.has(frag.playlistOffset)) this.complete.add(frag.playlistOffset)
+      if (part || frag.gap || !this.media || !this.signed.delete(frag)) return
+      const start = frag.playlistOffset
+      const end = start + frag.duration
+      const edge = bufferedEdge(this.media.buffered, start, end)
+      if (edge !== undefined) this.complete.set(start, { end, edge })
     })
   }
 
@@ -79,8 +101,12 @@ export class ReviewHls extends Hls {
       if (signedVideo(d)) {
         const start = d.frag.playlistOffset
         if (start > 0) this.joins.add(start)
-        if (this.complete.has(start) && !d.part && !d.chunkMeta.partial && this.autoLevelEnabled &&
-            this.media && coversJoin(this.media.buffered, start, start + d.frag.duration)) return true
+        const prior = this.complete.get(start)
+        if (!d.part && !d.chunkMeta.partial) {
+          if (prior && Math.abs(prior.end - (start + d.frag.duration)) < 0.001 && this.autoLevelEnabled &&
+              this.media && coversJoin(this.media.buffered, start, prior.edge)) return true
+          this.signed.add(d.frag)
+        }
         // The buffer controller consumes the offset before app listeners run.
         if (usesVideoOrigin(d)) return super.trigger(event, { ...payload, offset: 0 })
       }
