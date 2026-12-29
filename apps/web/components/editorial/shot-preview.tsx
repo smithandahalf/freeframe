@@ -11,6 +11,7 @@
 import { TimelineRuler } from './timeline-ruler'
 import { TimelineZoom, useTimelineWindow } from './timeline-window'
 import { MusicStrip } from '@/components/editorial/music-strip'
+import { bindNativeShot } from '@/lib/native-shot'
 import { nextHear, useHear } from '@/lib/music-solo'
 import * as React from 'react'
 import { useWorkspacePref } from '@/hooks/use-workspace-pref'
@@ -857,6 +858,13 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   // Record frames into the shot: counted at the cut's rate.
   const rel = Math.round((time - shot.start) * cutFps)
   const shotFrames = givenShot.frames ?? Math.max(1, Math.round((givenShot.end - givenShot.start) / f1 + 0.5))
+  React.useLayoutEffect(() => {
+    if (!stage || !videoEl || !windowedRoot.current || !navigator.userAgent.includes('ReviewNativeLab/1')) return
+    return bindNativeShot(windowedRoot.current, videoEl, {
+      asset: options.assetId, version: options.versionId, key: shot.key,
+      start: shot.start, frames: shotFrames, fps,
+    })
+  }, [stage, videoEl, windowedRoot, options.assetId, options.versionId, shot.key, shot.start, shotFrames, fps])
   const outside = rel < 0 || rel >= shotFrames
   const iconBtn = 'inline-flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary outline-none hover:bg-white/10 hover:text-text-primary focus-visible:outline-none disabled:opacity-30'
 
