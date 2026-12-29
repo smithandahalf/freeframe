@@ -9,6 +9,16 @@ This is a rollout proposal. Publishing #405 to the preview does not change the p
 3. Restore isolated copies and compare counts and representative edits. Test one complete review session on each Mac, including a seven-frame and a 35-frame shot, the following shot, loops, saves and reopening from an old link. Record the exact candidate, previous image and rollback steps.
 4. After green checks and approval, pilot the stable candidate with internal reviewers. Make Workspace the default only after the pilot passes. Switch back immediately on wrong pictures, lost edits or broken access. Preserve newer writes. Resume feature development on Workspace after verification and keep the old interface available for one release cycle.
 
+## NAS pilot and rollback
+
+Both **Update now** and SSH start the copy of `nas-update.sh` already on disk. First install a release containing the updated script with Workspace **off**. Keep the preview separate. Do not use the production updater to deploy the preview branch.
+
+1. Rehearse on an isolated stack first. Put the restored external volume name in `FF_WORKSPACE_LIBRARY_VOLUME` in its private `.env.prod` because sudo can discard shell exports. Check the resolved Compose configuration and the database and storage targets. Keep `NEXT_PUBLIC_BASE_PATH=` empty.
+2. Before the approved switch, record the previous images and configuration, verify the database restore and independent nightly Character Lab backup, and retain the original encryption secret in private recovery storage. Finish uploads, transcription, Studio jobs and Live Room sessions. Pause edits in both interfaces.
+3. Only for the approved pilot, set a single plain `NEXT_PUBLIC_WORKSPACE=1` line in `.env.prod`. The updater adds the Workspace overlay after the NAS override. It builds the candidate and uses its private service to take an encrypted snapshot, check the existing library and compare every record and revision. A failed check stops before Compose restarts services. Resolve the mount, key or concurrent edit before retrying. Never restore a partial file.
+4. Keep the verified `backups/workspace-*/characters.sqlite` private. These per-update snapshots are separate from nightly retention. Check service health, HTTPS playback, saved work and queues at the root with the preview offline. Keep the backup worker running.
+5. To roll back, drain jobs and writes again, set `NEXT_PUBLIC_WORKSPACE=0` and redeploy the previously validated configuration and images. Keep the database, library, queue volumes and browser storage intact. Do not remove orphans or restore an old database over newer work. Recheck existing records at the original address.
+
 ## Playback acceptance before the pilot
 
 Build the official root with both `NEXT_PUBLIC_WORKSPACE=1` and `NEXT_PUBLIC_SECURE_PLAYBACK=1`. The build rejects a root Workspace without the second flag. Keep the preview offline during this rehearsal. Use an isolated project and a disposable browser profile.

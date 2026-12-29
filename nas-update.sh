@@ -56,6 +56,16 @@ fi
 # --- the same files for every service, every time ---
 [ -f .env.prod ] || fail ".env.prod not found in $(pwd)"
 COMPOSE+=(--env-file .env.prod)
+# Both Update now and SSH use the NAS file. Never let a shell export turn
+# on just the web build while leaving the routes and private service behind.
+WORKSPACE_FILE=""
+workspace_setting=$(grep -E '^[[:space:]]*(export[[:space:]]+)?NEXT_PUBLIC_WORKSPACE([[:space:]]|=|$)' .env.prod || true)
+case "$workspace_setting" in
+  ""|NEXT_PUBLIC_WORKSPACE=0) workspace=0 ;;
+  NEXT_PUBLIC_WORKSPACE=1) workspace=1; WORKSPACE_FILE=docker-compose.workspace.yml ;;
+  *) fail "Use a single NEXT_PUBLIC_WORKSPACE=0 or NEXT_PUBLIC_WORKSPACE=1 line in .env.prod." ;;
+esac
+[[ ${NEXT_PUBLIC_WORKSPACE:-$workspace} == "$workspace" ]] || fail "Conflicting NEXT_PUBLIC_WORKSPACE in shell and .env.prod."
 LIVE_FILE=""
 # The Live Room's MediaMTX only when switched on (it opens UDP 8189).
 if grep -qE '^LIVE_ENABLED=(true|1|yes)$' .env.prod; then LIVE_FILE=docker-compose.live.yml; fi
@@ -96,6 +106,14 @@ say "Checking out $BRANCH"
 git checkout -q -B "$BRANCH" "$REMOTE/$BRANCH"
 git log --oneline -1
 
+if [[ -n "$WORKSPACE_FILE" ]]; then
+  if [[ -n ${NEXT_PUBLIC_BASE_PATH:-} ]] || grep -Eq '^[[:space:]]*(export[[:space:]]+)?NEXT_PUBLIC_BASE_PATH[[:space:]]*=[[:space:]]*[^[:space:]#]' .env.prod; then
+    fail "Root Workspace needs an empty NEXT_PUBLIC_BASE_PATH. Nothing restarted."
+  fi
+  [[ -f "$WORKSPACE_FILE" && -f tools/workspace_snapshot.py ]] ||
+    fail "Workspace is enabled but this revision lacks its deployment files. Nothing restarted."
+fi
+
 # The Live Room on the Intel iGPU, where this machine has one. Anything that
 # goes wrong leaves it out, and the Live Room as it was (software).
 LIVE_GPU_FILE=""
@@ -107,7 +125,7 @@ fi
 
 # The compose files, chosen after the checkout: an optional file that this
 # update brings (e.g. docker-compose.sfx.yml) is then already here.
-for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $LIVE_GPU_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml; do
+for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $LIVE_GPU_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml $WORKSPACE_FILE; do
   if [ -f "$f" ]; then
     COMPOSE+=(-f "$f")
   elif [ "$f" = docker-compose.yml ]; then
@@ -136,8 +154,15 @@ say "Rebuilding"
 # newer Compose builds everything together anyway. So build one service at a
 # time; after the first, the workers' images are mostly cached. Each gets
 # one more try: the layers that finished are kept, so it's quick.
-mapfile -t SERVICES < <("${COMPOSE[@]}" config --services)
-[ "${#SERVICES[@]}" -gt 0 ] || fail "couldn't read the list of services from the compose files"
+services=$("${COMPOSE[@]}" config --services) || fail "Invalid Compose configuration. Nothing restarted."
+[[ -n "$services" ]] || fail "couldn't read the list of services from the compose files"
+if [[ -n "$WORKSPACE_FILE" ]]; then
+  grep -qx workspace-private <<< "$services" && grep -qx web <<< "$services" ||
+    fail "Missing Workspace services. Nothing restarted."
+  say "Workspace enabled at the production address"
+fi
+SERVICES=()
+while IFS= read -r s; do SERVICES+=("$s"); done <<< "$services"
 for s in "${SERVICES[@]}"; do
   echo "    building $s"
   if ! "${COMPOSE[@]}" build "$s"; then
@@ -145,6 +170,21 @@ for s in "${SERVICES[@]}"; do
     "${COMPOSE[@]}" build "$s" || fail "building $s failed twice. Nothing was restarted: the running version is unchanged."
   fi
 done
+
+if [[ -n "$WORKSPACE_FILE" ]]; then
+  say "Checking the existing library with the candidate image before restarting"
+  [[ ! -L backups ]] || fail "Expected a local backup directory."
+  snapshot_dir=$(mktemp -d backups/workspace-XXXXXXXX)
+  snapshot="$snapshot_dir/characters.sqlite"
+  script=$(cat tools/workspace_snapshot.py)
+  check=("${COMPOSE[@]}" run --rm --no-deps -T --entrypoint python workspace-private -B -c "$script")
+  (umask 077; "${check[@]}" backup </dev/null > "$snapshot.partial") ||
+    fail "Cannot snapshot the existing library. Nothing restarted."
+  "${check[@]}" verify-current < "$snapshot.partial" ||
+    fail "Library verification failed. Check the volume, original key and concurrent edits. Nothing restarted."
+  mv "$snapshot.partial" "$snapshot"
+  say "Verified $snapshot"
+fi
 
 say "Restarting"
 "${COMPOSE[@]}" up -d

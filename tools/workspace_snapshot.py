@@ -145,13 +145,25 @@ def main():
         print(json.dumps(compare_backup(Path(os.environ["FF_CAST_DB"]), latest, decrypt_password)))
     elif sys.argv[1:] == ["backup"] and not sys.stdout.isatty():
         snapshot(Path(os.environ["FF_CAST_DB"]), sys.stdout.buffer, decrypt_password)
-    elif sys.argv[1:] == ["verify"]:
+    elif sys.argv[1:] in (["verify"], ["verify-current"]):
         with TemporaryDirectory() as folder:
             import shutil
             path = Path(folder) / "rehearsal.sqlite"
             with path.open("xb") as handle:
                 shutil.copyfileobj(sys.stdin.buffer, handle)
-            print(json.dumps(inspect_copy(path, decrypt_password)))
+            if sys.argv[1] == "verify-current":
+                # Use the same startup validation as the new private service,
+                # including write access and the existing-library requirement.
+                from apps.api import workspace_cast
+                if os.environ.get("FF_CAST_REQUIRE_EXISTING") != "1":
+                    raise ValueError("Existing library required")
+                workspace_cast.verify_existing()
+                result = compare_backup(Path(os.environ["FF_CAST_DB"]), path, decrypt_password)
+                if not result["identical"]:
+                    raise ValueError("Library changed during verification")
+                print(json.dumps(result))
+            else:
+                print(json.dumps(inspect_copy(path, decrypt_password)))
     else:
         raise ValueError("Use nas-workspace-backup.sh")
 
