@@ -45,3 +45,25 @@ it('forwards only range and the ticket, without exposing upstream cookies or loc
   expect(Object.fromEntries(proxy.mock.calls[0][1].headers)).toEqual({'x-playback-ticket':'secret',range:'bytes=0-1'})
   expect(proxy.mock.calls[0][1].redirect).toBe('error')
 })
+
+it('keeps root leases and media on the official service with the preview offline', async () => {
+  vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '')
+  vi.stubEnv('NEXT_PUBLIC_WORKSPACE', '1')
+  const root = '/api/workspace-playback'
+  const key = asset + '/' + version
+  const backend = 'http://workspace-private:8000/playback/' + key
+  proxy.mockResolvedValueOnce(Response.json({mp4:true}, {headers:{'x-playback-ticket':'ticket'}}))
+  const lease = await POST(new Request(origin + root, request()))
+  expect(lease.headers.get('set-cookie')).toBe(
+    '__Secure-ff-play=ticket; Path=' + root + '/' + key + '/; Max-Age=300; Secure; HttpOnly; SameSite=Strict',
+  )
+  expect(proxy.mock.calls[0][0]).toBe(backend + '/lease')
+  proxy.mockResolvedValueOnce(new Response(null, {status:403}))
+  const req = new NextRequest(origin + root + '/' + key + '/0/seg_000.m4s', {
+    headers: {cookie:'__Secure-ff-play=ticket'},
+  })
+  const response = await GET(req, {params:Promise.resolve({path:[asset,version,'0','seg_000.m4s']})})
+  expect(proxy.mock.calls[1][0]).toBe(backend + '/0/seg_000.m4s')
+  expect(response.status).toBe(403)
+  expect(response.headers.get('cache-control')).toContain('no-store')
+})

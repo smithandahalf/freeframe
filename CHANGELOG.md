@@ -60,6 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Quick Look and the inline shot player can restart loops that run through the final frame of a film.
+- Protected players retry failed streams on renewed access, keeping the current position and leaving healthy players alone. Building Workspace at the official address now requires protected playback.
+- Replaying a shot immediately after it stops keeps the requested In while the player reloads the rest of the film.
+- Workspace rebuilds now distinguish a Docker or sudo access failure from a missing transcription route. The backup worker can compare a temporary copy of the latest nightly library with live records.
+- The opt-in Workspace deployment now serves protected playback at the root HTTPS address and can use a restored character library for rehearsal.
 - Web playback reloads the frames just after a trimmed shot and resumes loops at the marked In. Quick Look and double-click playback hold the final picture while sound finishes when hls.js cannot trim a shot.
 - Gang restores playback speed before switching sound, jumping to an edit or holding a picture. Rapid switches temporarily use the playback clocks for alignment.
 - Picture Changes asks for verification of manual VFX offsets after a cut change and flags source limits that the tracker cannot confirm. Timecode-based checks recognize fractional delivery rates paired with nominal cut rates.

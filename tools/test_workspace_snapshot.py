@@ -8,7 +8,7 @@ import unittest
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from workspace_snapshot import inspect_copy, snapshot, nightly
+from workspace_snapshot import compare_backup, inspect_copy, snapshot, nightly
 
 
 class SnapshotTests(unittest.TestCase):
@@ -46,6 +46,25 @@ class SnapshotTests(unittest.TestCase):
         restored.write_bytes(out.getvalue()[:70])
         with self.assertRaises(sqlite3.DatabaseError):
             inspect_copy(restored, self.key.decrypt)
+
+    def test_rehearsal_detects_equal_counts_with_different_corrections(self):
+        self.add("face1", dict(kind="face", id="1", name="Original"))
+        saved = self.path.with_name("nightly.sqlite")
+        with saved.open("wb") as out:
+            snapshot(self.path, out, self.key.decrypt)
+        data = saved.read_bytes()
+        self.assertTrue(compare_backup(self.path, saved, self.key.decrypt)["identical"])
+        changed = self.key.encrypt(json.dumps(dict(kind="face", id="1", name="Changed")).encode()).decode()
+        self.db.execute("UPDATE library SET payload=?,rev=3", (changed,))
+        self.db.commit()
+        result = compare_backup(self.path, saved, self.key.decrypt)
+        self.assertEqual(result["live"], result["restored"])
+        self.assertFalse(result["identical"])
+        self.assertNotIn("Changed", json.dumps(result))
+        self.assertEqual(saved.read_bytes(), data)
+        self.assertEqual(self.db.execute("SELECT rev FROM library").fetchone(), (3,))
+        with self.assertRaises(InvalidToken):
+            compare_backup(self.path, saved, Fernet(Fernet.generate_key()).decrypt)
 
     def test_nightly_rotation_preserves_manual_and_last_good_on_error(self):
         from datetime import date

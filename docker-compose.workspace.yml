@@ -30,8 +30,10 @@ services:
     build:
       args:
         NEXT_PUBLIC_WORKSPACE: "1"
+        NEXT_PUBLIC_SECURE_PLAYBACK: "1"
     environment:
       NEXT_PUBLIC_WORKSPACE: "1"
+      NEXT_PUBLIC_SECURE_PLAYBACK: "1"
       FF_WORKSPACE_SPEAKERS: "1"
       FF_STUDIO_SPOOL: /app/studio-spool
     depends_on:
@@ -44,7 +46,8 @@ services:
       - traefik.http.routers.workspace-api.entrypoints=web
       - traefik.http.routers.workspace-api.priority=110
       - traefik.http.routers.workspace-api.service=web
-      - 'traefik.http.routers.workspace-api-secure.rule=Path(`/api/workspace-characters`) || Path(`/api/workspace-music`) || Path(`/api/workspace-speakers`) || Path(`/api/workspace-transcription`) || Path(`/api/character-scan`)'
+      # Only HTTPS can issue or use a playback cookie. Preserve /api for Next.
+      - 'traefik.http.routers.workspace-api-secure.rule=Path(`/api/workspace-characters`) || Path(`/api/workspace-music`) || Path(`/api/workspace-speakers`) || Path(`/api/workspace-transcription`) || Path(`/api/character-scan`) || Path(`/api/workspace-playback`) || PathPrefix(`/api/workspace-playback/`)'
       - traefik.http.routers.workspace-api-secure.entrypoints=websecure
       - traefik.http.routers.workspace-api-secure.tls=true
       - traefik.http.routers.workspace-api-secure.priority=110
@@ -65,5 +68,5 @@ services:
 volumes:
   character-library:
     external: true
-    name: freeframe-workspace-library
+    name: ${FF_WORKSPACE_LIBRARY_VOLUME:-freeframe-workspace-library}
   official-studio:

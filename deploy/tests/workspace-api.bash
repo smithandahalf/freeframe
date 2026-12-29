@@ -7,6 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 touch "$tmp/.env.prod"
 git() {
   case "$*" in
+    'archive synthetic:apps/web') echo fixture ;;
     'rev-parse --show-toplevel') echo "$tmp" ;;
     'rev-parse --verify refs/remotes/origin/codex/preview-workspace^{commit}') echo synthetic ;;
     *) return 1 ;;
@@ -15,6 +16,14 @@ git() {
 docker() {
   case "$1 ${2:-}" in
     'info ') return 0 ;;
+    'build -f') cat >/dev/null ;;
+    'run --rm')
+      [[ "$*" == *'--entrypoint node '* ]] || exit 1
+      case "$scenario" in
+        expired) return 1 ;;
+        missing-route) echo missing ;;
+        present) echo present ;;
+      esac ;;
     'ps --filter') [[ "$3" == label=com.docker.compose.service=traefik ]] && echo router ;;
     'network inspect') printf '001\n002\n003\n004\n' ;;
     'inspect -f')
@@ -50,4 +59,15 @@ done
 for scenario in missing clash mixed; do
   if check >"$tmp/result" 2>&1; then exit 1; fi
   grep -Eq 'No running API|claim the API|Different API images' "$tmp/result"
+done
+
+# Stop before the library check. A Docker failure cannot prove a missing route.
+for scenario in expired missing-route present; do
+  # shellcheck source=/dev/null
+  if (set --; source "$script") >"$tmp/result" 2>&1; then exit 1; fi
+  case "$scenario" in
+    expired) grep -q 'Check sudo and Docker access' "$tmp/result" ;;
+    missing-route) grep -q 'lacks the transcription route' "$tmp/result" ;;
+    present) grep -q 'Checking the persistent project character library' "$tmp/result" ;;
+  esac
 done

@@ -1,5 +1,6 @@
 'use client'
 
+import { onPlaybackRenewed } from '@/lib/playback-renewed'
 import Hls, { type Level } from 'hls.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
@@ -287,7 +288,7 @@ export function useVideoPlayer(
   // itself (a few hundred bytes), since Safari exposes none. Which one Auto
   // is showing is told from the decoded picture's size, and only where
   // exactly one rendition has that size. Returns its cleanup.
-  const startNative = useCallback((video: HTMLVideoElement, src: string) => {
+  const startNative = useCallback((video: HTMLVideoElement, src: string, resumeAt?: number) => {
     const master = new URL(src, window.location.href).toString()
     const state = { master: src, playing: src, variants: [] as MasterVariant[] }
     nativeRef.current = state
@@ -300,7 +301,7 @@ export function useVideoPlayer(
     }
     video.addEventListener('resize', showing)
     // Where to open (the universal playhead), once the stream's length is known.
-    const startAt = startAtRef.current?.() ?? null
+    const startAt = resumeAt ?? startAtRef.current?.() ?? null
     const onMeta = () => {
       if (startAt === null || !(startAt > 0)) return
       const to = Math.min(startAt, video.duration || startAt)
@@ -408,11 +409,27 @@ export function useVideoPlayer(
     video.addEventListener('loadedmetadata', onMeta, { once: true })
   }, [])
 
+  const retryPlace = useRef<{ src: string; at: number; playing: boolean } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+
   // HLS + video element setup
   useEffect(() => {
     const video = videoRef.current
     if (!video || !src) return
 
+    let resume = retryPlace.current?.src === src ? retryPlace.current : null
+    retryPlace.current = null
+    let failed = false
+    const unsubscribeLease = onPlaybackRenewed(src, () => {
+      // Healthy players sharing the cookie must never move. Read the clock
+      // after the reply so a seek or pause during the outage wins.
+      if (!failed || videoRef.current !== video) return
+      failed = false
+      retryPlace.current = resume ?? {
+        src, at: video.currentTime, playing: !video.paused && !video.ended,
+      }
+      setAttempt(n => n + 1)
+    })
     setError(null)
     setIsLoading(true)
 
@@ -420,7 +437,13 @@ export function useVideoPlayer(
       video.playbackRate = playbackRateRef.current
       setDuration(video.duration)
       // Where it opens (the universal playhead), rather than 0 until it's there.
-      const opens = startAtRef.current?.() ?? null
+      const opens = resume?.at ?? startAtRef.current?.() ?? null
+      if (resume) {
+        const place = resume
+        resume = null
+        if (Math.abs(video.currentTime - place.at) > 1e-6) video.currentTime = place.at
+        if (place.playing) void video.play().catch(() => {})
+      }
       if (opens !== null && opens > 0 && video.paused && video.currentTime < 0.001) setCurrentTime(Math.min(opens, video.duration || opens))
       setIsLoading(false)
     }
@@ -456,7 +479,13 @@ export function useVideoPlayer(
       if (!detached) setPlayheadTime(video.currentTime)
     }
     const onWaiting = () => setIsLoading(true)
-    const onCanPlay = () => setIsLoading(false)
+    const onCanPlay = () => {
+      if (failed && !video.error) {
+        failed = false
+        setError(null)
+      }
+      setIsLoading(false)
+    }
     const onVolumeChange = () => {
       setVolumeState(video.volume)
       setIsMuted(video.muted)
@@ -467,6 +496,7 @@ export function useVideoPlayer(
       if (!detached) setPlayheadTime(video.duration)
     }
     const onError = () => {
+      failed = true
       setIsLoading(false)
       setError('Video playback error')
     }
@@ -508,7 +538,7 @@ export function useVideoPlayer(
     const native = isHlsSource && (usesNativeHls(video, steady, engine) || !Hls.isSupported())
     if (transferred?.hls || (!transferred && isHlsSource && !native)) {
       video.dataset.engine = 'hlsjs'
-      const startAt = startAtRef.current?.() ?? null
+      const startAt = resume?.at ?? startAtRef.current?.() ?? null
       const hls = transferred?.hls ?? new ReviewHls({
         // FreeFrame VOD has no ad breaks. The interstitials controller
         // otherwise replays a cancelled section after a decoder reset.
@@ -561,6 +591,7 @@ export function useVideoPlayer(
 
       const fatal = (_event: unknown, data: {fatal:boolean; type:string}) => {
         if (data.fatal) {
+          failed = true
           setError(`HLS error: ${data.type}`)
           setIsLoading(false)
         }
@@ -598,7 +629,7 @@ export function useVideoPlayer(
       }
     } else if (!transferred && native) {
       video.dataset.engine = 'native'
-      disposeNative = startNative(video, src)
+      disposeNative = startNative(video, src, resume?.at)
     } else if (!transferred) {
       // Direct URL (mp4, mp3, etc.)
       video.dataset.engine = 'file'
@@ -618,6 +649,7 @@ export function useVideoPlayer(
     }
 
     return () => {
+      unsubscribeLease()
       // The element outlives this source, so a retry armed for it must not.
       cancelPlayRetry()
       stopKeeping()
@@ -642,7 +674,7 @@ export function useVideoPlayer(
       if (!releaseMedia(video)) hlsRef.current?.destroy()
       hlsRef.current = null
     }
-  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative, setActiveAnnotation])
+  }, [src, attempt, setPlayheadTime, cancelPlayRetry, detached, steady, startNative, setActiveAnnotation])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 

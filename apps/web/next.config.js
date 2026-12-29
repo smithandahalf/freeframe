@@ -5,6 +5,10 @@
  */
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH || ''
 
+if (!basePath && process.env.NEXT_PUBLIC_WORKSPACE === '1' && process.env.NEXT_PUBLIC_SECURE_PLAYBACK !== '1') {
+  throw new Error('Root Workspace requires NEXT_PUBLIC_SECURE_PLAYBACK=1 at build time.')
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   basePath,

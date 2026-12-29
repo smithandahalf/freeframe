@@ -169,6 +169,35 @@ describe('nothing after the shot', () => {
     expect(Object.getOwnPropertyNames(video).filter((n) => ['duration', 'currentTime', 'seeking'].includes(n))).toEqual([])
   })
 
+  it('gives an immediate replay priority over the former Out during reload', async () => {
+    const { hls, video, fence, heard } = make()
+    await fence.close(8, 7.98, () => {})
+    video.currentTime = 7.98
+    fence.open()
+    await settle()
+    video.dispatchEvent(new Event('seeking')) // the original pause settling
+    expect(hls.startLoad).toHaveBeenCalledTimes(1)
+    video.currentTime = 0
+    video.dispatchEvent(new Event('seeking'))
+    expect(hls.startLoad).toHaveBeenLastCalledWith(0)
+    expect(heard.buffered).toHaveLength(0)
+    video.dispatchEvent(new Event('seeking'))
+    expect(hls.startLoad).toHaveBeenCalledTimes(2)
+    expect(video.currentTime).toBe(0)
+  })
+
+  it('leaves ordinary backward seeks alone after the refetch finishes', async () => {
+    const { hls, video, fence, heard } = make()
+    await fence.close(8, 7.98, () => {})
+    fence.open()
+    await settle()
+    heard.buffered.forEach(fn => fn('buffered', {}))
+    video.currentTime = 2
+    video.dispatchEvent(new Event('seeking'))
+    expect(hls.startLoad).toHaveBeenCalledTimes(1)
+    expect(video.currentTime).toBe(2)
+  })
+
   it('reloads from a loop target requested during reopen, including zero', async () => {
     const { hls, video, fence } = make()
     await fence.close(8, 7.98, () => {})

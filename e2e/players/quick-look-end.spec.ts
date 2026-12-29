@@ -248,3 +248,13 @@ test('Quick Look keeps the final picture while playing through the last frame ne
   const pause = await page.locator('[role="dialog"] video').getAttribute('data-pause-at')
   expect(Number(pause)).toBeGreaterThanOrEqual(286 * 1001 / 24000 - 0.025)
 })
+
+test('a seven-frame loop reaching the physical film end restarts on its In', async ({ page }) => {
+  await open(page, '24', 281, 287, { 'ff:vfx-preview-loop': '1' })
+  const { seen } = await watch(page, 1800, 6500)
+  const frames = seen.map(s => s.n).filter(n => n > 0)
+  expect(frames[0]).toBe(281)
+  expect(Math.min(...frames)).toBe(281)
+  expect(Math.max(...frames)).toBe(287)
+  expect(frames.filter((n, i) => n === 281 && frames[i - 1] === 287).length).toBeGreaterThanOrEqual(2)
+})

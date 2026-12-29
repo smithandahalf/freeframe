@@ -5,9 +5,18 @@ This is a rollout proposal. Publishing #405 to the preview does not change the p
 ## Release checklist
 
 1. Freeze a preview revision for review. Use Web in Review and the browser. Keep Native Lab separate. Codex fixes blockers and Claude checks that exact revision independently. Defer new features until the switch is verified.
-2. Before the root rehearsal, add `NEXT_PUBLIC_SECURE_PLAYBACK=1` to the production Workspace build and route both `/api/workspace-playback` and its media subpaths to the web service over HTTPS. The five existing integration routes alone are insufficient. Test renewed and expired access, access revocation, wrong versions and restricted share links. Verify playback with the preview stopped.
+2. During the root rehearsal, verify that the opt-in overlay sets `NEXT_PUBLIC_SECURE_PLAYBACK=1` and routes both `/api/workspace-playback` and its media subpaths to the web service over HTTPS. Test renewed and expired access, access revocation, wrong versions and restricted share links. Verify playback with the preview stopped.
 3. Restore isolated copies and compare counts and representative edits. Test one complete review session on each Mac, including a seven-frame and a 35-frame shot, the following shot, loops, saves and reopening from an old link. Record the exact candidate, previous image and rollback steps.
 4. After green checks and approval, pilot the stable candidate with internal reviewers. Make Workspace the default only after the pilot passes. Switch back immediately on wrong pictures, lost edits or broken access. Preserve newer writes. Resume feature development on Workspace after verification and keep the old interface available for one release cycle.
+
+## Playback acceptance before the pilot
+
+Build the official root with both `NEXT_PUBLIC_WORKSPACE=1` and `NEXT_PUBLIC_SECURE_PLAYBACK=1`. The build rejects a root Workspace without the second flag. Keep the preview offline during this rehearsal. Use an isolated project and a disposable browser profile.
+
+- Loop the final seven frames in Quick Look and the inline player. Check multiple restarts from In, then disable looping and check the held final picture. Include an older stream and a current stream.
+- Deny playlist access until the player reports failure. Restore access and reconnect. The player should request a fresh lease, reopen the same version and return to its position. Check this while paused and while playing. A still-denied request must never open an unprotected source.
+- While waiting, switch cuts and verify the earlier response cannot move the new cut. Refocus a healthy player and check that its playlist stays attached. Independently verify saved work after reload.
+- Record the tested revision, operating system, player engine, observed first and last pictures and any audio interruption. Keep the candidate in preview if a real-device check is outstanding.
 
 ## Start with one development target
 
@@ -51,13 +60,23 @@ The root build can opt into the Workspace integrations with the build argument `
 
 ### Production rehearsal
 
-For a root rehearsal combine `docker-compose.prod.yml` and the opt-in `docker-compose.workspace.yml` overlay. Use an isolated copy of the existing `freeframe-workspace-library` volume and the same encryption settings. A missing external library should stop the rehearsal. The overlay enables the build flag, adds a private authenticated API built from the same checkout, and routes the five exact Workspace paths under `/api` to the web service. All other API traffic stays with FastAPI. Keep the preview and production project on the same origin for existing Review records.
+For a root rehearsal combine `docker-compose.prod.yml` and the opt-in `docker-compose.workspace.yml` overlay. Use an isolated host, test database, storage and worker configuration. Set `FF_WORKSPACE_LIBRARY_VOLUME` in the Compose shell to the name of an existing restored copy before rendering the configuration. Verify the resolved volume name and encryption settings before starting anything. The default volume name `freeframe-workspace-library` targets live data. A separate Compose project name alone does not isolate it. A missing external library should stop the rehearsal. The overlay enables the build flag, adds a private authenticated API built from the same checkout, and routes the five exact Workspace paths under `/api` to the web service. The HTTPS router also sends the playback lease and media requests there without stripping `/api`. All other API traffic stays with FastAPI. Keep the preview and production project on the same origin for existing Review records.
 
 The official web service has its own Studio queue. Drain pending jobs and collect completed reports before switching. Keep the original preview spool intact for rollback. A priority 110 rule sends the existing Studio helper's exact `/workspace-preview/api/character-scan` address to that same official queue, stripping the prefix internally. This rule takes precedence over preview even when both interfaces are running. Never redirect a helper POST or run two web replicas on the same spool. Test with preview stopped, then repeat with preview running. To roll back, drain the official queue first, remove the overlay, restore the previous image and resume the preview. Keep both volumes.
 
 ### Nightly character backups
 
 The NAS preview rebuild installs a separate `freeframe-character-backup` worker. It has no network and mounts the original character library read-only. At startup it catches up on a missed daily copy. It follows the API container's `TZ`, `BACKUP_HOUR` and `BACKUP_KEEP` when present, defaulting to Los Angeles time, 03:00 and 14 copies. It reopens the copy and decrypts every record before publishing under `backups/character-nightly`. Failed attempts retry every five minutes. Rotation applies only to the worker's dated files after verification. Removing the preview leaves the worker in place. After a rebuild check `sudo docker logs --tail 5 freeframe-character-backup` for a dated verification and counts. Include this folder in your protected off-device backup. Preserve the original encryption secret independently. Neither the pairing nor local Review data nor the Studio vault is stored in these files.
+
+### Compare the latest backup before switching
+
+Run this in a reviewed checkout on the NAS with the existing backup worker running.
+
+```bash
+sudo docker exec freeframe-character-backup python -B -c "$(cat tools/workspace_snapshot.py)" rehearse
+```
+
+The worker checks a temporary copy of the latest nightly file against a read-only transaction on the shared library. Only totals and the comparison result are printed. A false result can reflect later edits even when counts match. Verify a fresh backup before switching. This check covers the shared library only. Rehearse the full database restore on an isolated host.
 
 ### Evidence to collect before switching
 

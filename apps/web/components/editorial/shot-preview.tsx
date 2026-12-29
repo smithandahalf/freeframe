@@ -576,7 +576,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       // If a trim is unavailable, keep sound running under the last
       // in-range picture. Quick Look keeps its existing native stop.
       if (tail.current?.protect()) {
-        if (v.currentTime < last + f) return
+        if (!v.ended && v.currentTime < last + f) return
         tail.current.settle()
         tail.current = null
       }
@@ -586,6 +586,14 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       cancelSettle.current = seekOncePaused(v, last + f / 2)
       if (loopRef.current) delayed.current = setTimeout(begin, Math.max(0, left) * 1000)
     }
+    // At the physical end the browser pauses before the clock can stop
+    // the shot. Ignore late events from a previous shot or a sealed trim.
+    const onFilmEnd = () => {
+      if (!v.ended || v.seeking || starting.current || sealed.current?.on()) return
+      const { last, f } = bounds()
+      if (v.currentTime >= last && v.currentTime <= last + 2 * f) stopOnLast()
+    }
+    v.addEventListener('ended', onFilmEnd)
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       lastFrameRef.current = performance.now()
       if (v.seeking) {
@@ -690,6 +698,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     }
     raf = requestAnimationFrame(tick)
     return () => {
+      v.removeEventListener('ended', onFilmEnd)
       window.clearTimeout(recovery)
       cancelAnimationFrame(raf)
       clearTimeout(stopTimer)

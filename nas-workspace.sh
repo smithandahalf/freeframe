@@ -85,9 +85,14 @@ git archive "$SHA:apps/web" | "${DOCKER[@]}" build -f Dockerfile.prod \
   --build-arg NEXT_PUBLIC_SECURE_PLAYBACK=1 \
   --label "freeframe.workspace.revision=$SHA" -t "$IMAGE" -
 # Catch a stale or incomplete build before replacing either preview container.
-"${DOCKER[@]}" run --rm --network none --entrypoint node "$IMAGE" \
-  -e 'process.exit(require("fs").existsSync("/app/.next/server/app/api/workspace-transcription/route.js") ? 0 : 1)' ||
-  fail "New image lacks the transcription route. Existing preview left running."
+route_check=$("${DOCKER[@]}" run --rm --network none --entrypoint node "$IMAGE" \
+  -e 'console.log(require("fs").existsSync("/app/.next/server/app/api/workspace-transcription/route.js") ? "present" : "missing")') ||
+  fail "Docker could not check the new image. Check sudo and Docker access. Existing preview left running."
+case "$route_check" in
+  present) ;;
+  missing) fail "New image lacks the transcription route. Existing preview left running." ;;
+  *) fail "Unexpected image check result. Existing preview left running." ;;
+esac
 # Reuse the live API image for its auth, authorization and transcript memory.
 # No migration, public port, Traefik route or change to the production API.
 say "Checking the persistent project character library."

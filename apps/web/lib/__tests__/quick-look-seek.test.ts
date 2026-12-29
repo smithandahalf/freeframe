@@ -138,3 +138,13 @@ describe('inline WebKit shot endings', () => {
     expect(rideIn(1001 / 60000, 8, 30)).toBe(false)
   })
 })
+
+it('settles an ended film immediately without leaving a pending pause listener', () => {
+  const video = Object.assign(new EventTarget(), { paused:true, currentTime:12 })
+  const cancel = seekOncePaused(video as HTMLVideoElement, 11.98)
+  expect(video.currentTime).toBe(11.98)
+  video.currentTime = 3
+  video.dispatchEvent(new Event('pause'))
+  expect(video.currentTime).toBe(3)
+  cancel()
+})

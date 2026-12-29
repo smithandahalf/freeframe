@@ -39,6 +39,11 @@ export function previewTime(frameStart: number, out: number, frameDuration: numb
  *  the same moment as the pause can finish without redrawing the picture.
  *  Returns a cancel, for when something else has moved the picture meanwhile. */
 export function seekOncePaused(video: HTMLVideoElement, t: number): () => void {
+  // Natural completion has already dispatched pause. No second event follows.
+  if (video.paused) {
+    video.currentTime = t
+    return () => {}
+  }
   const settle = () => {
     if (video.paused) video.currentTime = t
   }

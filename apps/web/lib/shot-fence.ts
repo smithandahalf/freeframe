@@ -250,6 +250,15 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   const freshen = (end: number) => {
     again?.()
     const at = now()
+    // Before the first replacement fragment arrives hls.js can still seek
+    // back to its remembered Out. A new backward seek (including a replay)
+    // owns the load position now. Retire the old decoder nudge first.
+    const retarget = () => {
+      const target = now()
+      if (Math.abs(target - at) <= 1e-3) return
+      again?.()
+      if (!gone && !closed && target < at) hls.startLoad(target)
+    }
     const go = () => {
       again?.()
       if (!gone && !closed && Math.abs(now() - at) < 1) move(now() + 1e-4)
@@ -261,9 +270,11 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     again = () => {
       again = null
       hls.off(events.FRAG_BUFFERED, look)
+      video.removeEventListener('seeking', retarget)
       video.removeEventListener('play', go)
     }
     hls.on(events.FRAG_BUFFERED, look)
+    video.addEventListener('seeking', retarget)
     video.addEventListener('play', go)
   }
 

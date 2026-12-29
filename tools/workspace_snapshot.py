@@ -41,6 +41,24 @@ def inspect_copy(path, decrypt):
         return inventory(db, decrypt)
 
 
+def compare_backup(source, backup, decrypt):
+    """Check the restored copy against a consistent live read without printing records."""
+    from itertools import zip_longest
+    with TemporaryDirectory() as folder:
+        import shutil
+        copy = Path(folder) / "restored.sqlite"
+        shutil.copyfile(backup, copy)
+        with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as live, \
+                closing(sqlite3.connect(copy.as_uri() + "?mode=ro", uri=True)) as saved:
+            for db in (live, saved):
+                db.execute("PRAGMA trusted_schema=OFF")
+                db.execute("BEGIN")
+            result = {"live": inventory(live, decrypt), "restored": inventory(saved, decrypt)}
+            query = "SELECT project,item,rev,payload FROM library ORDER BY project,item"
+            result["identical"] = all(a == b for a, b in zip_longest(live.execute(query), saved.execute(query)))
+            return result
+
+
 def snapshot(source, output, decrypt):
     # Read a consistent snapshot, including committed pages in a WAL.
     with TemporaryDirectory() as folder:
@@ -115,6 +133,16 @@ def main():
     from apps.api.services.crypto_service import decrypt_password
     if sys.argv[1:] == ["nightly"]:
         run_nightly(decrypt_password)
+    elif sys.argv[1:] == ["rehearse"]:
+        import re
+        backups = sorted(p for p in Path("/backups").iterdir()
+                         if re.fullmatch(r"characters-\d{4}-\d{2}-\d{2}\.sqlite", p.name)
+                         and not p.is_symlink() and p.is_file())
+        if not backups:
+            sys.exit("No dated character backup found.")
+        latest = backups[-1]
+        print("Checking", latest.name, flush=True)
+        print(json.dumps(compare_backup(Path(os.environ["FF_CAST_DB"]), latest, decrypt_password)))
     elif sys.argv[1:] == ["backup"] and not sys.stdout.isatty():
         snapshot(Path(os.environ["FF_CAST_DB"]), sys.stdout.buffer, decrypt_password)
     elif sys.argv[1:] == ["verify"]:
