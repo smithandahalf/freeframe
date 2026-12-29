@@ -96,6 +96,48 @@ async function picture(page: Page) {
 }
 
 const PREFIX = process.env.WORKSPACE_PREFIX ?? ''
+
+test('Cut List keeps the clip name through Out until stepping into the next shot', async ({ page }) => {
+  test.skip(!bursts, 'Requires the synthetic AAC ladder')
+  const world = makeWorld({ clip: `${APP}${PREFIX}/harness/bursts/r23976/0/playlist.m3u8` })
+  const vfx = world.vfx
+  world.vfx = (...args) => {
+    const result = vfx(...args)
+    result.import.cut_points = [0, 45, 52, 123, 174].map(frame => START + frame)
+    result.import.cut_clips = ['Before', 'Short', 'Long', 'After', 'End']
+    return result
+  }
+  await serveApi(page, world)
+  await page.goto(PREFIX + review('?version=v3'))
+  await page.locator('button[data-tab="sync"]').click()
+  const stage = page.locator('[data-workspace-picture] [data-stage]')
+  const video = stage.locator('video')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2)
+  await video.evaluate((v: HTMLVideoElement) => { v.muted = false; v.volume = 0.2 })
+  for (const [index, name, next] of [[1, 'Short', 'Long'], [2, 'Long', 'After'], [1, 'Short', 'Long']] as const) {
+    const row = page.locator(`[data-cut-row="${index}"]`)
+    await row.click()
+    await expect(stage).toContainText(name)
+    // Polling only the final still would miss a one-refresh flash.
+    const watch = await stage.evaluateHandle((el, nextName) => {
+      const result = { started: false, flashed: false }
+      const observer = new MutationObserver(() => {
+        if (el.textContent?.includes(nextName)) result.flashed = true
+      })
+      observer.observe(el, { subtree: true, childList: true, characterData: true })
+      el.querySelector('video')!.addEventListener('playing', () => { result.started = true }, { once: true })
+      return { result, observer }
+    }, next)
+    await row.dblclick()
+    await expect.poll(() => watch.evaluate(w => w.result.started)).toBe(true)
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && !v.seeking)).toBe(true)
+    await expect(stage).toContainText(name)
+    expect(await watch.evaluate(w => { w.observer.disconnect(); return w.result.flashed })).toBe(false)
+    await watch.dispose()
+    await page.keyboard.press('ArrowRight')
+    await expect(stage).toContainText(next)
+  }
+})
 // How it was opened: from Review (hls.js), or straight in one of the tools that
 // start on Safari's own player.
 const CASES = [

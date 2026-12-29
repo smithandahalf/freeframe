@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { A, ME, P, makeWorld, review, serveApi } from './workspace-world'
+import { A, APP, ME, P, makeWorld, review, serveApi } from './workspace-world'
 
 // Exercise real IndexedDB and non-extractable keys in a disposable browser
 // profile. Run against both the preview and the opt-in root build.
@@ -43,7 +43,9 @@ test('Workspace reads the original encrypted cut and pairing without replacing e
     return Array.from(new Uint8Array(report.data))
   },{id,job,owner:ME})
   // No access to live services. A missing server receipt must be visible.
-  await page.route('**/workspace-preview/api/**', route=>route.fulfill({status:503}))
+  await page.route(url => url.origin === new URL(APP).origin &&
+    /^\/(?:workspace-preview\/)?api\/(?:workspace-|character-scan)/.test(url.pathname),
+    route => route.fulfill({status:503}))
   await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('/transcript?version=v3'))
   await page.getByRole('button',{name:'Characters',exact:true}).click()
   await page.getByRole('button',{name:'Advanced',exact:true}).click()
