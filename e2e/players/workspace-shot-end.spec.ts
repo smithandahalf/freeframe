@@ -49,8 +49,24 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
       return frame
     }
     let sawCover = false, black = false, previous = 0, gap = 0
+    // The shot opens while paused. Only sample after this click's cover
+    // has been raised or its seek has completed, never the previous row.
+    let clicked = false, opening = false
+    const click = () => { clicked = true }
+    document.addEventListener('click', click, { capture: true, once: true })
+    const record = () => {
+      const n = visibleFrame()
+      if (first < 0) first = n
+      else if (second < 0 && n !== first) second = n
+      high = Math.max(high, n)
+    }
     const look = () => {
       if (finished) return
+      if (short && clicked && !playing) {
+        const cover = v.closest('[data-stage]')?.querySelector<HTMLElement>('[data-shot-cover]')
+        if (cover?.style.opacity === '1') opening = true
+        if (opening && cover?.style.opacity === '0' && !v.seeking && v.readyState >= 2) record()
+      }
       if (playing) {
         const now = performance.now()
         gap = Math.max(gap, now - previous)
@@ -61,9 +77,7 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
         if (cover?.style.opacity === '1') black = true
       }
       if (playing && v.readyState >= 2 && ((short && second < 0) || at() > -5)) {
-        const n = visibleFrame()
-        if (second < 0 && n !== first) second = n
-        high = Math.max(high, n)
+        record()
       }
       requestAnimationFrame(look)
     }
@@ -72,20 +86,24 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
       if (playing && !v.paused) far = Math.max(far, at())
       if ((pausedAt && performance.now() - pausedAt > 800) || performance.now() - t0 > 12_000) {
         clearInterval(poll)
+        document.removeEventListener('click', click, true)
         v.removeEventListener('play', play); v.removeEventListener('pause', pause); v.removeEventListener('seeked', seeked)
         finished = true
         done({ sawCover, black, gap, first, second, high, stopped, held: stopped < 0 && seekedAt ? seekedAt - pausedAt : 0, far, rest: Math.floor(v.currentTime * (fps as number) + 1e-3), paused: v.paused })
       }
     }, 4)
     const play = () => {
-      if (sample && v.readyState >= 2) first = visibleFrame()
+      if (sample && v.readyState >= 2) record()
       previous = performance.now()
       playing = true
       pausedAt = seekedAt = 0
       far = -999
     }
     const pause = () => { if (playing) { pausedAt = performance.now(); stopped = at(); far = Math.max(far, stopped) } }
-    const seeked = () => { if (pausedAt) seekedAt = performance.now() }
+    const seeked = () => {
+      if (pausedAt) seekedAt = performance.now()
+      if (clicked && !playing) opening = true
+    }
     v.addEventListener('play', play); v.addEventListener('pause', pause); v.addEventListener('seeked', seeked)
   })
 }, [VIDEO, last, FPS, bursts, shortShots] as const)

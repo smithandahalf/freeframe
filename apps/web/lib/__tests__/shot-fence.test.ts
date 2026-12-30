@@ -35,7 +35,7 @@ function setup() {
     startLoad: vi.fn(() => { film.end = 20 }),
   }
   const video = document.createElement('video')
-  const events = { BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing', BUFFER_FLUSHED: 'flushed' } as unknown as typeof Events
+  const events = { LEVEL_SWITCHING: 'switching', BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing', BUFFER_FLUSHED: 'flushed' } as unknown as typeof Events
   const detach = attachShotFence(video, hls as unknown as Hls, events, hls.reopen)
   heard.attached.forEach((fn) => fn('attached', { mediaSource: source }))
   return { film, hls, source, buffer, video, detach, heard, fence: shotFence(video)! }
@@ -43,7 +43,7 @@ function setup() {
 
 describe('nothing after the shot', () => {
   const real = ['currentTime', 'duration', 'ended'].map((n) => [n, Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, n)!] as const)
-  let film: { length: number; at: number; state: string }
+  let film: { length: number; at: number; state: string; end: number }
   beforeEach(() => {
     Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { configurable: true, get: () => film.at, set: (t: number) => { film.at = Math.min(t, film.length) } })
     Object.defineProperty(HTMLMediaElement.prototype, 'duration', { configurable: true, get: () => film.length })
@@ -274,7 +274,7 @@ describe('nothing after the shot', () => {
   it('a player handed on, attached already, is still known', async () => {
     const { hls, video, detach } = make()
     detach()
-    const events = { BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing', BUFFER_FLUSHED: 'flushed' } as unknown as typeof Events
+    const events = { LEVEL_SWITCHING: 'switching', BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing', BUFFER_FLUSHED: 'flushed' } as unknown as typeof Events
     attachShotFence(video, hls as unknown as Hls, events)
     expect(await shotFence(video)!.close(8, 7.98, () => {})).toBe(true)
   })
@@ -283,6 +283,31 @@ describe('nothing after the shot', () => {
     const { hls, fence } = make()
     expect(await fence.close(20, 19.98, () => {})).toBe(false)
     expect(hls.stopLoad).not.toHaveBeenCalled()
+  })
+
+  it('does not blacklist a shot or its film when changing quality interrupts a trim', async () => {
+    const { hls, fence, heard, detach } = make()
+    hls.trim.mockImplementation((_e, { startOffset }) => {
+      for (const fn of heard.switching ?? []) fn('switching', { level: 1 })
+      film.end = startOffset - 0.1
+    })
+    for (const end of [8, 9]) {
+      expect(await fence.close(end, end - 0.02, vi.fn())).toBe(false)
+      await settle()
+      expect(fence.unfit(end)).toBe(false)
+    }
+    expect(fence.unfit(10)).toBe(false)
+    hls.trim.mockImplementation((_e, { startOffset }) => { film.end = startOffset })
+    expect(await fence.close(8, 7.98, vi.fn())).toBe(true)
+    detach()
+    expect(heard.switching).toHaveLength(0)
+  })
+
+  it('does not count missing coverage before a trim as a damaged Out', async () => {
+    const { fence } = make()
+    film.end = 7
+    expect(await fence.close(8, 7.98, vi.fn())).toBe(false)
+    expect(fence.unfit(8)).toBe(false)
   })
 
   it('a film with B-frames, whose last frames go with what follows: opened again, and not tried again', async () => {

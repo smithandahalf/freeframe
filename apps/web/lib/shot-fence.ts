@@ -109,6 +109,8 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   let source: MediaSource | null = sources.get(video) ?? null
   let turn = 0
   let generation = 0
+  let qualityRevision = 0
+  const onQualityChange = () => { qualityRevision++ }
   let closed: { end: number; rest: number; lost: () => void; resume?: number } | null = null
   /** The film's own duration, while the stream says another. */
   let film: number | null = null
@@ -264,11 +266,13 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   const close: ShotFence['close'] = async (end, rest, lost) => {
     forgetParked()
     const mine = ++turn
+    const quality = qualityRevision
     if (opening) await opening
     const ok = () => !gone && mine === turn
     if (!ok() || !source || reordered.has(source) || source.readyState === 'closed') return false
     const total = length.get!.call(video) as number
     if (!Number.isFinite(total) || end > total - TAIL) return false
+    const coveredBeforeTrim = whole(rest)
     shield()
     closed = { end, rest, lost }
     closing = true
@@ -318,6 +322,10 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
         try { source.endOfStream() } catch { continue }
       }
       if (!whole(rest)) {
+        // Only a complete, uninterrupted trim can implicate this Out.
+        // Switching quality can empty the old buffer even when the new
+        // rendition is safe to trim. Fall back for this play only.
+        if (!coveredBeforeTrim || quality !== qualityRevision) break
         const failed = suspectEnds.get(source) ?? new Set<number>()
         failed.add(end)
         suspectEnds.set(source, failed)
@@ -467,6 +475,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   function onAppend(_event: Events.BUFFER_APPENDING, { type, data }: BufferAppendingData) {
     if (source && type !== 'audio' && !reordered.has(source) && hasOffsets(data)) reordered.add(source)
   }
+  hls.on(events.LEVEL_SWITCHING, onQualityChange)
   hls.on(events.BUFFER_APPENDING, onAppend)
   hls.on(events.MEDIA_ATTACHED, onAttached)
   hls.on(events.BUFFER_CREATED, onCreated)
@@ -494,6 +503,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     if (opening) void opening.then(() => (gone = true))
     else gone = true
     if (fences.get(video) === fence) fences.delete(video)
+    hls.off(events.LEVEL_SWITCHING, onQualityChange)
     hls.off(events.BUFFER_APPENDING, onAppend)
     hls.off(events.MEDIA_ATTACHED, onAttached)
     hls.off(events.BUFFER_CREATED, onCreated)

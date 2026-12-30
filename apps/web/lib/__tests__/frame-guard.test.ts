@@ -11,6 +11,7 @@ function fakeVideo() {
   const frames: ((now: number, meta: { mediaTime: number }) => void)[] = []
   let time = 0
   const v = {
+    fire,
     paused: true,
     seeking: false,
     ranges: [] as [number, number][],
@@ -308,6 +309,43 @@ describe('attachFrameGuard', () => {
       v.finishSeek()
       refresh()
       expect(v.seeks.slice(-3)).toEqual([mid(20), mid(20) + REPRESENT_AFTER_WEBKIT, mid(20)])
+      g.detach()
+    })
+
+    it.each(['play', 'emptied', 'seek'])('drops a pending cold redraw on %s', event => {
+      const { v, g, arrive } = setup()
+      v.ranges = [[2, 12]]
+      v.currentTime = mid(249)
+      v.finishSeekSilently()
+      refresh(6)
+      v.currentTime = mid(45)
+      arrive([0, 2])
+      v.finishSeekSilently()
+      refresh(4)
+      if (event === 'seek') {
+        v.currentTime = mid(70)
+        v.finishSeekSilently()
+      } else v.fire(event)
+      refresh(10)
+      expect(v.seeks).toEqual(event === 'seek' ? [mid(249), mid(45), mid(70)] : [mid(249), mid(45)])
+      g.detach()
+    })
+
+    it('repaints a silent backward scrub when data arrived during the seek', () => {
+      const { v, g, arrive } = setup()
+      v.ranges = [[2, 12]]
+      v.currentTime = mid(249)
+      v.finishSeekSilently()
+      refresh(6)
+      v.currentTime = mid(45)
+      arrive([0, 2])
+      v.finishSeekSilently()
+      refresh(6)
+      expect(v.currentTime).toBe(mid(45) + REPRESENT_AFTER_WEBKIT)
+      v.finishSeekSilently()
+      v.finishSeekSilently()
+      refresh(10)
+      expect(v.seeks).toEqual([mid(249), mid(45), mid(45) + REPRESENT_AFTER_WEBKIT, mid(45)])
       g.detach()
     })
 

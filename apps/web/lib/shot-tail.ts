@@ -37,12 +37,14 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
   let stopped = false
   let settling = false
   let paint = 0
+  let opening = 0
   const stop = () => {
     if (stopped) return
     stopped = true
     if (handle !== undefined) cancelFrame(v, handle)
     if (paint) cancelAnimationFrame(paint)
     clearTimeout(timer)
+    if (opening) cancelAnimationFrame(opening)
     canvas.remove()
     v.removeEventListener('pause', paused)
     v.removeEventListener('emptied', stop)
@@ -112,6 +114,10 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     const pts = Math.abs(meta.mediaTime - t) < 2 * f && meta.mediaTime > 0 ? meta.mediaTime : t
     if (!v.seeking && !v.paused && t >= from && t >= out - windowSeconds && t < out &&
         pts >= from - f / 2 && pts < out - 0.001 && v.readyState >= 2) {
+      if (opening && pts >= from + f - 0.001) {
+        cancelAnimationFrame(opening)
+        opening = 0
+      }
       copy()
       if (stopped) return
       if (finalPicture || (!highRate && pts >= out - f - 0.001)) return
@@ -127,6 +133,21 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
       v.currentTime >= Math.max(from, out - windowSeconds) && v.currentTime < from + f) {
     copy()
     if (stopped) return null
+    // On a short shot WebKit may miss the first video callback after
+    // play. Give the seeded canvas a chance to show the second picture
+    // at refresh time, without sampling near Out or extending playback.
+    if (out - from >= 4 * f) {
+      const deadline = performance.now() + 1000 * (0.1 + 2 * f)
+      const followOpening = () => {
+        opening = 0
+        if (stopped || settling || v.seeking || v.paused || v.parentElement !== parent) return
+        const elapsed = v.currentTime - from
+        if (elapsed < 0 || elapsed >= 2 * f || performance.now() > deadline) return
+        if (elapsed >= f && v.readyState >= 2) copy()
+        if (!stopped) opening = requestAnimationFrame(followOpening)
+      }
+      opening = requestAnimationFrame(followOpening)
+    }
   }
   handle = requestFrame(v, capture)
   return {

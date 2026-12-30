@@ -19,6 +19,10 @@ For the synthetic seven- and 35-frame VFX checks, run the player harness with `S
 3. Restore isolated copies and compare counts and representative edits. Test one complete review session on each Mac, including a seven-frame and a 35-frame shot, the following shot, loops, saves and reopening from an old link. Record the exact candidate, previous image and rollback steps.
 4. After green checks and approval, pilot the stable candidate with internal reviewers. Make Workspace the default only after the pilot passes. Switch back immediately on wrong pictures, lost edits or broken access. Preserve newer writes. Resume feature development on Workspace after verification and keep the old interface available for one release cycle.
 
+## Old links during the pilot
+
+Use the same HTTPS origin in Review. When the separate preview stops owning its route, the root Workspace redirects old project links temporarily and keeps their query string. The redirect covers only project pages. It does not forward the preview API, move browser storage across origins or redirect the Studio polling service. Keep the preview relay available for existing workers until their endpoint is verified separately. Check a bookmarked cut, a paired browser profile and a saved scene break after reloading. Disable the root Workspace flag to remove this redirect during rollback.
+
 ## NAS pilot and rollback
 
 Both **Update now** and SSH start the copy of `nas-update.sh` already on disk. First install a release containing the updated script with Workspace **off**. Keep the preview separate. Do not use the production updater to deploy the preview branch.

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- When Workspace runs at the main address and the separate preview is offline, old preview project links reopen at the main address with their selected cut and tool.
+
 - Drag a Screenplay heading above or below dialogue and confirm its new time. Continuity and Character Lab use the corrected scene break. Script Map shows the Continuity range alongside a matching estimate when the times differ.
 
 - NAS updates can opt into Workspace at the main address. Both Update now and SSH verify a private encrypted Character Lab snapshot before restarting with Workspace enabled. The existing interface remains the default.
@@ -63,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
 
 ### Fixed
+
+- Preserve exact shot stops after interrupted quality changes. On Macs, redraw a cold backward seek and refresh the start of short shots when the first video callback arrives late.
 
 - Keep the final shot picture visible while the mini-player settles, even when a late video callback arrives. Preserve the earliest scheduled stop during busy screen refreshes.
 

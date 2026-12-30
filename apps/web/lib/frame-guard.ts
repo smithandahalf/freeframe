@@ -123,7 +123,12 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   let retryAt = -1
   let retried = false
   let firstPaused = true
-  const onPlay = () => { cancelRetry(); firstPaused = true }
+  let coldReverse = false
+  const onPlay = () => {
+    cancelRetry()
+    coldReverse = false
+    firstPaused = true
+  }
   const cancelRetry = () => { if (retry !== undefined) cancelAnimationFrame(retry); retry = undefined; restoreAt = null }
   const retryAfterPaint = () => {
     if (retried || retry !== undefined || !v.paused || !silent) return false
@@ -211,6 +216,9 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
   let heard = false
   /** The seek finished with its time not buffered. */
   let missing = false
+  // WebKit can finish a reverse seek on the next segment's keyframe.
+  // The requested segment may arrive between seeking and seeked, with
+  // no presentation report to tell us that the old picture survived.
   const loop: FrameCb = (_now, meta) => {
     if (detached) return
     last = meta.mediaTime
@@ -239,6 +247,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     if (silent && !heard) {
       // Asked again already, or it had its data: right as far as can be told.
       if (missing) judge(Infinity)
+      else if (coldReverse && !correctedThisSeek) retryAfterPaint()
       return
     }
     if (last !== null) judge(last)
@@ -259,6 +268,7 @@ export function attachFrameGuard(video: HTMLVideoElement, opts: FrameGuardOption
     cancelRetry()
     retried = false
     gen++
+    coldReverse = silent && v.paused && v.currentTime < target && !covers(v.buffered, v.currentTime)
     target = v.currentTime
     correctedThisSeek = false
     pending = null

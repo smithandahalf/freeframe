@@ -197,3 +197,21 @@ it('ignores an already queued frame callback after settling until the last seek 
   vi.advanceTimersByTime(60)
   expect(tail.held()).toBe(false)
 })
+
+it('updates a seeded WebKit shot on refresh when its first frame callback is late', () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1')
+  let next!: FrameRequestCallback
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { next = fn; return 1 })
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const { v, drawImage } = setup()
+  const f = 1 / 24
+  v.currentTime = 2 + f / 2
+  const tail = holdShotTail(v, 2, 2 + 7 * f, f)!
+  v.currentTime = 2 + 1.25 * f
+  next(0)
+  expect(drawImage).toHaveBeenCalledTimes(2)
+  tail.settle()
+  next(0)
+  expect(drawImage).toHaveBeenCalledTimes(2)
+  tail.stop()
+})

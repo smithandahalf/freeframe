@@ -182,4 +182,11 @@ test('dragging a screenplay heading previews the break and saves the adjacent Co
     expect(sheet.rows.map(r=>[r.start,r.end,r.notes])).toEqual([[0,at,'Keep'],[at,10,'Keep']])
     await expect.poll(async()=>heading.evaluate(h=>!!(h.compareDocumentPosition(document.querySelector('[data-reading="1"]')!)&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(!after)
   }
+  await page.reload()
+  const mode = page.getByRole('button',{name:'Screenplay',exact:true})
+  await expect(mode.or(heading).first()).toBeVisible()
+  if (!await heading.isVisible()) await mode.click()
+  await expect(heading).toBeVisible()
+  await expect.poll(async()=>heading.evaluate(h=>!!(h.compareDocumentPosition(document.querySelector('[data-reading="1"]')!)&Node.DOCUMENT_POSITION_PRECEDING))).toBe(true)
+  expect(saves).toBe(2)
 })

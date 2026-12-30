@@ -62,7 +62,9 @@ test('Workspace reads the original encrypted cut and pairing without replacing e
   const still=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/jpeg'))
   await page.route('**/api/workspace-characters',route=>route.request().headers()['x-character-frame']==='1'?
     route.fulfill({json:{url:still}}):route.fallback())
-  await page.goto((process.env.WORKSPACE_PREFIX ?? '') + review('/transcript?version=v3'))
+  const path = review('/transcript?version=v3')
+  await page.goto('/workspace-preview' + path)
+  if (process.env.WORKSPACE_ROOT === '1') await expect(page).toHaveURL(APP + path)
   await page.getByRole('button',{name:'Characters',exact:true}).click()
   const tools = page.getByRole('button',{name:/^Analysis tools/})
   await expect(tools).toHaveAttribute('aria-expanded','false')

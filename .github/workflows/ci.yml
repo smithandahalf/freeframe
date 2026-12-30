@@ -357,8 +357,8 @@ jobs:
             shard: workspace
     needs: webkit-changes
     if: needs.webkit-changes.outputs.run == 'true'
-    # Run the WebKit timing checks on Apple silicon.
-    runs-on: ${{ matrix.engine == 'webkit' && 'macos-15' || 'macos-15-intel' }}
+    # Keep both engines on the same Mac pool. Verify Apple silicon on-device too.
+    runs-on: macos-15-intel
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
@@ -866,7 +866,7 @@ jobs:
   workspace-shot-aac:
     name: Workspace shot endings with AAC on Mac
     needs: shot-aac-fixture
-    runs-on: macos-15
+    runs-on: macos-15-intel
     permissions:
       contents: read
     timeout-minutes: 30
@@ -1036,3 +1036,4 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps webkit chromium
           pnpm exec playwright test -c playwright.players.config.ts workspace-preservation.spec.ts --retries=0
+          pnpm exec playwright test -c playwright.players.config.ts characters-playhead.spec.ts --grep 'dragging a screenplay heading' --retries=0
