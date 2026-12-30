@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the final shot picture visible while the mini-player settles, even when a late video callback arrives. Preserve the earliest scheduled stop during busy screen refreshes.
+
 - Cut List keeps your latest paused seek during decoder recovery, including a jump to frame zero. Shot playback keeps the video layer active under the final still to prevent an earlier picture flashing on return.
 
 - WebKit keeps the picture inside short shots during longer page stalls, including seven-frame shots with combined audio and video.

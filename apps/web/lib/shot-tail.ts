@@ -102,7 +102,10 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
   }
   const capture: FrameCb = (_, meta) => {
     handle = undefined
-    if (stopped || settling || v.parentElement !== parent) return stop()
+    if (stopped || v.parentElement !== parent) return stop()
+    // Cancellation cannot retract an already dispatched callback. Only
+    // reveal the underlying video after its final seek has painted.
+    if (settling) return
     const t = v.currentTime
     // WebKit can report zero on a reused stream. Fall back to the clock,
     // but never copy a callback from the far side of the cut.

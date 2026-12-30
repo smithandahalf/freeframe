@@ -1197,7 +1197,7 @@ test('Workspace opens the same cut in Screenplay from the music check list',asyn
   await expect(page.getByLabel('Jump to scene')).toBeVisible()
 })
 
-for (const mode of [0, 3, 20, 'reset', 'zero', 'backward', 'forward', 'latest'] as const) {
+for (const mode of [0, 3, 20, 'reset', 'zero', 'backward', 'forward', 'latest', 'metadata'] as const) {
   const delay = typeof mode === 'number' ? mode : 20
   const action = typeof mode === 'number' ? 'accepts immediate replay'
     : mode === 'reset' ? 'recovers a replaced decoder on replay'
@@ -1274,14 +1274,16 @@ for (const mode of [0, 3, 20, 'reset', 'zero', 'backward', 'forward', 'latest'] 
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && !v.seeking
       ? Math.floor(v.currentTime * 24000 / 1001) : -1)).toBe(15)
     if (typeof mode === 'number') return
-    const targets = {reset: [], zero: [0], backward: [3], forward: [47], latest: [47, 0, 3]}[mode]
+    const targets = {reset: [], zero: [0], backward: [3], forward: [47], latest: [47, 0, 3], metadata: [47, 0, 3]}[mode]
     const expected = targets.at(-1) ?? 15
-    const old = await video.evaluate((v: HTMLVideoElement, times) => {
+    const old = await video.evaluate((v: HTMLVideoElement, {times, atMetadata}) => {
       const src = v.src
+      const seek = () => { for (const t of times) v.currentTime = t }
+      if (atMetadata) v.addEventListener('loadedmetadata', seek, { once: true })
       window.dispatchEvent(new Event('reset-decoder'))
-      for (const t of times) v.currentTime = t
+      if (!atMetadata) seek()
       return src
-    }, targets.map(frame => frame === 0 ? 0 : (frame + 0.5) / FPS))
+    }, {times: targets.map(frame => frame === 0 ? 0 : (frame + 0.5) / FPS), atMetadata: mode === 'metadata'})
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.src)).not.toBe(old)
     const position = () => video.evaluate((v: HTMLVideoElement, fps) => {
       if (v.readyState < 2 || !v.paused || v.seeking) return null

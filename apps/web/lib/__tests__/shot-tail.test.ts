@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import * as frames from '../video-frames'
 import { holdShotTail, pictureTime } from '../shot-tail'
 
 afterEach(() => {
@@ -179,4 +180,20 @@ it('does not seed from an earlier picture or extend a voice audition', () => {
   frame(2.1)
   expect(drawImage).not.toHaveBeenCalled()
   voice.stop()
+})
+
+it('ignores an already queued frame callback after settling until the last seek lands', () => {
+  // Simulate delivery past cancellation, bypassing the frame bus filter.
+  vi.spyOn(frames, 'cancelFrame').mockImplementation(() => {})
+  vi.useFakeTimers()
+  const { v, frame, drawImage } = setup()
+  const tail = holdShotTail(v, 2, 3, 1/24)!
+  frame(2.94)
+  tail.settle()
+  frame(3.08)
+  expect(tail.held()).toBe(true)
+  expect(drawImage).toHaveBeenCalledOnce()
+  v.dispatchEvent(new Event('seeked'))
+  vi.advanceTimersByTime(60)
+  expect(tail.held()).toBe(false)
 })

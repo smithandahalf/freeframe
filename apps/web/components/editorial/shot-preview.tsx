@@ -276,9 +276,11 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
   // the last frame by itself, however busy the page is (lib/shot-fence).
   const sealed = React.useRef<Sealed | null>(null)
   const tail = React.useRef<ReturnType<typeof holdShotTail>>(null)
-  const interrupt = React.useCallback(() => {
-    tail.current?.stop()
-    tail.current = null
+  const interrupt = React.useCallback((keepStill = false) => {
+    if (!keepStill) {
+      tail.current?.stop()
+      tail.current = null
+    }
     sealed.current?.release()
     sealed.current = null
     cancelStart.current()
@@ -589,12 +591,16 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       const { last, f } = bounds()
       // If a trim is unavailable, keep sound running under the last
       // in-range picture. Quick Look keeps its existing native stop.
-      if (tail.current?.protect()) {
+      const keepStill = tail.current?.protect() ?? false
+      if (keepStill) {
         if (!v.ended && v.currentTime < last + f) return
-        tail.current.settle()
-        tail.current = null
+        // The cover sits above the still. Keep the hold visible to late
+        // frame callbacks until the final seek has actually painted.
+        tail.current?.settle()
+        cover(false)
       }
-      interrupt()
+      cancelStop()
+      interrupt(keepStill)
       const left = last + f - v.currentTime
       noteEnd(v, left < f ? 'ride' : 'early', last, f, worstGap())
       cancelSettle.current = seekOncePaused(v, last + f / 2)
@@ -626,7 +632,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       interrupt()
       v.pause()
       window.clearTimeout(recovery)
-      clearTimeout(stopTimer)
+      cancelStop()
     }
     v.addEventListener('ff-before-reconnect', disconnect)
     v.addEventListener('ended', onFilmEnd)
@@ -686,21 +692,38 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     // frame where there's time to stop on it (rideIn), asked again at the
     // early stop's moment, so a page that has just fallen behind stops there.
     let stopTimer: ReturnType<typeof setTimeout> | undefined
-    const stopByClock = () => {
+    let deadline = Infinity
+    const cancelStop = () => {
       clearTimeout(stopTimer)
+      deadline = Infinity
+    }
+    // Never postpone an already queued stop on a busy refresh. Recheck
+    // the media clock when it fires in case decoding stalled.
+    const armStop = (ms: number) => {
+      const due = performance.now() + ms
+      if (deadline <= due + 1) return
+      cancelStop()
+      deadline = due
+      stopTimer = setTimeout(() => {
+        deadline = Infinity
+        stopByClock()
+      }, Math.max(1, ms))
+    }
+    const stopByClock = () => {
       if (v.paused || v.seeking || starting.current || sealed.current?.on()) return
       const { last, f } = bounds()
       if (tail.current?.held()) {
         const remaining = (last + f - v.currentTime) * 1000 / (v.playbackRate || 1)
         if (remaining <= 0) stopOnLast()
-        else stopTimer = setTimeout(stopByClock, Math.max(1, remaining))
+        else armStop(remaining)
         return
       }
       const soon = last + f - stopAhead(f) - v.currentTime
       const left = soon <= 0 && rides(f) ? last + RIDE * f - v.currentTime : soon
       if (left <= 0) stopOnLast()
-      else if (left < 0.25) stopTimer = setTimeout(stopByClock, Math.max(1, (left * 1000) / (v.playbackRate || 1)))
+      else if (left < 0.25) armStop((left * 1000) / (v.playbackRate || 1))
     }
+    v.addEventListener('playing', stopByClock)
     const tick = () => {
       const now = performance.now()
       if (v.paused || v.seeking || starting.current) {
@@ -738,7 +761,8 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       v.removeEventListener('ended', onFilmEnd)
       window.clearTimeout(recovery)
       cancelAnimationFrame(raf)
-      clearTimeout(stopTimer)
+      v.removeEventListener('playing', stopByClock)
+      cancelStop()
       if (frameAccurate) cancelFrame(v, vfc)
       interrupt()
       opening.current = false
@@ -964,7 +988,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
 
   const layers = (
     <>
-            <div ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
+            <div data-shot-cover="" ref={coverRef} aria-hidden className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />
             {overlay && (
               <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[13px] leading-tight text-white">
                 {recordIn !== undefined && <div>{timecode(recordIn + rel, Math.round(cutFps))}</div>}

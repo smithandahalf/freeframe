@@ -346,17 +346,19 @@ jobs:
           echo "run=$run" >>"$GITHUB_OUTPUT"
 
   webkit-players:
-    name: Mac players (${{ matrix.engine }} ${{ matrix.shard }}/2)
+    name: Mac players (${{ matrix.engine }} ${{ matrix.shard == 'workspace' && 'workspace' || format('{0}/2', matrix.shard) }})
     strategy:
       fail-fast: false
       matrix:
         engine: [webkit, chromium]
         shard: [1, 2]
+        include:
+          - engine: webkit
+            shard: workspace
     needs: webkit-changes
     if: needs.webkit-changes.outputs.run == 'true'
-    # Intel: GitHub's Apple-silicon Macs are often short of capacity, and a
-    # job waiting for one is cancelled unrun. Safari's engine is the same.
-    runs-on: macos-15-intel
+    # Run the WebKit timing checks on Apple silicon.
+    runs-on: ${{ matrix.engine == 'webkit' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
@@ -398,7 +400,15 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install ${{ matrix.engine }}
-          pnpm exec playwright test -c playwright.players.config.ts --project=${{ matrix.engine }} --shard=${{ matrix.shard }}/2
+          # Give the full Workspace suite a fresh WebKit process and time budget.
+          if [ "${{ matrix.shard }}" = workspace ]; then
+            set -- 'workspace-playhead\.spec\.ts'
+          elif [ "${{ matrix.engine }}" = webkit ]; then
+            set -- --shard=${{ matrix.shard }}/2 --grep-invert 'workspace-playhead\.spec\.ts'
+          else
+            set -- --shard=${{ matrix.shard }}/2
+          fi
+          pnpm exec playwright test -c playwright.players.config.ts --project=${{ matrix.engine }} "$@"
 
       - name: Keep the traces
         if: failure()
@@ -856,7 +866,7 @@ jobs:
   workspace-shot-aac:
     name: Workspace shot endings with AAC on Mac
     needs: shot-aac-fixture
-    runs-on: macos-15-intel
+    runs-on: macos-15
     permissions:
       contents: read
     timeout-minutes: 30

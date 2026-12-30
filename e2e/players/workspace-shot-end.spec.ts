@@ -23,7 +23,7 @@ const ranges = shortShots
     : SHOTS
 const OPTICALS: [number, number, number][] = [[0, 30, 54], [1, 96, 120], [3, 160, 196]]
 
-interface Ended { first: number; second: number; high: number; stopped: number; held: number; far: number; rest: number; paused: boolean }
+interface Ended { sawCover: boolean; black: boolean; gap: number; first: number; second: number; high: number; stopped: number; held: number; far: number; rest: number; paused: boolean }
 /** From now until it has played and stopped, by the element's own clock. */
 const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, sample, short]) => {
   const v = document.querySelector<HTMLVideoElement>(sel as string)!
@@ -48,8 +48,18 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
       for (let i = 0; i < 12; i++) if (px[i * 4] > 128) frame |= 1 << i
       return frame
     }
+    let sawCover = false, black = false, previous = 0, gap = 0
     const look = () => {
       if (finished) return
+      if (playing) {
+        const now = performance.now()
+        gap = Math.max(gap, now - previous)
+        previous = now
+        // The cover is a sibling layer, invisible to a canvas readback.
+        const cover = v.closest('[data-stage]')?.querySelector<HTMLElement>('[data-shot-cover]')
+        if (cover) sawCover = true
+        if (cover?.style.opacity === '1') black = true
+      }
       if (playing && v.readyState >= 2 && ((short && second < 0) || at() > -5)) {
         const n = visibleFrame()
         if (second < 0 && n !== first) second = n
@@ -64,11 +74,12 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
         clearInterval(poll)
         v.removeEventListener('play', play); v.removeEventListener('pause', pause); v.removeEventListener('seeked', seeked)
         finished = true
-        done({ first, second, high, stopped, held: stopped < 0 && seekedAt ? seekedAt - pausedAt : 0, far, rest: Math.floor(v.currentTime * (fps as number) + 1e-3), paused: v.paused })
+        done({ sawCover, black, gap, first, second, high, stopped, held: stopped < 0 && seekedAt ? seekedAt - pausedAt : 0, far, rest: Math.floor(v.currentTime * (fps as number) + 1e-3), paused: v.paused })
       }
     }, 4)
     const play = () => {
       if (sample && v.readyState >= 2) first = visibleFrame()
+      previous = performance.now()
       playing = true
       pausedAt = seekedAt = 0
       far = -999
@@ -267,7 +278,9 @@ for (const { from, tool, how } of CASES)
           expect(peaks.filter(p => p > 0.25).length, 'final 20 ms marker missing').toBeGreaterThanOrEqual(3)
         }
         if (bursts && e.first !== a) wrong.push(`${id}: first frame ${e.first}, want ${a}`)
-        if (shortShots && e.second !== a + 1) wrong.push(`${id}: next visible frame ${e.second}, want ${a + 1}`)
+        if (shortShots && !e.sawCover) wrong.push(`${id}: missing shot cover probe`)
+        if (shortShots && e.black) wrong.push(`${id}: black cover visible during playback or final seek`)
+        if (shortShots && e.second !== a + 1) wrong.push(`${id}: next visible frame ${e.second}, want ${a + 1}, worst refresh gap ${Math.round(e.gap)} ms`)
         if (bursts && e.high !== b - 1) wrong.push(`${id}: furthest visible frame ${e.high}, want ${b - 1}`)
         const n = await picture(page)
         const later = n === b - 1 ? n : (await page.waitForTimeout(500), await picture(page))
@@ -284,7 +297,7 @@ for (const { from, tool, how } of CASES)
         }
         got.push(`${a}-${b - 1}: ${e.stopped.toFixed(2)}${e.stopped < 0 ? ` for ${Math.round(e.held)} ms` : ''} pic ${n}${later !== n ? ` then ${later}` : ''} ${Date.now() - t0 - Math.round(((b - a) / FPS) * 1000)}`)
         if (e.stopped < 0) wrong.push(`${id}: stopped ${(-e.stopped).toFixed(2)} frames before its last, for ${Math.round(e.held)} ms`)
-        if (e.far >= limit) wrong.push(`${id}: played ${(e.far - 1).toFixed(2)} frames on`)
+        if (e.far >= limit) wrong.push(`${id}: played ${(e.far - 1).toFixed(2)} frames on, worst refresh gap ${Math.round(e.gap)} ms`)
         if (e.rest !== b - 1 || !e.paused) wrong.push(`${id}: left on ${e.rest}, want ${b - 1}`)
         if (n !== b - 1) wrong.push(`${id}: on screen ${n}${later === n ? '' : `, then ${later}`}, want ${b - 1}`)
       }
