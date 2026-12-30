@@ -184,7 +184,27 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     kept = undefined
   }
 
+  // Refilling the trimmed segment can cause hls.js to replace the decoder
+  // after we have already released the fence. Only that paused picture may
+  // be restored. A play, another shot, or a new seek supersedes it.
+  let parked: number | null = null
+  const forgetParked = () => {
+    parked = null
+    video.removeEventListener('play', forgetParked)
+    video.removeEventListener('seeking', checkParked)
+    video.removeEventListener('loadedmetadata', restoreParked)
+  }
+  const checkParked = () => {
+    if (parked !== null && Math.abs(now() - parked) > 1e-3) forgetParked()
+  }
+  const restoreParked = () => {
+    const target = parked
+    forgetParked()
+    if (target !== null && video.paused && !video.seeking && now() === 0) video.currentTime = target
+  }
+
   const close: ShotFence['close'] = async (end, rest, lost) => {
+    forgetParked()
     const mine = ++turn
     if (opening) await opening
     const ok = () => !gone && mine === turn
@@ -291,7 +311,12 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     if (!closed) return
     turn++
     closing = false
-    const { end } = closed
+    const { end, rest } = closed
+    if (pending === null && video.paused && Math.abs(now() - rest) < 1e-3) {
+      parked = rest
+      video.addEventListener('play', forgetParked)
+      video.addEventListener('seeking', checkParked)
+    }
     const owner = generation
     const idle = () => owner !== generation || !busy()
     const run = async () => {
@@ -351,6 +376,9 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     pending = null
     if (film !== null) unshield()
     source?.removeEventListener('sourceopen', onOpened)
+    if (parked !== null && next) {
+      video.addEventListener('loadedmetadata', restoreParked, { once: true })
+    }
     source = next
     if (source) sources.set(video, source)
     else sources.delete(video)
@@ -394,6 +422,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     again?.()
     // Handed on in the middle of a shot, the stream goes on as it was.
     if (closed) open()
+    forgetParked()
     if (opening) void opening.then(() => (gone = true))
     else gone = true
     if (fences.get(video) === fence) fences.delete(video)

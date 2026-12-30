@@ -65,7 +65,12 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
   // At high rates Chrome can already be drawing the next shot while
   // currentTime and the callback still describe this one. Check and draw
   // the very same decoded frame, then keep it once we have the last one.
-  const highRate = f <= 1 / 50 && !isWebKitOnly()
+  const webkit = isWebKitOnly()
+  // WebKit must keep combined AAC/video untrimmed. A stall can start
+  // before the last three frames and prevent every remaining callback.
+  // Put the cover up earlier and keep drawing into it until the last frame.
+  const windowSeconds = webkit ? Math.max(0.35, 3 * f) : 3 * f
+  const highRate = f <= 1 / 50 && !webkit
   let finalPicture = false
   const copy = () => {
     if (finalPicture) return
@@ -100,7 +105,7 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     // WebKit can report zero on a reused stream. Fall back to the clock,
     // but never copy a callback from the far side of the cut.
     const pts = Math.abs(meta.mediaTime - t) < 2 * f && meta.mediaTime > 0 ? meta.mediaTime : t
-    if (!v.seeking && !v.paused && t >= from && t >= out - 3 * f && t < out &&
+    if (!v.seeking && !v.paused && t >= from && t >= out - windowSeconds && t < out &&
         pts >= from - f / 2 && pts < out - 0.001 && v.readyState >= 2) {
       copy()
       if (stopped) return

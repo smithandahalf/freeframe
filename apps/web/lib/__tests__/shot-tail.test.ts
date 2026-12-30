@@ -132,3 +132,18 @@ it('releases the clip label when a held shot is cancelled or replayed', () => {
     expect(pictureTime(v)).toBe(3.01)
   }
 })
+
+it('covers WebKit before a stall 120 ms before Out and keeps updating safe pictures', () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1')
+  const { v, frame, drawImage } = setup()
+  const tail = holdShotTail(v, 2, 3, 1/24)!
+  frame(2.6)
+  expect(tail.held()).toBe(false)
+  frame(2.80)
+  expect(tail.held()).toBe(true)
+  frame(2.85)
+  frame(3.18)
+  expect(drawImage).toHaveBeenCalledTimes(2)
+  expect(pictureTime(v)).toBeCloseTo(3 - 1/48)
+  tail.stop()
+})

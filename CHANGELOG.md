@@ -64,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Chrome keeps the current video loaded when starting a VFX shot from Music, ADR or Continuity, avoiding a brief blank picture.
+
+- Cut List and Opticals keep an in-shot picture visible if the page stalls near Out during combined AAC playback in WebKit. Replaying a shot now preserves its final frame when the paused decoder reloads at zero.
+
 - Double-clicked shots now wait for the video buffer to finish trimming at the cut, preventing queued removals from reopening playback into the next shot.
 
 - Picture Changes keeps the two cuts aligned when WebKit changes audio buffer size during Gang startup.

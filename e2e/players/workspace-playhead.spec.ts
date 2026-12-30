@@ -1197,8 +1197,10 @@ test('Workspace opens the same cut in Screenplay from the music check list',asyn
   await expect(page.getByLabel('Jump to scene')).toBeVisible()
 })
 
-for (const delay of [0, 3, 20]) {
-  test(`Cut List accepts immediate replay after ${delay} ms while refetching a trimmed segment`, async ({ page }) => {
+for (const mode of [0, 3, 20, 'reset'] as const) {
+  const delay = mode === 'reset' ? 20 : mode
+  const action = mode === 'reset' ? 'recovers a replaced decoder on replay' : 'accepts immediate replay'
+  test(`Cut List ${action} after ${delay} ms while refetching a trimmed segment`, async ({ page }) => {
     const prefix = process.env.WORKSPACE_PREFIX ?? ''
     const world = makeWorld({ clip: APP + prefix + '/harness/ladder/r23976/0/playlist.m3u8' })
     const vfx = world.vfx
@@ -1208,6 +1210,28 @@ for (const delay of [0, 3, 20]) {
       result.import.cut_clips = ['Before', 'Short', 'Long', 'After', 'End']
       return result
     }
+    if (mode === 'reset') await page.addInitScript(() => {
+      const create = URL.createObjectURL
+      URL.createObjectURL = function (obj) {
+        const url = create.call(URL, obj)
+        if (obj instanceof MediaSource) {
+          window.addEventListener('reset-decoder', () => {
+            const v = document.querySelector<HTMLVideoElement>('[data-workspace-picture] [data-stage] video')
+            if (!v || v.src !== url) return
+            // During a decoder failure the clock can already be zero when
+            // hls.js reads it to resume. Keep the real reattachment path.
+            const previous = Object.getOwnPropertyDescriptor(v, 'currentTime')
+            Object.defineProperty(v, 'currentTime', { configurable: true, get: () => 0 })
+            try { obj.dispatchEvent(new Event('sourceclose')) }
+            finally {
+              if (previous) Object.defineProperty(v, 'currentTime', previous)
+              else Reflect.deleteProperty(v, 'currentTime')
+            }
+          })
+        }
+        return url
+      }
+    })
     await serveApi(page, world)
     const seen = new Set<string>()
     await page.route('**/seg_*.m4s', async route => {
@@ -1247,5 +1271,24 @@ for (const delay of [0, 3, 20]) {
     for (const start of plays) expect(Math.floor(start * FPS)).toBe(6)
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && !v.seeking
       ? Math.floor(v.currentTime * 24000 / 1001) : -1)).toBe(15)
+    if (mode !== 'reset') return
+    const old = await video.evaluate((v: HTMLVideoElement) => {
+      const src = v.src
+      window.dispatchEvent(new Event('reset-decoder'))
+      return src
+    })
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.src)).not.toBe(old)
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement, fps) => {
+      if (v.readyState < 2 || !v.paused || v.seeking) return null
+      const strip = document.createElement('canvas')
+      strip.width = 12
+      strip.height = 1
+      const ctx = strip.getContext('2d')!
+      ctx.drawImage(v, 0, 0, 12, 1)
+      const pixels = ctx.getImageData(0, 0, 12, 1).data
+      let picture = 0
+      for (let i = 0; i < 12; i++) if (pixels[i * 4] > 128) picture |= 1 << i
+      return { clock: Math.floor(v.currentTime * fps), picture }
+    }, FPS)).toEqual({ clock: 15, picture: 15 })
   })
 }

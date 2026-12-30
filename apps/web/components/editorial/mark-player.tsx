@@ -19,6 +19,7 @@ import { usePlayheadMemory } from '@/hooks/use-playhead-memory'
 import { playheadKey, rememberedSeconds, useRememberedSeconds } from '@/lib/playhead'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { WorkspaceVideo } from './workspace-video'
+import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { playbackEngine } from '@/lib/playback-engine'
 import { offerExact, onHls } from '@/lib/exact-player'
 import { useVideoPlayer } from '@/hooks/use-video-player'
@@ -133,7 +134,8 @@ export const MarkPlayer = React.forwardRef<
   // Start row monitors on Quick Look's WebKit path. Keep the choice for
   // the lifetime of this decoder so switching tools never reloads a cut.
   const [steady, setSteady] = React.useState(() =>
-    ['cue-sheet', 'adr', 'continuity'].includes(zoomKey) && playbackEngine() !== 'previous')
+    // Toggling steady would tear down Chrome's already exact hls.js decoder.
+    isWebKitOnly() && ['cue-sheet', 'adr', 'continuity'].includes(zoomKey) && playbackEngine() !== 'previous')
   // But for the first shot played on purpose: that needs hls.js, to stop on its
   // last frame (lib/exact-player, and below). Once, and never for going to
   // another tool.

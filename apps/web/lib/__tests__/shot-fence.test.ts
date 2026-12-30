@@ -299,6 +299,32 @@ describe('nothing after the shot', () => {
     expect(fence.over()).toBe(false)
   })
 
+  it.each(['reset', 'scrub', 'play', 'disposed', 'already moved'])(
+    'only restores the paused Out on a replacement decoder after replay (%s)', async action => {
+      const { film: f, video, fence, heard, detach } = make()
+      const rest = 15.5 * 1001 / 24000
+      f.at = 6.5 * 1001 / 24000
+      expect(await fence.close(16 * 1001 / 24000, rest, vi.fn())).toBe(true)
+      video.currentTime = rest
+      fence.open()
+      await settle()
+      if (action === 'scrub') {
+        video.currentTime = 0
+        video.dispatchEvent(new Event('seeking'))
+      }
+      if (action === 'play') video.dispatchEvent(new Event('play'))
+      f.at = 0
+      heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
+      if (action === 'disposed') detach()
+      if (action === 'already moved') f.at = 4
+      video.dispatchEvent(new Event('loadedmetadata'))
+      expect(f.at).toBe(action === 'reset' ? rest : action === 'already moved' ? 4 : 0)
+      f.at = 0
+      video.dispatchEvent(new Event('loadedmetadata'))
+      expect(f.at).toBe(0)
+    },
+  )
+
   it('recovers a sealed stream at its last real position, even after the media clock resets', async () => {
     const { video, heard, fence, hls } = make()
     await fence.close(8, 7.98, vi.fn())

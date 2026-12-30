@@ -196,6 +196,14 @@ for (const { from, tool, how } of CASES)
     }
     await page.waitForTimeout(1500)
     const arrived = await engine()
+    // Chrome already uses hls.js. Reopening the stream at the first shot
+    // can leave a blank stage even when the new decoder loads quickly.
+    const keepDecoder = browserName === 'chromium' && tool === 'VFX' && how === 'fixed'
+    if (keepDecoder) await video.evaluate((v: HTMLVideoElement) => {
+      const emptied = () => { v.dataset.emptiedBeforeShot = 'yes' }
+      v.addEventListener('emptied', emptied)
+      v.addEventListener('play', () => v.removeEventListener('emptied', emptied), { once: true })
+    })
     // WebKit's MediaElementAudioSource can be silent even during ordinary
     // HLS playback. Never count a silent recording there as a pass.
     const measure = bursts && browserName === 'chromium'
@@ -283,6 +291,59 @@ for (const { from, tool, how } of CASES)
     const blank = await page.evaluate(() => (window as unknown as { __blank: number }).__blank)
     console.log(`WSEND ${process.env.FILM ?? ''} ${browserName} ${tool} from ${from}, ${how} [${opened} > ${arrived} > ${await engine()}] blank ${blank}: ${got.join(' | ')}`)
     // (A film with B-frames stops as it used to.)
+    if (keepDecoder) expect(await video.getAttribute('data-emptied-before-shot')).toBeNull()
     if (how === 'fixed') expect(blank).toBe(0)
     if (how === 'fixed' && process.env.FILM !== 'b-frames') expect(wrong).toEqual([])
   })
+
+test('Cut List keeps muxed AAC pictures inside the shot through a stalled Out', async ({page, browserName}) => {
+  test.skip(!bursts || browserName !== 'webkit', 'Requires the WebKit combined audio and video fixture')
+  const world = makeWorld({clip: APP + PREFIX + '/harness/bursts/r23976/0/playlist.m3u8'})
+  const vfx = world.vfx
+  const cuts = [0, 25, 60, 103, 110, 153, 177]
+  world.vfx = (...args) => {
+    const result = vfx(...args)
+    result.import.cut_points = cuts.map(frame => START + frame)
+    result.import.cut_clips = cuts.map(frame => 'Shot ' + frame)
+    return result
+  }
+  await serveApi(page, world)
+  await page.goto(PREFIX + review('?version=v3'))
+  await page.locator('button[data-tab="sync"]').click()
+  const video = page.locator('[data-workspace-picture] [data-stage] video')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2)
+  for (const index of [5, 3, 1]) {
+    const start = cuts[index], out = cuts[index + 1]
+    await page.locator('[data-cut-row="' + index + '"]').click()
+    const frames = await video.evaluate((v: HTMLVideoElement, {index, out, fps}) => new Promise<number[]>((resolve) => {
+      const strip = document.createElement('canvas')
+      strip.width = 12
+      strip.height = 1
+      const ctx = strip.getContext('2d', { willReadFrequently: true })!
+      const visible = () => {
+        const cover = v.parentElement?.querySelector<HTMLCanvasElement>('[data-shot-tail]')
+        ctx.drawImage(cover ?? v, 0, 0, 12, 1)
+        const px = ctx.getImageData(0, 0, 12, 1).data
+        let n = 0
+        for (let i = 0; i < 12; i++) if (px[i * 4] > 128) n |= 1 << i
+        return n
+      }
+      v.addEventListener('playing', () => {
+        setTimeout(() => {
+          const before = visible()
+          const until = performance.now() + 300
+          while (performance.now() < until) { /* hold timers and frame callbacks across Out */ }
+          resolve([before, visible()])
+        }, Math.max(0, (out / fps - v.currentTime) * 1000 - 120))
+      }, {once: true})
+      document.querySelector('[data-cut-row="' + index + '"]')!
+        .dispatchEvent(new MouseEvent('dblclick', {bubbles: true, detail: 2}))
+    }), {index, out, fps: FPS})
+    for (const frame of frames) {
+      expect(frame).toBeGreaterThanOrEqual(start)
+      expect(frame).toBeLessThan(out)
+    }
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement, fps) =>
+      v.paused && !v.seeking && Math.floor(v.currentTime * fps), FPS)).toBe(out - 1)
+  }
+})
