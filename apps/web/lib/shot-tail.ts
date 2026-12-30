@@ -24,6 +24,9 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
   canvas.setAttribute('aria-hidden', 'true')
   canvas.dataset.shotTail = ''
   canvas.className = 'pointer-events-none absolute inset-0 h-full w-full bg-black object-contain'
+  // A fully opaque canvas lets the compositor discard the covered video.
+  // Keep that layer painting so uncovering it cannot flash an old frame.
+  canvas.style.opacity = '0.999'
   canvas.style.transform = v.style.transform
   canvas.style.transformOrigin = v.style.transformOrigin
   const g = canvas.getContext('2d')

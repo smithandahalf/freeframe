@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cut List keeps your latest paused seek during decoder recovery, including a jump to frame zero. Shot playback keeps the video layer active under the final still to prevent an earlier picture flashing on return.
+
 - WebKit keeps the picture inside short shots during longer page stalls, including seven-frame shots with combined audio and video.
 
 - Quick Look gives the final picture time to appear before a loop restarts at the end of a film in Safari.

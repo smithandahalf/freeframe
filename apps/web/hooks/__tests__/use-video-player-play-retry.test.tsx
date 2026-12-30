@@ -317,7 +317,8 @@ describe('renewal after a connection failure', () => {
     act(() => playbackRenewed(V1))
     expect(hlsMock.instances).toHaveLength(2)
     expect(hlsMock.instances[0].destroy).toHaveBeenCalledOnce()
-    video.currentTime = 0
+    // A browser clock reset bypasses the wrapper that tracks deliberate seeks.
+    Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!.set!.call(video, 0)
     act(() => { video.dispatchEvent(new Event('loadedmetadata')) })
     expect(video.currentTime).toBe(42.125)
     expect(play).toHaveBeenCalledTimes(paused ? 0 : 1)
@@ -325,6 +326,20 @@ describe('renewal after a connection failure', () => {
     act(() => { playbackRenewed(V1); video.dispatchEvent(new Event('loadedmetadata')) })
     expect(video.currentTime).toBe(50)
     expect(hlsMock.instances).toHaveLength(2)
+  })
+
+  it.each([0, 0.125, 47 / 24])('keeps an explicit paused seek to %s during renewal', target => {
+    hlsMock.FakeHls.supported = true
+    const { video, play } = mount(async () => {}, { paused: true, duration: 90 })
+    video.currentTime = 42.125
+    act(() => { video.dispatchEvent(new Event('error')) })
+    act(() => playbackRenewed(V1))
+    video.currentTime = 2
+    video.currentTime = target
+    Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!.set!.call(video, 0)
+    act(() => { video.dispatchEvent(new Event('loadedmetadata')) })
+    expect(video.currentTime).toBe(target)
+    expect(play).not.toHaveBeenCalled()
   })
 
   it('discards recovery on a cut switch and leaves a recovered decoder alone', () => {

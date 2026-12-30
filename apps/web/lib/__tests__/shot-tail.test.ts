@@ -34,6 +34,7 @@ it('holds a Chrome picture through the out point without moving the audio clock 
   expect(drawImage).not.toHaveBeenCalled()
   frame(2.92)
   expect(tail.held()).toBe(true)
+  expect(document.querySelector<HTMLCanvasElement>('[data-shot-tail]')?.style.opacity).toBe('0.999')
   frame(2.99, 3)
   expect(drawImage).toHaveBeenCalledOnce()
   expect(v.currentTime).toBe(2.99)

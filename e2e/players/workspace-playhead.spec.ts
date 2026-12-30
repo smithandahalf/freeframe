@@ -1197,9 +1197,11 @@ test('Workspace opens the same cut in Screenplay from the music check list',asyn
   await expect(page.getByLabel('Jump to scene')).toBeVisible()
 })
 
-for (const mode of [0, 3, 20, 'reset', 'zero'] as const) {
+for (const mode of [0, 3, 20, 'reset', 'zero', 'backward', 'forward', 'latest'] as const) {
   const delay = typeof mode === 'number' ? mode : 20
-  const action = mode === 'zero' ? 'respects a seek to zero during decoder recovery' : mode === 'reset' ? 'recovers a replaced decoder on replay' : 'accepts immediate replay'
+  const action = typeof mode === 'number' ? 'accepts immediate replay'
+    : mode === 'reset' ? 'recovers a replaced decoder on replay'
+    : `respects a ${mode} seek during decoder recovery`
   test(`Cut List ${action} after ${delay} ms while refetching a trimmed segment`, async ({ page }) => {
     const prefix = process.env.WORKSPACE_PREFIX ?? ''
     const world = makeWorld({ clip: APP + prefix + '/harness/ladder/r23976/0/playlist.m3u8' })
@@ -1272,13 +1274,14 @@ for (const mode of [0, 3, 20, 'reset', 'zero'] as const) {
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && !v.seeking
       ? Math.floor(v.currentTime * 24000 / 1001) : -1)).toBe(15)
     if (typeof mode === 'number') return
-    const expected = mode === 'zero' ? 0 : 15
-    const old = await video.evaluate((v: HTMLVideoElement, zero) => {
+    const targets = {reset: [], zero: [0], backward: [3], forward: [47], latest: [47, 0, 3]}[mode]
+    const expected = targets.at(-1) ?? 15
+    const old = await video.evaluate((v: HTMLVideoElement, times) => {
       const src = v.src
       window.dispatchEvent(new Event('reset-decoder'))
-      if (zero) v.currentTime = 0
+      for (const t of times) v.currentTime = t
       return src
-    }, mode === 'zero')
+    }, targets.map(frame => frame === 0 ? 0 : (frame + 0.5) / FPS))
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.src)).not.toBe(old)
     const position = () => video.evaluate((v: HTMLVideoElement, fps) => {
       if (v.readyState < 2 || !v.paused || v.seeking) return null

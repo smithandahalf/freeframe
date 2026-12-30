@@ -188,6 +188,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   // after we have already released the fence. Only that paused picture may
   // be restored. A play, another shot, or a new seek supersedes it.
   let parked: number | null = null
+  let requested = false
   let retried = false
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   const stopRetry = () => {
@@ -210,6 +211,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   const forgetParked = () => {
     stopRetry()
     retried = false
+    requested = false
     parked = null
     video.removeEventListener('play', forgetParked)
     video.removeEventListener('seeking', checkParked)
@@ -225,8 +227,10 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     // watchdog until the seek has finished and a picture is available.
     if (video.seeking || video.readyState < 2) return
     const target = parked
+    const explicit = requested
     forgetParked()
-    if (target !== null && target > 0 && video.paused && now() === 0) video.currentTime = target
+    if (target === null || !video.paused) return
+    if (explicit ? Math.abs(target - now()) > 0.002 : target > 0 && now() === 0) move(target)
   }
 
   const park = (target: number) => {
@@ -239,17 +243,23 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     if (closed && !closing && !opening && pending === null && video.paused &&
         !video.seeking && finished.get!.call(video)) park(closed.rest)
   }
-  // During replacement, an explicit seek to the beginning might not
-  // produce a seeking event because the decoder clock is already zero.
-  const seekZero = () => {
-    // A second reset can follow a full reopen. The new loader has the
-    // former starting position in its config even without a parked shot.
+  // Before metadata, a currentTime write may change only the default
+  // playback position. No seeking event is guaranteed, even for zero.
+  // Retarget both the replacement loader and the pending restore.
+  const pausedSeek = (event: Event) => {
+    const target = (event as CustomEvent<number>).detail
+    if (video.readyState >= 2) {
+      if (parked !== null && Math.abs(target - parked) > 0.002) forgetParked()
+      return
+    }
     if (parked === null && (!source || video.readyState !== 0)) return
-    park(0)
-    if (source?.readyState === 'open' && !video.readyState) hls.startLoad(0)
+    if (parked !== null && Math.abs(target - parked) < 0.002) return
+    requested = true
+    park(target)
+    if (source?.readyState === 'open') hls.startLoad(target)
   }
   video.addEventListener('pause', parkEnd, true)
-  video.addEventListener('ff-zero-seek', seekZero)
+  video.addEventListener('ff-paused-seek', pausedSeek)
 
   const close: ShotFence['close'] = async (end, rest, lost) => {
     forgetParked()
@@ -415,6 +425,10 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     turn++
     again?.()
     const previous = closed
+    if (pending !== null && video.paused) {
+      requested = true
+      park(pending)
+    }
     const notify = !opening && !closing ? previous?.lost : undefined
     closed = null
     closing = false
@@ -427,10 +441,10 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     else sources.delete(video)
     source?.addEventListener('sourceopen', onOpened)
     stopRetry()
-    if (source && parked !== null && video.paused && now() === 0) {
+    if (source && parked !== null && video.paused && (requested || now() === 0)) {
       if (!retried && isWebKitOnly()) video.addEventListener('loadedmetadata', checkDecoder, { once: true })
-      // Start the replacement at Out. Seeking on metadata alone can stall
-      // WebKit before it decodes anything. Only correct a remaining zero
+      // Start at the latest request or Out. Seeking on metadata can stall
+      // WebKit before it decodes anything. Only correct the clock
       // once a picture is available.
       video.addEventListener('loadeddata', restoreParked, { once: true })
       video.addEventListener('seeked', restoreParked)
@@ -474,7 +488,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     again?.()
     // Handed on in the middle of a shot, the stream goes on as it was.
     video.removeEventListener('pause', parkEnd, true)
-    video.removeEventListener('ff-zero-seek', seekZero)
+    video.removeEventListener('ff-paused-seek', pausedSeek)
     if (closed) open()
     forgetParked()
     if (opening) void opening.then(() => (gone = true))

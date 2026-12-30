@@ -439,6 +439,12 @@ export function useVideoPlayer(
     setError(null)
     setIsLoading(true)
 
+    // A scrub during a fresh loader's startup supersedes the saved Out.
+    const retargetResume = (event: Event) => {
+      const at = (event as CustomEvent<number>).detail
+      if (resume && video.readyState === 0) resume = {src, at, playing: false}
+      if (retryPlace.current?.src === src) retryPlace.current = {src, at, playing: false}
+    }
     const onLoadedMetadata = () => {
       video.playbackRate = playbackRateRef.current
       setDuration(video.duration)
@@ -517,6 +523,7 @@ export function useVideoPlayer(
     // Safari's engine can lose a seek; before anything else listens (fork).
     const releaseLatency = trackPlaybackLatency(video)
     const stopKeeping = keepSeeks(video, src.includes('.m3u8') && playbackEngine() !== 'previous')
+    video.addEventListener('ff-paused-seek', retargetResume)
     video.addEventListener('loadedmetadata', onLoadedMetadata)
     video.addEventListener('timeupdate', onTimeUpdate)
     video.addEventListener('play', onPlay)
@@ -677,6 +684,7 @@ export function useVideoPlayer(
       // The element outlives this source, so a retry armed for it must not.
       cancelPlayRetry()
       releaseLatency?.()
+      video.removeEventListener('ff-paused-seek', retargetResume)
       stopKeeping()
       stopRedrawing?.()
       video.removeEventListener('loadedmetadata', onLoadedMetadata)

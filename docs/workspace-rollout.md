@@ -4,6 +4,8 @@ This is a rollout proposal. Publishing #405 to the preview does not change the p
 
 ## Scene corrections and playback checks
 
+Check the Mac shot ending job on the pilot revision. It uses synthetic 23.976 fps H.264 video with AAC bursts and checks the displayed clip name, short shots and a delayed stop. It does not verify speaker output. In Review, replay 7- and 35-frame shots and check for a backward flash as the still clears. During recovery, seek to frames 0, 3 and 47, then try 47 → 0 → 3 in quick succession. Confirm the picture and clock settle on the last selection before replaying.
+
 With a Continuity sheet for the current cut, drag a Screenplay heading to the upper or lower half of a dialogue block. Check the insertion line, quoted dialogue and timecode, then choose **Move scene**. Cancel to leave the sheet unchanged. The preceding scene follows when it shared the moved boundary. A break cannot cross another scene. The original transcript, screenplay, AAF and recognition decisions stay intact.
 
 Verify the saved break in Continuity and the character scene list after reopening. Script Map keeps its estimates and links to the Continuity range when the association is unambiguous and the times differ. Create a Continuity sheet first if only estimated headings appear.

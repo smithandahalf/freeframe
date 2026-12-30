@@ -340,15 +340,26 @@ describe('nothing after the shot', () => {
     film.at = 8
     video.dispatchEvent(new Event('pause'))
     film.at = 0
-    if (zero) video.dispatchEvent(new Event('ff-zero-seek'))
+    if (zero) video.dispatchEvent(new CustomEvent('ff-paused-seek', { detail: 0 }))
     heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
     expect(hls.startLoad).toHaveBeenCalledWith(zero ? 0 : 7.98)
+  })
+
+  it.each([0, 3 / 24, 47 / 24])('keeps the last requested time %s when a replacement reports the old clock', target => {
+    const { video, heard, hls } = make()
+    for (const detail of [2, 0, target]) video.dispatchEvent(new CustomEvent('ff-paused-seek', { detail }))
+    film.at = 5
+    heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
+    expect(hls.startLoad).toHaveBeenLastCalledWith(target)
+    Object.defineProperty(video, 'readyState', { value: 2 })
+    video.dispatchEvent(new Event('loadeddata'))
+    expect(film.at).toBeCloseTo(target)
   })
 
   it('honors a seek to zero during a second decoder replacement after a full reopen', () => {
     const { video, heard, hls } = make()
     film.at = 0
-    video.dispatchEvent(new Event('ff-zero-seek'))
+    video.dispatchEvent(new CustomEvent('ff-paused-seek', { detail: 0 }))
     heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
     expect(hls.startLoad).toHaveBeenCalledWith(0)
   })
