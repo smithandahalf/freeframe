@@ -30,12 +30,13 @@ function setup() {
       for (const fn of heard.flushed ?? []) fn('flushed', { type: d.type ?? 'video', start: d.startOffset, end: d.endOffset })
     }),
     stopLoad: vi.fn(),
+    reopen: vi.fn(),
     forgetTrimmed: vi.fn(),
     startLoad: vi.fn(() => { film.end = 20 }),
   }
   const video = document.createElement('video')
   const events = { BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing', BUFFER_FLUSHED: 'flushed' } as unknown as typeof Events
-  const detach = attachShotFence(video, hls as unknown as Hls, events)
+  const detach = attachShotFence(video, hls as unknown as Hls, events, hls.reopen)
   heard.attached.forEach((fn) => fn('attached', { mediaSource: source }))
   return { film, hls, source, buffer, video, detach, heard, fence: shotFence(video)! }
 }
@@ -299,7 +300,7 @@ describe('nothing after the shot', () => {
     expect(fence.over()).toBe(false)
   })
 
-  it.each(['reset', 'scrub', 'play', 'disposed', 'already moved'])(
+  it.each(['reset', 'redraw', 'scrub', 'play', 'disposed', 'already moved'])(
     'only restores the paused Out on a replacement decoder after replay (%s)', async action => {
       const { film: f, video, fence, heard, detach } = make()
       const rest = 15.5 * 1001 / 24000
@@ -308,6 +309,10 @@ describe('nothing after the shot', () => {
       video.currentTime = rest
       fence.open()
       await settle()
+      if (action === 'redraw') {
+        f.at = rest + 0.0016
+        video.dispatchEvent(new Event('seeking'))
+      }
       if (action === 'scrub') {
         video.currentTime = 0
         video.dispatchEvent(new Event('seeking'))
@@ -318,10 +323,76 @@ describe('nothing after the shot', () => {
       if (action === 'disposed') detach()
       if (action === 'already moved') f.at = 4
       video.dispatchEvent(new Event('loadedmetadata'))
-      expect(f.at).toBe(action === 'reset' ? rest : action === 'already moved' ? 4 : 0)
+      expect(f.at).toBe(action === 'already moved' ? 4 : 0)
+      Object.defineProperty(video, 'readyState', { value: 2 })
+      video.dispatchEvent(new Event('loadeddata'))
+      expect(f.at).toBe(action === 'reset' || action === 'redraw' ? rest : action === 'already moved' ? 4 : 0)
       f.at = 0
-      video.dispatchEvent(new Event('loadedmetadata'))
+      video.dispatchEvent(new Event('loadeddata'))
       expect(f.at).toBe(0)
+    },
+  )
+
+  it.each([false, true])('captures the final pause before the clock resets (explicit zero %s)', async zero => {
+    vi.spyOn(HTMLMediaElement.prototype, 'ended', 'get').mockReturnValue(true)
+    const { video, heard, fence, hls } = make()
+    await fence.close(8, 7.98, vi.fn())
+    film.at = 8
+    video.dispatchEvent(new Event('pause'))
+    film.at = 0
+    if (zero) video.dispatchEvent(new Event('ff-zero-seek'))
+    heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
+    expect(hls.startLoad).toHaveBeenCalledWith(zero ? 0 : 7.98)
+  })
+
+  it('honors a seek to zero during a second decoder replacement after a full reopen', () => {
+    const { video, heard, hls } = make()
+    film.at = 0
+    video.dispatchEvent(new Event('ff-zero-seek'))
+    heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
+    expect(hls.startLoad).toHaveBeenCalledWith(0)
+  })
+
+  it.each(['stall', 'early seeked', 'play', 'scrub', 'loadeddata', 'detach'])(
+    'bounds WebKit reloads after metadata (%s)', async action => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
+      const { video, heard, fence, hls, detach } = make()
+      await fence.close(8, 7.98, vi.fn())
+      video.currentTime = 7.98
+      fence.open()
+      await settle()
+      vi.useFakeTimers()
+      try {
+        const replace = () => {
+          film.at = 0
+          heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
+          vi.advanceTimersByTime(1000)
+          video.dispatchEvent(new Event('loadedmetadata'))
+        }
+        replace()
+        expect(hls.reopen).not.toHaveBeenCalled()
+        if (action === 'detach') detach()
+        else if (action === 'scrub') {
+          video.currentTime = 3
+          video.dispatchEvent(new Event('seeking'))
+        } else if (action === 'early seeked') {
+          Object.defineProperty(video, 'readyState', { value: 1 })
+          video.dispatchEvent(new Event('seeked'))
+        } else if (action !== 'stall') {
+          if (action === 'loadeddata') Object.defineProperty(video, 'readyState', { value: 2 })
+          video.dispatchEvent(new Event(action))
+        }
+        vi.advanceTimersByTime(1000)
+        const shouldReopen = action === 'stall' || action === 'early seeked'
+        if (shouldReopen) {
+          expect(hls.reopen).toHaveBeenCalledWith(7.98)
+          replace()
+          vi.advanceTimersByTime(1000)
+        }
+        expect(hls.reopen).toHaveBeenCalledTimes(shouldReopen ? 1 : 0)
+      } finally {
+        vi.useRealTimers()
+      }
     },
   )
 

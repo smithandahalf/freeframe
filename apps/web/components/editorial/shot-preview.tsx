@@ -598,7 +598,20 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       const left = last + f - v.currentTime
       noteEnd(v, left < f ? 'ride' : 'early', last, f, worstGap())
       cancelSettle.current = seekOncePaused(v, last + f / 2)
-      if (loopRef.current) delayed.current = setTimeout(begin, Math.max(0, left) * 1000)
+      if (!loopRef.current) return
+      // At the end of the file Safari may already have paused. A zero-delay
+      // restart can replace the final seek before its picture reaches the screen.
+      if (ownPlayer(v) && Math.abs(v.duration - (last + f)) < f / 2) {
+        const deadline = performance.now() + 500
+        const showLast = () => {
+          if ((!v.paused || v.seeking || v.readyState < 2) && performance.now() < deadline) {
+            delayed.current = setTimeout(showLast, 16)
+            return
+          }
+          delayed.current = setTimeout(begin, f * 1000)
+        }
+        delayed.current = setTimeout(showLast, Math.max(0, left - f) * 1000)
+      } else delayed.current = setTimeout(begin, Math.max(0, left) * 1000)
     }
     // At the physical end the browser pauses before the clock can stop
     // the shot. Ignore late events from a previous shot or a sealed trim.

@@ -96,6 +96,22 @@ describe('keepSeeks', () => {
     expect(Object.prototype.hasOwnProperty.call(v, 'currentTime')).toBe(false)
   })
 
+  it('reports explicit zero in Chrome shot players without retrying seeks', () => {
+    engine.webkit = false
+    const v = video()
+    const zero = vi.fn()
+    v.addEventListener('ff-zero-seek', zero)
+    const stop = keepSeeks(v, true)
+    v.currentTime = 12
+    land(v, 10)
+    state.ready = 0
+    v.currentTime = 0
+    expect(state.asks).toEqual([12, 0])
+    expect(zero).toHaveBeenCalledOnce()
+    stop()
+    expect(Object.hasOwn(v, 'currentTime')).toBe(false)
+  })
+
   it("isn't there in Chrome", () => {
     engine.webkit = false
     const v = video()

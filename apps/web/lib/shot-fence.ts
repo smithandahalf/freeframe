@@ -97,7 +97,7 @@ function off(): boolean {
   }
 }
 
-export function attachShotFence(video: HTMLVideoElement, hls: Player, events: typeof Events): () => void {
+export function attachShotFence(video: HTMLVideoElement, hls: Player, events: typeof Events, reopen?: (at: number) => void): () => void {
   const time = property('currentTime')
   const length = property('duration')
   const moving = property('seeking')
@@ -188,20 +188,68 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   // after we have already released the fence. Only that paused picture may
   // be restored. A play, another shot, or a new seek supersedes it.
   let parked: number | null = null
+  let retried = false
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  const stopRetry = () => {
+    video.removeEventListener('loadedmetadata', checkDecoder)
+    clearTimeout(retryTimer)
+  }
+  // A reset while the trimmed segment is refilling can leave WebKit
+  // with metadata but no picture. Wait until metadata arrives,
+  // then allow one fresh decoder for this pause, never a retry loop.
+  const checkDecoder = () => {
+    retryTimer = setTimeout(() => {
+      if (parked === null || !video.paused || (video.readyState >= 2 && !video.seeking) ||
+          (now() !== 0 && Math.abs(now() - parked) > 0.002)) return
+      // Reusing the old loader can repeat the stalled append. Let the
+      // owner reopen this version with a fresh loader and starting point.
+      retried = true
+      reopen?.(parked)
+    }, 600)
+  }
   const forgetParked = () => {
+    stopRetry()
+    retried = false
     parked = null
     video.removeEventListener('play', forgetParked)
     video.removeEventListener('seeking', checkParked)
-    video.removeEventListener('loadedmetadata', restoreParked)
+    video.removeEventListener('loadeddata', restoreParked)
+    video.removeEventListener('seeked', restoreParked)
   }
   const checkParked = () => {
-    if (parked !== null && Math.abs(now() - parked) > 1e-3) forgetParked()
+    // WebKit refreshes this same picture up to 1.6 ms later.
+    if (parked !== null && Math.abs(now() - parked) > 0.002) forgetParked()
   }
   const restoreParked = () => {
+    // WebKit can signal loadeddata and then hang mid-seek. Keep the
+    // watchdog until the seek has finished and a picture is available.
+    if (video.seeking || video.readyState < 2) return
     const target = parked
     forgetParked()
-    if (target !== null && video.paused && !video.seeking && now() === 0) video.currentTime = target
+    if (target !== null && target > 0 && video.paused && now() === 0) video.currentTime = target
   }
+
+  const park = (target: number) => {
+    parked = target
+    video.addEventListener('play', forgetParked)
+    video.addEventListener('seeking', checkParked)
+  }
+
+  const parkEnd = () => {
+    if (closed && !closing && !opening && pending === null && video.paused &&
+        !video.seeking && finished.get!.call(video)) park(closed.rest)
+  }
+  // During replacement, an explicit seek to the beginning might not
+  // produce a seeking event because the decoder clock is already zero.
+  const seekZero = () => {
+    // A second reset can follow a full reopen. The new loader has the
+    // former starting position in its config even without a parked shot.
+    if (parked === null && (!source || video.readyState !== 0)) return
+    park(0)
+    if (source?.readyState === 'open' && !video.readyState) hls.startLoad(0)
+  }
+  video.addEventListener('pause', parkEnd, true)
+  video.addEventListener('ff-zero-seek', seekZero)
 
   const close: ShotFence['close'] = async (end, rest, lost) => {
     forgetParked()
@@ -312,10 +360,8 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     turn++
     closing = false
     const { end, rest } = closed
-    if (pending === null && video.paused && Math.abs(now() - rest) < 1e-3) {
-      parked = rest
-      video.addEventListener('play', forgetParked)
-      video.addEventListener('seeking', checkParked)
+    if (parked === null && pending === null && video.paused && Math.abs(now() - rest) < 1e-3) {
+      park(rest)
     }
     const owner = generation
     const idle = () => owner !== generation || !busy()
@@ -376,14 +422,20 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     pending = null
     if (film !== null) unshield()
     source?.removeEventListener('sourceopen', onOpened)
-    if (parked !== null && next) {
-      video.addEventListener('loadedmetadata', restoreParked, { once: true })
-    }
     source = next
     if (source) sources.set(video, source)
     else sources.delete(video)
     source?.addEventListener('sourceopen', onOpened)
-    if (previous && source && !hls.loadingEnabled) hls.startLoad(previous.resume ?? -1)
+    stopRetry()
+    if (source && parked !== null && video.paused && now() === 0) {
+      if (!retried && isWebKitOnly()) video.addEventListener('loadedmetadata', checkDecoder, { once: true })
+      // Start the replacement at Out. Seeking on metadata alone can stall
+      // WebKit before it decodes anything. Only correct a remaining zero
+      // once a picture is available.
+      video.addEventListener('loadeddata', restoreParked, { once: true })
+      video.addEventListener('seeked', restoreParked)
+      hls.startLoad(parked)
+    } else if (previous && source && !hls.loadingEnabled) hls.startLoad(previous.resume ?? -1)
     notify?.()
   }
   // Opened by something else (a change of quality): the fence is down. (Told of
@@ -421,6 +473,8 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   return () => {
     again?.()
     // Handed on in the middle of a shot, the stream goes on as it was.
+    video.removeEventListener('pause', parkEnd, true)
+    video.removeEventListener('ff-zero-seek', seekZero)
     if (closed) open()
     forgetParked()
     if (opening) void opening.then(() => (gone = true))

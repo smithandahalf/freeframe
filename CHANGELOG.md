@@ -64,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Quick Look gives the final picture time to appear before a loop restarts at the end of a film in Safari.
+- Cut List replay keeps the final picture when the video decoder resets during a pause. An intentional jump to the beginning takes precedence.
+
 - Chrome keeps the current video loaded when starting a VFX shot from Music, ADR or Continuity, avoiding a brief blank picture.
 
 - Cut List and Opticals keep an in-shot picture visible if the page stalls near Out during combined AAC playback in WebKit. Replaying a shot now preserves its final frame when the paused decoder reloads at zero.

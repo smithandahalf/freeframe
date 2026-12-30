@@ -20,8 +20,9 @@ const OFF = 0.004
 /** Playing, it has moved on since; a lost seek is only told by a big gap. */
 const OFF_PLAYING = 0.25
 
-export function keepSeeks(video: HTMLVideoElement): () => void {
-  if (!isWebKitOnly()) return () => {}
+export function keepSeeks(video: HTMLVideoElement, observeZero = false): () => void {
+  const webkit = isWebKitOnly()
+  if (!webkit && !observeZero) return () => {}
   const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')
   if (!own?.get || !own.set) return () => {}
   const read = () => own.get!.call(video) as number
@@ -34,6 +35,8 @@ export function keepSeeks(video: HTMLVideoElement): () => void {
     get: read,
     set(t: number) {
       // Before the video has loaded, a time set is only where it will start.
+      if (t === 0 && video.paused) video.dispatchEvent(new Event('ff-zero-seek'))
+      if (!webkit) return ask(t)
       asked = video.readyState >= 1 && Number.isFinite(t) ? t : null
       again = false
       ask(t)

@@ -516,7 +516,7 @@ export function useVideoPlayer(
 
     // Safari's engine can lose a seek; before anything else listens (fork).
     const releaseLatency = trackPlaybackLatency(video)
-    const stopKeeping = keepSeeks(video)
+    const stopKeeping = keepSeeks(video, src.includes('.m3u8') && playbackEngine() !== 'previous')
     video.addEventListener('loadedmetadata', onLoadedMetadata)
     video.addEventListener('timeupdate', onTimeUpdate)
     video.addEventListener('play', onPlay)
@@ -562,7 +562,11 @@ export function useVideoPlayer(
         ...(startAt !== null && startAt > 0 ? { startPosition: startAt } : {}),
       })
       // (Not on the previous path, kept as it was.)
-      if (engine !== 'previous') unfence = attachShotFence(video, hls, Hls.Events)
+      if (engine !== 'previous') unfence = attachShotFence(video, hls, Hls.Events, at => {
+        if (fatalHls || videoRef.current !== video || hlsRef.current !== hls) return
+        retryPlace.current = { src, at, playing: false }
+        setAttempt(n => n + 1)
+      })
       hlsRef.current = hls
       if (!transferred) {
         hls.loadSource(src)

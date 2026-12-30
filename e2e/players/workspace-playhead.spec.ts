@@ -1197,9 +1197,9 @@ test('Workspace opens the same cut in Screenplay from the music check list',asyn
   await expect(page.getByLabel('Jump to scene')).toBeVisible()
 })
 
-for (const mode of [0, 3, 20, 'reset'] as const) {
-  const delay = mode === 'reset' ? 20 : mode
-  const action = mode === 'reset' ? 'recovers a replaced decoder on replay' : 'accepts immediate replay'
+for (const mode of [0, 3, 20, 'reset', 'zero'] as const) {
+  const delay = typeof mode === 'number' ? mode : 20
+  const action = mode === 'zero' ? 'respects a seek to zero during decoder recovery' : mode === 'reset' ? 'recovers a replaced decoder on replay' : 'accepts immediate replay'
   test(`Cut List ${action} after ${delay} ms while refetching a trimmed segment`, async ({ page }) => {
     const prefix = process.env.WORKSPACE_PREFIX ?? ''
     const world = makeWorld({ clip: APP + prefix + '/harness/ladder/r23976/0/playlist.m3u8' })
@@ -1210,7 +1210,7 @@ for (const mode of [0, 3, 20, 'reset'] as const) {
       result.import.cut_clips = ['Before', 'Short', 'Long', 'After', 'End']
       return result
     }
-    if (mode === 'reset') await page.addInitScript(() => {
+    if (typeof mode === 'string') await page.addInitScript(() => {
       const create = URL.createObjectURL
       URL.createObjectURL = function (obj) {
         const url = create.call(URL, obj)
@@ -1271,14 +1271,16 @@ for (const mode of [0, 3, 20, 'reset'] as const) {
     for (const start of plays) expect(Math.floor(start * FPS)).toBe(6)
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && !v.seeking
       ? Math.floor(v.currentTime * 24000 / 1001) : -1)).toBe(15)
-    if (mode !== 'reset') return
-    const old = await video.evaluate((v: HTMLVideoElement) => {
+    if (typeof mode === 'number') return
+    const expected = mode === 'zero' ? 0 : 15
+    const old = await video.evaluate((v: HTMLVideoElement, zero) => {
       const src = v.src
       window.dispatchEvent(new Event('reset-decoder'))
+      if (zero) v.currentTime = 0
       return src
-    })
+    }, mode === 'zero')
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.src)).not.toBe(old)
-    await expect.poll(() => video.evaluate((v: HTMLVideoElement, fps) => {
+    const position = () => video.evaluate((v: HTMLVideoElement, fps) => {
       if (v.readyState < 2 || !v.paused || v.seeking) return null
       const strip = document.createElement('canvas')
       strip.width = 12
@@ -1289,6 +1291,10 @@ for (const mode of [0, 3, 20, 'reset'] as const) {
       let picture = 0
       for (let i = 0; i < 12; i++) if (pixels[i * 4] > 128) picture |= 1 << i
       return { clock: Math.floor(v.currentTime * fps), picture }
-    }, FPS)).toEqual({ clock: 15, picture: 15 })
+    }, FPS)
+    await expect.poll(position).toEqual({ clock: expected, picture: expected })
+    // A later loader seek must not overwrite the selected picture.
+    await page.waitForTimeout(800)
+    expect(await position()).toEqual({ clock: expected, picture: expected })
   })
 }
