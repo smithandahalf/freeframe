@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- WebKit keeps the picture inside short shots during longer page stalls, including seven-frame shots with combined audio and video.
+
 - Quick Look gives the final picture time to appear before a loop restarts at the end of a film in Safari.
 - Cut List replay keeps the final picture when the video decoder resets during a pause. An intentional jump to the beginning takes precedence.
 

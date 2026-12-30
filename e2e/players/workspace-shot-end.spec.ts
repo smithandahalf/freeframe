@@ -312,10 +312,13 @@ test('Cut List keeps muxed AAC pictures inside the shot through a stalled Out', 
   await page.locator('button[data-tab="sync"]').click()
   const video = page.locator('[data-workspace-picture] [data-stage] video')
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2)
-  for (const index of [5, 3, 1]) {
+  // Include a freeze before the first playing callback can draw a short
+  // shot, and one before the old 350 ms cover on a longer shot.
+  for (const [index, lead, stall] of [[5, 120, 300], [3, 120, 300], [1, 120, 300],
+    [3, 280, 600], [1, 450, 600], [5, 340, 600]]) {
     const start = cuts[index], out = cuts[index + 1]
     await page.locator('[data-cut-row="' + index + '"]').click()
-    const frames = await video.evaluate((v: HTMLVideoElement, {index, out, fps}) => new Promise<number[]>((resolve) => {
+    const frames = await video.evaluate((v: HTMLVideoElement, {index, out, fps, lead, stall}) => new Promise<number[]>((resolve) => {
       const strip = document.createElement('canvas')
       strip.width = 12
       strip.height = 1
@@ -331,14 +334,14 @@ test('Cut List keeps muxed AAC pictures inside the shot through a stalled Out', 
       v.addEventListener('playing', () => {
         setTimeout(() => {
           const before = visible()
-          const until = performance.now() + 300
+          const until = performance.now() + stall
           while (performance.now() < until) { /* hold timers and frame callbacks across Out */ }
           resolve([before, visible()])
-        }, Math.max(0, (out / fps - v.currentTime) * 1000 - 120))
+        }, Math.max(0, (out / fps - v.currentTime) * 1000 - lead))
       }, {once: true})
       document.querySelector('[data-cut-row="' + index + '"]')!
         .dispatchEvent(new MouseEvent('dblclick', {bubbles: true, detail: 2}))
-    }), {index, out, fps: FPS})
+    }), {index, out, fps: FPS, lead, stall})
     for (const frame of frames) {
       expect(frame).toBeGreaterThanOrEqual(start)
       expect(frame).toBeLessThan(out)

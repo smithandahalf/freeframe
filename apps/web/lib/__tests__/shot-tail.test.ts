@@ -26,7 +26,8 @@ function setup() {
   return { v, frame, drawImage }
 }
 
-it('holds a picture through the out point without moving the audio clock or sampling the next shot', () => {
+it('holds a Chrome picture through the out point without moving the audio clock or sampling the next shot', () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/537.36 Chrome/140')
   const { v, frame, drawImage } = setup()
   const tail = holdShotTail(v, 2, 3, 1/24)!
   frame(2.5)
@@ -137,13 +138,44 @@ it('covers WebKit before a stall 120 ms before Out and keeps updating safe pictu
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1')
   const { v, frame, drawImage } = setup()
   const tail = holdShotTail(v, 2, 3, 1/24)!
-  frame(2.6)
+  frame(2.1)
   expect(tail.held()).toBe(false)
+  frame(2.4)
+  expect(tail.held()).toBe(true)
   frame(2.80)
   expect(tail.held()).toBe(true)
   frame(2.85)
   frame(3.18)
-  expect(drawImage).toHaveBeenCalledTimes(2)
+  expect(drawImage).toHaveBeenCalledTimes(3)
   expect(pictureTime(v)).toBeCloseTo(3 - 1/48)
   tail.stop()
+})
+
+it('covers a short WebKit shot before play and keeps updating through Out', () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1')
+  const { v, frame, drawImage } = setup()
+  const f = 1001 / 24000
+  v.currentTime = 2 + f / 2
+  const tail = holdShotTail(v, 2, 2 + 7 * f, f)!
+  expect(tail.held()).toBe(true)
+  expect(drawImage).toHaveBeenCalledOnce()
+  frame(2 + 3 * f)
+  frame(2 + 9 * f)
+  expect(drawImage).toHaveBeenCalledTimes(2)
+  expect(pictureTime(v)).toBeCloseTo(2 + 6.5 * f)
+  tail.stop()
+})
+
+it('does not seed from an earlier picture or extend a voice audition', () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1')
+  const { v, frame, drawImage } = setup()
+  v.currentTime = 1.98
+  const shot = holdShotTail(v, 2, 2.3, 1 / 24)!
+  expect(shot.held()).toBe(false)
+  shot.stop()
+  v.currentTime = 2.02
+  const voice = holdShotTail(v, 2, 2.6, 1 / 24, true)!
+  frame(2.1)
+  expect(drawImage).not.toHaveBeenCalled()
+  voice.stop()
 })

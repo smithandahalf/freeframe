@@ -16,7 +16,7 @@ export function pictureTime(v: HTMLVideoElement) {
   return last === undefined || v.seeking ? t : Math.min(t, last)
 }
 
-export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: number) {
+export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: number, audition = false) {
   active.get(v)?.()
   const parent = v.parentElement
   if (!parent || !v.videoWidth || !v.videoHeight || !canFollowFrames(v)) return null
@@ -66,10 +66,9 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
   // currentTime and the callback still describe this one. Check and draw
   // the very same decoded frame, then keep it once we have the last one.
   const webkit = isWebKitOnly()
-  // WebKit must keep combined AAC/video untrimmed. A stall can start
-  // before the last three frames and prevent every remaining callback.
-  // Put the cover up earlier and keep drawing into it until the last frame.
-  const windowSeconds = webkit ? Math.max(0.35, 3 * f) : 3 * f
+  // Protect the last 600 ms plus time for three frame callbacks. Bound
+  // canvas work on long shots and leave voice auditions on their short tail.
+  const windowSeconds = webkit ? (audition ? Math.max(0.35, 3 * f) : 0.6 + 3 * f) : 3 * f
   const highRate = f <= 1 / 50 && !webkit
   let finalPicture = false
   const copy = () => {
@@ -116,6 +115,13 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
   active.set(v, stop)
   v.addEventListener('pause', paused)
   v.addEventListener('emptied', stop)
+  // The first callback can arrive too late on a seven-frame shot. Copy
+  // the settled In before play, then keep drawing as the decoder advances.
+  if (webkit && !audition && !v.seeking && v.readyState >= 2 &&
+      v.currentTime >= Math.max(from, out - windowSeconds) && v.currentTime < from + f) {
+    copy()
+    if (stopped) return null
+  }
   handle = requestFrame(v, capture)
   return {
     stop,

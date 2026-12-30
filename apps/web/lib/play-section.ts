@@ -379,7 +379,7 @@ export function playSection(
       return
     }
     if (audition || (!seal?.on() && exact && v.dataset?.engine === 'hlsjs')) {
-      tail = holdShotTail(v, a, b, f)
+      tail = holdShotTail(v, a, b, f, !!audition)
       if (!audition) v.addEventListener('emptied', end)
     }
     v.addEventListener('pause', onPause)
