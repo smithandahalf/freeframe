@@ -6,11 +6,20 @@ if [[ $# != 1 || "$1" != /* || ! -d "$1" ]]; then
   echo "Supply an existing private backup directory by absolute path." >&2
   exit 2
 fi
-service=freeframe-workspace-speakers
 docker_cmd=(docker)
 if ! docker info >/dev/null 2>&1; then docker_cmd=(sudo docker); fi
-if [[ $("${docker_cmd[@]}" inspect -f '{{index .Config.Labels "freeframe.workspace-preview"}}' "$service") != yes ]]; then
-  echo "Workspace service unavailable. No backup created." >&2
+# Use a running service from this Compose project, even with preview offline.
+service=$("${docker_cmd[@]}" ps -q --no-trunc \
+  --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME:-freeframe}" \
+  --filter label=com.docker.compose.service=workspace-private)
+if [[ -z "$service" ]]; then
+  service=freeframe-workspace-speakers
+  if [[ $("${docker_cmd[@]}" inspect -f '{{.State.Running}}:{{index .Config.Labels "freeframe.workspace-preview"}}' "$service" 2>/dev/null) != true:yes ]]; then
+    echo "Workspace service unavailable. No backup created." >&2
+    exit 1
+  fi
+elif [[ ! "$service" =~ ^[a-f0-9]{64}$ ]]; then
+  echo "Expected one running Workspace service. No backup created." >&2
   exit 1
 fi
 script=$(cat "$(dirname "$0")/tools/workspace_snapshot.py")

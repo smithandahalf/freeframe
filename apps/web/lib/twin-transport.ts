@@ -502,8 +502,8 @@ export function makeTransport(host: TwinHost) {
     wake()
   }
   let opening: Follow | null = null
-  // When one WebKit decoder reaches an empty segment it can paint an
-  // earlier keyframe on refill. Park the pair while both frames are
+  // If a decoder runs dry, its partner can run ahead and jump back on
+  // refill. Park the pair on short clocks while both frames are
   // still available. Never wait indefinitely for a gap in a playlist.
   let bufferWait: HTMLVideoElement | null = null
   let nextBufferCheck = 0
@@ -563,6 +563,15 @@ export function makeTransport(host: TwinHost) {
       alignOnRecovery = false
       settle(lead)
       if (!pump()) return
+    }
+    // The audio context can switch to short buffers during the covered
+    // opening seek. Undo the old beat offset before exposing the follower.
+    if (opening && trims()) {
+      cancelOpening?.()
+      opening = null
+      landed = 0
+      settle(lead)
+      return
     }
     const start = host.loopStart?.(lead)
     if (!savedPair?.matches()) savedPair = null
@@ -818,7 +827,7 @@ export function makeTransport(host: TwinHost) {
     // A sound change can land during a correction, even while keep()
     // is waiting for the clocks to settle. Never inherit the silent rate.
     if (trim && trimOwner && !host.muted(trimOwner)) soundChanging()
-    if (F && follow.is === 'with' && shortAudioBuffers() && at >= nextBufferCheck) {
+    if (F && follow.is === 'with' && trims() && at >= nextBufferCheck) {
       nextBufferCheck = at + 50
       const dry = nearBufferEnd(F.video) ? F.video : nearBufferEnd(L.video) ? L.video : null
       if (dry) {

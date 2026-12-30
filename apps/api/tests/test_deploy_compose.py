@@ -374,8 +374,9 @@ def test_workspace_root_owns_its_services_without_a_preview_container():
              "workspace-speakers", "workspace-music"}
     for suffix in ("", "-secure"):
         routes = {f"Path(`/api/{p}`)" for p in paths}
+        routes.update({"Path(`/api/workspace-playback`)", "PathPrefix(`/api/workspace-playback/`)"})
+        assert labels[f"traefik.http.routers.workspace-api{suffix}.entrypoints"] == ("websecure" if suffix else "web")
         if suffix:
-            routes.update({"Path(`/api/workspace-playback`)", "PathPrefix(`/api/workspace-playback/`)"})
             assert labels["traefik.http.routers.workspace-api-secure.entrypoints"] == "websecure"
             assert labels["traefik.http.routers.workspace-api-secure.tls"] == "true"
         for name, rule in (

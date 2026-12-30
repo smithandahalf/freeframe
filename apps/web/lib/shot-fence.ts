@@ -205,13 +205,25 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
       const startOffset = exactEdge ? end + (i === 0 ? 1e-6 : 0) : end - HAIR
       // The video safety margin can remove the AAC packet straddling Out.
       // With separate buffers, cut audio only at Out, even on video retries.
-      if (buffers().some(b => audioBuffers.has(b))) {
-        if (i === 0) hls.trigger(events.BUFFER_FLUSHING, { startOffset: end, endOffset: Infinity, type: 'audio' })
-        hls.trigger(events.BUFFER_FLUSHING, { startOffset, endOffset: Infinity, type: 'video' })
-      } else {
-        hls.trigger(events.BUFFER_FLUSHING, { startOffset, endOffset: Infinity, type: null })
+      // hls.js queues removals. An idle buffer can still have a pending
+      // removal that would reopen the stream after endOfStream().
+      let flushed = false
+      const onFlushed = (_: unknown, data: { type: string; start: number; end: number }) => {
+        if (data.type !== 'audio' && data.start === startOffset && data.end === Infinity) flushed = true
       }
-      const clear = await until(() => !ok() || (!busy() && tail() <= end + TAIL), 500)
+      hls.on(events.BUFFER_FLUSHED, onFlushed)
+      let clear: boolean
+      try {
+        if (buffers().some(b => audioBuffers.has(b))) {
+          if (i === 0) hls.trigger(events.BUFFER_FLUSHING, { startOffset: end, endOffset: Infinity, type: 'audio' })
+          hls.trigger(events.BUFFER_FLUSHING, { startOffset, endOffset: Infinity, type: 'video' })
+        } else {
+          hls.trigger(events.BUFFER_FLUSHING, { startOffset, endOffset: Infinity, type: null })
+        }
+        clear = await until(() => !ok() || (flushed && !busy() && tail() <= end + TAIL), 500)
+      } finally {
+        hls.off(events.BUFFER_FLUSHED, onFlushed)
+      }
       if (!ok()) {
         if (mine === turn) closing = false
         return false

@@ -20,6 +20,6 @@ export default defineConfig({
   projects: [
     { name: 'webkit', use: { ...devices['Desktop Safari'] }, testIgnore: /quick-look\.spec\.ts/ },
     // Chrome too (fork): the universal playhead's frame accuracy in both engines.
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: process.env.SHOT_BURSTS === '1' ? /workspace-shot-end\.spec\.ts/ : /(playhead|tools|panel-keys|quick-look|rates|quick-look-end|frame-accuracy|gang)\.spec\.ts/ },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testMatch: process.env.SHOT_BURSTS === '1' ? /workspace-shot-end\.spec\.ts/ : /(playhead|workspace-preservation|tools|panel-keys|quick-look|rates|quick-look-end|frame-accuracy|gang)\.spec\.ts/ },
   ],
 })

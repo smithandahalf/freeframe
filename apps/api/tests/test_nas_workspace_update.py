@@ -123,3 +123,53 @@ def test_missing_overlay_conflicting_settings_and_partial_config_stop(nas, tmp_p
         assert not ok and not any(c.startswith("build ") for c in calls)
     (tmp_path / "docker-compose.workspace.yml").unlink()
     assert nas(flag) == (False, [])
+
+
+@pytest.mark.parametrize(("private", "preview", "expected"), [
+    ("a" * 64, "false:yes", "a" * 64),
+    ("b" * 64, "true:yes", "b" * 64),
+    ("", "true:yes", "freeframe-workspace-speakers"),
+    ("", "false:yes", None),
+    ("", "true:no", None),
+    ("a" * 64 + "\n" + "b" * 64, "true:yes", None),
+    ("error", "true:yes", None),
+])
+def test_manual_snapshot_selects_running_service(tmp_path, private, preview, expected):
+    docker = tmp_path / "docker"
+    docker.write_text("""#!/bin/sh
+case "$1" in
+  info) exit 0 ;;
+  ps)
+    case "$*" in
+      *project=trial*service=workspace-private*) ;;
+      *) exit 2 ;;
+    esac
+    [ "$PRIVATE" != error ] || exit 3
+    printf '%s' "$PRIVATE" ;;
+  inspect) echo "$PREVIEW" ;;
+  exec)
+    echo "$3" >> "$LOG"
+    case "$7" in
+      backup) echo snapshot ;;
+      verify) grep -qx snapshot && echo verified ;;
+      *) exit 4 ;;
+    esac ;;
+  *) exit 5 ;;
+esac
+""")
+    docker.chmod(0o700)
+    log = tmp_path / "used"
+    result = subprocess.run(
+        ["bash", str(ROOT / "nas-workspace-backup.sh"), str(tmp_path)],
+        env=dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", PRIVATE=private,
+                 PREVIEW=preview, LOG=str(log), COMPOSE_PROJECT_NAME="trial"),
+        capture_output=True, text=True,
+    )
+    files = list(tmp_path.glob("workspace-*/characters.sqlite"))
+    if expected:
+        assert result.returncode == 0, result.stderr
+        assert log.read_text().splitlines() == [expected, expected]
+        assert len(files) == 1 and files[0].read_text() == "snapshot\n"
+    else:
+        assert result.returncode != 0
+        assert not log.exists() and not files

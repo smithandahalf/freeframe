@@ -346,7 +346,12 @@ jobs:
           echo "run=$run" >>"$GITHUB_OUTPUT"
 
   webkit-players:
-    name: Players in Safari (WebKit)
+    name: Mac players (${{ matrix.engine }} ${{ matrix.shard }}/2)
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit, chromium]
+        shard: [1, 2]
     needs: webkit-changes
     if: needs.webkit-changes.outputs.run == 'true'
     # Intel: GitHub's Apple-silicon Macs are often short of capacity, and a
@@ -392,14 +397,14 @@ jobs:
         working-directory: e2e
         run: |
           pnpm install --frozen-lockfile
-          pnpm exec playwright install webkit chromium
-          pnpm exec playwright test -c playwright.players.config.ts
+          pnpm exec playwright install ${{ matrix.engine }}
+          pnpm exec playwright test -c playwright.players.config.ts --project=${{ matrix.engine }} --shard=${{ matrix.shard }}/2
 
       - name: Keep the traces
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: webkit-players
+          name: mac-players-${{ matrix.engine }}-${{ matrix.shard }}
           path: e2e/test-results
           retention-days: 7
 
@@ -893,3 +898,45 @@ jobs:
           path: e2e/test-results
           retention-days: 7
 
+
+  workspace-root:
+    name: Workspace at the production address
+    if: github.head_ref == 'codex/preview-workspace' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    env:
+      NEXT_PUBLIC_API_URL: /api
+      NEXT_PUBLIC_WORKSPACE: '1'
+      NEXT_PUBLIC_SECURE_PLAYBACK: '1'
+      FF_WORKSPACE_SPEAKERS: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@v6
+      - name: Build without the preview prefix or player harness
+        working-directory: apps/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          (pnpm start -p 3000 > "$RUNNER_TEMP/root.log" 2>&1 &)
+          for _ in $(seq 1 60); do
+            if curl -s -o /dev/null http://127.0.0.1:3000/; then break; fi
+            sleep 2
+          done
+          base=http://127.0.0.1:3000/api/workspace-playback
+          test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$base")" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/a/b/master.m3u8")" = 401
+      - name: Check saved work with preview offline
+        working-directory: e2e
+        env:
+          E2E_BASE_URL: http://127.0.0.1:3000
+          E2E_API_URL: http://127.0.0.1:3000/api
+          WORKSPACE_ROOT: '1'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps webkit chromium
+          pnpm exec playwright test -c playwright.players.config.ts workspace-preservation.spec.ts --retries=0

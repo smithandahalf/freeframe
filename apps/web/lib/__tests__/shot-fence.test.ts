@@ -24,13 +24,17 @@ function setup() {
   const hls = {
     on: (e: string, fn: (e: unknown, d: unknown) => void) => { (heard[e] ??= []).push(fn) },
     off: (e: string, fn: unknown) => { heard[e] = (heard[e] ?? []).filter((x) => x !== fn) },
-    trigger: vi.fn((_e: string, d: { startOffset: number }) => { film.end = Math.min(film.end, d.startOffset) }),
+    trim: vi.fn((_e: string, d: { startOffset: number }) => { film.end = Math.min(film.end, d.startOffset) }),
+    trigger: vi.fn((event: string, d: { startOffset: number; type?: string; endOffset?: number }) => {
+      hls.trim(event, d)
+      for (const fn of heard.flushed ?? []) fn('flushed', { type: d.type ?? 'video', start: d.startOffset, end: d.endOffset })
+    }),
     stopLoad: vi.fn(),
     forgetTrimmed: vi.fn(),
     startLoad: vi.fn(() => { film.end = 20 }),
   }
   const video = document.createElement('video')
-  const events = { BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
+  const events = { BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing', BUFFER_FLUSHED: 'flushed' } as unknown as typeof Events
   const detach = attachShotFence(video, hls as unknown as Hls, events)
   heard.attached.forEach((fn) => fn('attached', { mediaSource: source }))
   return { film, hls, source, buffer, video, detach, heard, fence: shotFence(video)! }
@@ -82,7 +86,7 @@ describe('nothing after the shot', () => {
     const audio = { updating: false, buffered: { length: 1, start: () => 0, end: () => end } }
     ;(source.sourceBuffers as unknown as unknown[]).push(audio)
     heard.created.forEach(fn => fn('created', { tracks: { audio: { buffer: audio }, video: { buffer } } }))
-    hls.trigger.mockImplementation(() => { f.end = 8 })
+    hls.trim.mockImplementation(() => { f.end = 8 })
     expect(await fence.close(8, 7.98, () => {})).toBe(true)
     expect(fence.unfit(8)).toBe(false)
     expect(hls.trigger).toHaveBeenCalledTimes(2)
@@ -118,7 +122,7 @@ describe('nothing after the shot', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
     const { source, heard, film: f, hls, buffer, fence } = make()
     heard.created.forEach(fn => fn('created', { tracks: { audiovideo: { buffer } } }))
-    hls.trigger.mockImplementation(() => { f.end = 7.6 })
+    hls.trim.mockImplementation(() => { f.end = 7.6 })
     source.endOfStream = () => { f.end = f.length = 8; f.state = 'ended' }
     expect(await fence.close(8, 7.98, () => {})).toBe(true)
     expect(fence.unfit(8)).toBe(false)
@@ -127,7 +131,7 @@ describe('nothing after the shot', () => {
   it('keeps the last picture when WebKit removes any frame overlapping the request', async () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
     const { film: f, hls, fence, buffer } = make()
-    hls.trigger.mockImplementation((_e, { startOffset }) => { f.end = Math.floor((startOffset - 0.0000001) * 25) / 25 })
+    hls.trim.mockImplementation((_e, { startOffset }) => { f.end = Math.floor((startOffset - 0.0000001) * 25) / 25 })
     expect(await fence.close(8, 7.98, () => {})).toBe(true)
     expect(f.end).toBe(8)
     expect(fence.unfit()).toBe(false)
@@ -136,10 +140,30 @@ describe('nothing after the shot', () => {
     expect(buffer.remove).toHaveBeenCalledWith(8, Infinity)
   })
 
+  it('does not seal an idle buffer until the queued picture removal completes', async () => {
+    const { fence, hls, heard, film: f, source } = make()
+    f.end = 8.04
+    hls.trigger.mockImplementation(() => {})
+    const closing = fence.close(8, 7.98, vi.fn())
+    const start = hls.trigger.mock.calls[0][1].startOffset
+    const flushed = (type: string, offset: number) => {
+      for (const fn of heard.flushed ?? []) fn('flushed', { type, start: offset, end: Infinity })
+    }
+    flushed('audio', start)
+    flushed('video', start + 1)
+    await settle()
+    expect(source.readyState).toBe('open')
+    expect(hls.trigger).toHaveBeenCalledTimes(1)
+    f.end = 8
+    flushed('video', start)
+    expect(await closing).toBe(true)
+    expect(heard.flushed).toHaveLength(0)
+  })
+
   it('trims again if the first request leaves the next picture in WebKit', async () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1.15')
     const { film: f, hls, fence } = make()
-    hls.trigger.mockImplementation((_e, { startOffset }) => { f.end = startOffset >= 8 ? 8.04 : 8 })
+    hls.trim.mockImplementation((_e, { startOffset }) => { f.end = startOffset >= 8 ? 8.04 : 8 })
     expect(await fence.close(8, 7.98, () => {})).toBe(true)
     expect(f.end).toBe(8)
   })
@@ -249,7 +273,7 @@ describe('nothing after the shot', () => {
   it('a player handed on, attached already, is still known', async () => {
     const { hls, video, detach } = make()
     detach()
-    const events = { BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing' } as unknown as typeof Events
+    const events = { BUFFER_APPENDING: 'append', BUFFER_CREATED: 'created', MEDIA_ATTACHED: 'attached', FRAG_BUFFERED: 'buffered', BUFFER_FLUSHING: 'flushing', BUFFER_FLUSHED: 'flushed' } as unknown as typeof Events
     attachShotFence(video, hls as unknown as Hls, events)
     expect(await shotFence(video)!.close(8, 7.98, () => {})).toBe(true)
   })
@@ -262,7 +286,7 @@ describe('nothing after the shot', () => {
 
   it('a film with B-frames, whose last frames go with what follows: opened again, and not tried again', async () => {
     const { film: f, hls, fence } = make()
-    hls.trigger.mockImplementation((_e: string, d: { startOffset: number }) => { f.end = Math.min(f.end, d.startOffset - 0.0834) })
+    hls.trim.mockImplementation((_e: string, d: { startOffset: number }) => { f.end = Math.min(f.end, d.startOffset - 0.0834) })
     expect(await fence.close(8, 7.98, () => {})).toBe(false)
     expect(fence.unfit(8)).toBe(true)
     expect(fence.unfit(9)).toBe(false)

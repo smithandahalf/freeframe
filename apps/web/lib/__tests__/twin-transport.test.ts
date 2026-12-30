@@ -9,6 +9,7 @@ const beats = new Set<number>()
 /** A player as the engines behave: it takes a while to seek and to get going. */
 class Film {
   currentSrc = 'film'
+  buffered = { length: 0 }
   readyState = 4
   error: { code: number } | null = null
   ended = false
@@ -465,20 +466,20 @@ describe('ganged', () => {
     }
   })
 
-  it('parks both before the short buffer runs out and resumes without a backward seek', () => {
-    vi.mocked(shortAudioBuffers).mockReturnValue(true)
+  it.each(['old', 'new'] as const)('parks both before %s runs dry and resumes without a backward seek', side => {
+    vi.mocked(shortAudioBuffers).mockReturnValue(side === 'old')
     try {
       const w = world([same(0, 1440, 0)])
       let end = 2
       for (const film of Object.values(w.film)) {
         Object.defineProperty(film, 'buffered', { value: {
-          length: 1, start: () => 0, end: () => film === w.film.old ? end : 60,
+          length: 1, start: () => 0, end: () => film === w.film[side] ? end : 60,
         } })
       }
       w.t.play()
       vi.advanceTimersByTime(2900)
       expect(w.film.new.paused && w.film.old.paused).toBe(true)
-      expect(w.film.old.currentTime).toBeLessThan(end)
+      expect(w.film[side].currentTime).toBeLessThan(end)
       end = 8
       vi.advanceTimersByTime(500)
       expect(w.film.old.paused || w.film.new.paused).toBe(false)
@@ -1058,6 +1059,26 @@ describe("Safari's engine: what a leader is timed by belongs to that leader, the
     w.t.again('new', start)
     expect(w.covered.old).not.toBe(18)
     expect(w.covered.new).not.toBe(10)
+  })
+
+  it('restores the mapped frame before lifting the cover when the audio clock changes during startup', () => {
+    const opts = { trims: false }
+    const w = world([same(0, 1440, 0)], opts)
+    for (const film of Object.values(w.film)) {
+      Object.assign(film, { requestVideoFrameCallback: () => 1, addEventListener: () => {} })
+    }
+    w.t.scrub('new', at(292))
+    w.t.scrubEnd()
+    vi.advanceTimersByTime(400)
+    expect([w.frame('old'), w.frame('new')]).toEqual([292, 292])
+    w.t.play()
+    vi.advanceTimersByTime(40)
+    expect([w.frame('old'), w.seen('old')]).toEqual([290, 292])
+    opts.trims = true
+    for (let i = 0; i < 80 && w.film.new.paused; i++) vi.advanceTimersByTime(8)
+    expect(w.film.new.paused).toBe(false)
+    expect(w.covered.old).toBeNull()
+    expect([w.frame('old'), w.frame('new')]).toEqual([292, 292])
   })
 
   it('starts under both stills and discards a cached pair when the source changes', () => {

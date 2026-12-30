@@ -64,6 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Double-clicked shots now wait for the video buffer to finish trimming at the cut, preventing queued removals from reopening playback into the next shot.
+
+- Picture Changes keeps the two cuts aligned when WebKit changes audio buffer size during Gang startup.
+
+- Workspace playback now routes correctly behind an HTTPS tunnel forwarding to port 80. Manual Character Lab backups can run with the preview offline when the production Workspace service is running.
+
 - Review avoids repeated seeks on mouse release. Picture Changes aims jumps at the center of the selected frame. Hover previews release their streams when dismissed, and Quick Look retries a stalled native opening once.
 
 - Review avoids seeking twice on paused timeline clicks. Workspace requests shorter audio buffers on supported desktop WebKit players for quicker starts after scrubbing.

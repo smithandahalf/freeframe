@@ -337,7 +337,9 @@ export async function serveApi(page: Page, w: World): Promise<void> {
   await page.route(`${API}/**`, async (route: Route) => {
     const req = route.request()
     const url = new URL(req.url())
-    const path = url.pathname
+    // The root Workspace build uses a same-origin /api mount.
+    const mount = new URL(API, APP).pathname.replace(/\/$/, '')
+    const path = url.pathname.slice(mount.length)
     w.requests.push(`${req.method()} ${path}${url.search}`)
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors(req.headers()['origin']) })
     const body = answer(w, req.method(), path, url.searchParams)

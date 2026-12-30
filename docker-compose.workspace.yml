@@ -42,11 +42,11 @@ services:
     volumes:
       - official-studio:/app/studio-spool
     labels:
-      - 'traefik.http.routers.workspace-api.rule=Path(`/api/workspace-characters`) || Path(`/api/workspace-music`) || Path(`/api/workspace-speakers`) || Path(`/api/workspace-transcription`) || Path(`/api/character-scan`)'
+      - 'traefik.http.routers.workspace-api.rule=Path(`/api/workspace-characters`) || Path(`/api/workspace-music`) || Path(`/api/workspace-speakers`) || Path(`/api/workspace-transcription`) || Path(`/api/character-scan`) || Path(`/api/workspace-playback`) || PathPrefix(`/api/workspace-playback/`)'
       - traefik.http.routers.workspace-api.entrypoints=web
       - traefik.http.routers.workspace-api.priority=110
       - traefik.http.routers.workspace-api.service=web
-      # Only HTTPS can issue or use a playback cookie. Preserve /api for Next.
+      # The tunnel can terminate TLS before the web entrypoint. The browser still requires HTTPS.
       - 'traefik.http.routers.workspace-api-secure.rule=Path(`/api/workspace-characters`) || Path(`/api/workspace-music`) || Path(`/api/workspace-speakers`) || Path(`/api/workspace-transcription`) || Path(`/api/character-scan`) || Path(`/api/workspace-playback`) || PathPrefix(`/api/workspace-playback/`)'
       - traefik.http.routers.workspace-api-secure.entrypoints=websecure
       - traefik.http.routers.workspace-api-secure.tls=true
