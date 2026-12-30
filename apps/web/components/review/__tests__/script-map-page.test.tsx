@@ -125,3 +125,11 @@ it('plays placed scenes in the existing player and closes without starting anoth
   expect(close).toHaveBeenCalledOnce()
   expect(api.post).not.toHaveBeenCalled()
 })
+
+it('links to the adjusted Continuity start without rewriting the script estimate', async()=>{
+  state.now={...made,status:'ready',scenes:[pickup],continuity:[{start:1,end:10,number:'3'}]}
+  await open()
+  expect(await screen.findByRole('link',{name:/Continuity range/})).toHaveAttribute('href',expect.stringContaining('&t=1'))
+  expect(screen.getByTitle('Play this scene')).toHaveAttribute('href',expect.stringContaining('&t=0'))
+  expect(api.post).not.toHaveBeenCalled()
+})

@@ -2,6 +2,14 @@
 
 This is a rollout proposal. Publishing #405 to the preview does not change the production default.
 
+## Scene corrections and playback checks
+
+With a Continuity sheet for the current cut, drag a Screenplay heading to the upper or lower half of a dialogue block. Check the insertion line, quoted dialogue and timecode, then choose **Move scene**. Cancel to leave the sheet unchanged. The preceding scene follows when it shared the moved boundary. A break cannot cross another scene. The original transcript, screenplay, AAF and recognition decisions stay intact.
+
+Verify the saved break in Continuity and the character scene list after reopening. Script Map keeps its estimates and links to the Continuity range when the association is unambiguous and the times differ. Create a Continuity sheet first if only estimated headings appear.
+
+For the synthetic seven- and 35-frame VFX checks, run the player harness with `SHOT_BURSTS=1 SHOT_SHORTS=1` on the Playwright command for `workspace-shot-end.spec.ts`. Check the first two visible frames and the final frame in both browsers. In Picture Changes, hover, jump and immediately press Space. Verify the selected pair and check that Shift-drag still marks without seeking.
+
 ## Release checklist
 
 1. Freeze a preview revision for review. Use Web in Review and the browser. Keep Native Lab separate. Codex fixes blockers and Claude checks that exact revision independently. Defer new features until the switch is verified.

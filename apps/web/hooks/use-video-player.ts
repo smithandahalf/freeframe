@@ -76,6 +76,7 @@ function noteFrameCheck(r: { target: number; presented: number; wrong: boolean; 
 export interface UseVideoPlayerOptions {
   /** Compare panes: don't touch global review-store signals (seekTarget/playheadTime/activeAnnotation). */
   detached?: boolean
+  thumbnail?: boolean
   /** One quality for the whole play in Safari's engine (fork): a quick
    *  look. Switching rendition mid-play there flashes green frames. */
   steady?: boolean
@@ -93,6 +94,7 @@ export function useVideoPlayer(
   src: string | null,
   options?: UseVideoPlayerOptions,
 ): UseVideoPlayerReturn {
+  const thumbnail = options?.thumbnail === true
   const detached = options?.detached === true
   const steady = options?.steady === true
   const startAtRef = useRef<(() => number | null) | null>(null)
@@ -553,6 +555,10 @@ export function useVideoPlayer(
         enableWorker: true,
         lowLatencyMode: false,
         ...hlsStartConfig(),
+        ...(thumbnail ? {
+          startLevel: 0, maxBufferLength: 1, maxMaxBufferLength: 2,
+          maxBufferSize: 512 * 1024, backBufferLength: 0,
+        } : {}),
         ...(startAt !== null && startAt > 0 ? { startPosition: startAt } : {}),
       })
       // (Not on the previous path, kept as it was.)
@@ -574,6 +580,10 @@ export function useVideoPlayer(
       }
 
       const manifest = (_event: unknown, data: {levels: Level[]}) => {
+        if (thumbnail) {
+          hls.autoLevelCapping = 0
+          hls.loadLevel = 0
+        }
         // Safari's engine (fork): pick one rung and keep it, no switching.
         if (steady && isWebKitOnly()) {
           const lvl = steadyLevel(data.levels.map((l: Level) => l.bitrate))
@@ -685,7 +695,7 @@ export function useVideoPlayer(
       if (!releaseMedia(video)) hlsRef.current?.destroy()
       hlsRef.current = null
     }
-  }, [src, attempt, setPlayheadTime, cancelPlayRetry, detached, steady, startNative, setActiveAnnotation])
+  }, [src, attempt, setPlayheadTime, cancelPlayRetry, detached, thumbnail, steady, startNative, setActiveAnnotation])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 

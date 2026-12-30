@@ -33,8 +33,8 @@ import { MusicVoices } from './music-voices'
 import { CharacterDirectory } from './character-directory'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { menuContentClass, menuItemClass } from '@/components/shared/item-menu'
-import { ChevronDown, Pencil } from 'lucide-react'
-import { ScreenplayEdit, type Correction } from './screenplay-edit'
+import { ChevronDown, GripVertical, Pencil } from 'lucide-react'
+import { ScreenplayEdit, correctScene, type Correction } from './screenplay-edit'
 import { LiveWords, ReadingTimer } from './live-screenplay'
 import { StudioReview } from './studio-review'
 import useSWR from 'swr'
@@ -406,15 +406,43 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     segments[nextLine - 1]?.start < currentScene.start) ? sceneIndex : -1
   const script=React.useRef<HTMLDivElement>(null)
   const manual=React.useRef(0)
+  const [moving,setMoving]=React.useState<Extract<Correction,{kind:'scene'}>|null>(null)
+  const [dropLine,setDropLine]=React.useState<{i:number;after:boolean}|null>(null)
+  const endMove=()=>{setMoving(null);setDropLine(null);manual.current=Date.now()+5000}
+  const placeHeading=(e:React.DragEvent<HTMLDivElement>,i:number,drop=false)=>{
+    if(!moving)return
+    e.preventDefault()
+    e.stopPropagation()
+    const rect=e.currentTarget.getBoundingClientRect()
+    const after=e.clientY>=rect.top+rect.height/2
+    const line=segments[i], next=segments[i+1]
+    const at=after?Math.min(line.end,next?.start??Infinity):line.start
+    if(!drop){
+      e.dataTransfer.dropEffect='move'
+      if(dropLine?.i!==i||dropLine.after!==after)setDropLine({i,after})
+      return
+    }
+    endMove()
+    setError('');setMessage('')
+    if(moving.sheet!==sheet || moving.revision!==revision || moving.sheet.version_id!==version)
+      return setError('The cut changed. Please drag the heading again.')
+    if((after && at<=line.start)||(!after && segments[i-1]?.start===at))
+      return setError('These lines start together. Choose a different break.')
+    if(at===moving.row.start)return
+    try{
+      correctScene(moving.sheet.rows,{...moving.row,start:at},false)
+      setCorrection({...moving,move:{start:at,index:i,after}})
+    }catch(err){setError(err instanceof Error?err.message:'Choose a different scene break.')}
+  }
   React.useEffect(()=>{
-    if(inline?.visible||mode!=='Screenplay'||(reading<0&&followScene<0)||Date.now()<manual.current)return
+    if(moving||inline?.visible||mode!=='Screenplay'||(reading<0&&followScene<0)||Date.now()<manual.current)return
     const list=script.current
     const row=followScene >= 0
       ? list?.querySelector<HTMLElement>('[data-active-scene]')
       : list?.querySelector<HTMLElement>('[data-reading="'+reading+'"]')?.parentElement
     if(list&&row && (row.offsetTop < list.scrollTop+24 || row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight-36))
       list.scrollTop=Math.max(0,row.offsetTop-list.clientHeight*.4)
-  },[reading,followScene,mode,lines,actions,times,inline?.visible])
+  },[reading,followScene,mode,lines,actions,times,inline?.visible,moving])
   const [remember,setRemember]=React.useState(true)
   const libraryCode=React.useRef<HTMLInputElement>(null)
   async function pairLibrary(){
@@ -954,7 +982,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     </div>}
     {!inline&&sync}
     {advanced&&<button className={control+' self-start'} onClick={()=>{setAdvanced(null);setError('')}}>← Back to {mode}</button>}
-    {useMap && scenes.length > 0 && <p>Scene headings from Script Map · AI estimates</p>}
+    {useMap && scenes.length > 0 && <p>Scene headings from Script Map · AI estimates. Create a Continuity sheet to move headings.</p>}
     {error&&<p role="alert" className="text-red-400">{error}</p>}
     {message&&<p role="status">{message}</p>}
     {!inline&&castError&&<p>Project matches unavailable on this device.</p>}
@@ -1031,7 +1059,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
         <article className="mx-auto max-w-[72ch] px-[6%] py-8">
           {inline?.visible?.size===0&&<p className="text-center">Nothing matches.</p>}
           <TranscriptRows rows={readingRows} hasSpeakers
-            pinned={[reading >= 0 ? reading : null, sceneIndex >= 0 ? -1 - sceneIndex : null]}>
+            pinned={[moving ? -1-scenes.findIndex(r=>r.id===moving.row.id) : null, reading >= 0 ? reading : null, sceneIndex >= 0 ? -1 - sceneIndex : null]}>
           {({scene:r,i,start})=>r?<section key={'scene-'+r.id} data-active-scene={r===currentScene || undefined}
             className={'mb-4 mt-7 rounded border-l-[3px] px-3 py-2 '+(r===currentScene
               ? paper?'border-teal-700 bg-teal-100/80':'border-teal-400 bg-teal-400/10'
@@ -1039,11 +1067,23 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
             {hasSheet && <button type="button" aria-label={'Edit scene at '+tc(start)} title="Edit scene"
               className="float-right rounded p-1 opacity-60 hover:bg-accent/10 hover:opacity-100"
               onClick={()=>setCorrection({kind:'scene',sheet,row:sheet.rows.find(row=>row.id===r.id)!,revision})}><Pencil size={14}/></button>}
-            <button onClick={()=>seek(start,true)} className="text-left font-bold uppercase hover:underline">
+            <button draggable={!!hasSheet} title={hasSheet?'Drag before or after a line to move this scene':undefined}
+              onDragStart={e=>{
+                const row=hasSheet&&sheet.rows.find(row=>row.id===r.id)
+                if(!row)return e.preventDefault()
+                e.dataTransfer.setData('application/x-freeframe-scene',row.id)
+                e.dataTransfer.effectAllowed='move'
+                setMoving({kind:'scene',row,sheet,revision})
+              }} onDragEnd={endMove}
+              onClick={()=>seek(start,true)} className={'text-left font-bold uppercase hover:underline '+(hasSheet?'cursor-grab active:cursor-grabbing':'')}>
+              {hasSheet&&<GripVertical aria-hidden className="mr-1 inline opacity-60" size={15}/>}
               {[r.number,r.int_ext,r.location,r.dn].filter(Boolean).join('  ')||'Scene'}</button>
             <SceneEvidence match={evidenceByScene.get(r.id)} />
             {actions&&r.description&&<p className={r===currentScene?'mt-2 font-bold':'mt-2'}>{r.description}</p>}
-          </section>:<div key={i} className="relative">
+          </section>:<div key={i} className="relative"
+            onDragOver={e=>placeHeading(e,i)} onDrop={e=>placeHeading(e,i,true)}>
+            {moving&&dropLine?.i===i&&
+              <div aria-hidden className={'pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-teal-400 '+(dropLine.after?'bottom-0':'top-0')}/>}
             <button type="button" aria-label={'Edit line '+(i+1)} title="Edit speaker and dialogue"
               className="absolute right-1 top-1 rounded p-1 opacity-60 hover:bg-accent/10 hover:opacity-100"
               onClick={()=>editLine(i)}><Pencil size={14}/></button>

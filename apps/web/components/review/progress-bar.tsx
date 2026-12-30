@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import Hls from 'hls.js'
+import { HoverVideo } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
 import { FilmOverview } from '@/components/editorial/film-overview'
 import { TimelineZoom, useTimelineWindow } from '@/components/editorial/timeline-window'
@@ -41,109 +41,6 @@ interface ProgressBarProps {
   streamUrl?: string | null
   onSeek: (time: number) => void
   className?: string
-}
-
-// ─── Frame Preview Hook ───────────────────────────────────────────────────────
-
-function useFramePreview(streamUrl: string | null | undefined) {
-  const previewVideoRef = useRef<HTMLVideoElement | null>(null)
-  const previewHlsRef = useRef<Hls | null>(null)
-  const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const seekResolveRef = useRef<(() => void) | null>(null)
-  const readyRef = useRef(false)
-  const [previewImage, setPreviewImage] = useState<string | null>(null)
-
-  // Initialize hidden preview video + HLS
-  useEffect(() => {
-    if (!streamUrl) return
-
-    const video = document.createElement('video')
-    video.muted = true
-    video.playsInline = true
-    video.preload = 'auto'
-    video.crossOrigin = 'anonymous'
-    video.style.display = 'none'
-    document.body.appendChild(video)
-    previewVideoRef.current = video
-
-    const canvas = document.createElement('canvas')
-    canvas.width = 160
-    canvas.height = 90
-    canvasRef.current = canvas
-
-    const isHls = streamUrl.includes('.m3u8')
-
-    const onReady = () => {
-      readyRef.current = true
-    }
-
-    video.addEventListener('loadeddata', onReady)
-
-    video.addEventListener('seeked', () => {
-      // Capture frame
-      try {
-        const ctx = canvas.getContext('2d')
-        if (ctx && video.videoWidth > 0) {
-          const aspectRatio = video.videoWidth / video.videoHeight
-          const w = 160
-          const h = Math.round(w / aspectRatio)
-          canvas.width = w
-          canvas.height = h
-          ctx.drawImage(video, 0, 0, w, h)
-          setPreviewImage(canvas.toDataURL('image/jpeg', 0.7))
-        }
-      } catch {
-        // CORS — silently fail
-      }
-      seekResolveRef.current?.()
-      seekResolveRef.current = null
-    })
-
-    if (isHls && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: false,
-        maxBufferLength: 1,
-        maxMaxBufferLength: 2,
-        maxBufferSize: 0.5 * 1024 * 1024, // 500KB — minimal buffering
-      })
-      previewHlsRef.current = hls
-      hls.loadSource(streamUrl)
-      hls.attachMedia(video)
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = streamUrl
-    } else {
-      video.src = streamUrl
-    }
-
-    return () => {
-      readyRef.current = false
-      if (previewHlsRef.current) {
-        previewHlsRef.current.destroy()
-        previewHlsRef.current = null
-      }
-      video.removeEventListener('loadeddata', onReady)
-      video.src = ''
-      video.remove()
-      previewVideoRef.current = null
-      canvasRef.current = null
-      setPreviewImage(null)
-    }
-  }, [streamUrl])
-
-  const seekPreview = useCallback((time: number) => {
-    const video = previewVideoRef.current
-    if (!video || !readyRef.current) return
-    // Debounce: if already seeking, skip
-    if (seekResolveRef.current) return
-    seekResolveRef.current = () => {}
-    video.currentTime = Math.max(0, time)
-  }, [])
-
-  const clearPreview = useCallback(() => {
-    setPreviewImage(null)
-  }, [])
-
-  return { previewImage, seekPreview, clearPreview }
 }
 
 // ─── Comment Marker ──────────────────────────────────────────────────────────
@@ -286,13 +183,13 @@ export function ProgressBar({
 }: ProgressBarProps) {
   const displayTime = useDisplayTime()
   const trackRef = useRef<HTMLDivElement>(null)
-  // A click fires down and up at the same position. Repeating a paused
+  // A click fires down and up at the same position. Repeating the
   // seek on release can restart decoding just as the user presses Space.
-  const lastPaused = useRef<{ video: HTMLVideoElement; time: number } | null>(null)
+  const lastScrub = useRef<{ video: HTMLVideoElement; time: number } | null>(null)
   const scrub = useCallback((time: number) => {
     const video = videoRef?.current
-    if (video?.paused && lastPaused.current?.video === video && lastPaused.current.time === time) return
-    lastPaused.current = video?.paused ? { video, time } : null
+    if (video && lastScrub.current?.video === video && lastScrub.current.time === time) return
+    lastScrub.current = video ? { video, time } : null
     onSeek(time)
   }, [onSeek, videoRef])
   const activePointerIdRef = useRef<number | null>(null)
@@ -301,8 +198,6 @@ export function ProgressBar({
   const [hoverX, setHoverX] = useState(0)
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
   const focusedCommentId = useReviewStore((s) => s.focusedCommentId)
-
-  const { previewImage, seekPreview, clearPreview } = useFramePreview(streamUrl)
 
   const maxZoom = Math.min(12, Math.floor(Math.log2(Math.max(1, duration * timelineFps))))
   const level = Math.min(timelineLevel, maxZoom)
@@ -328,12 +223,11 @@ export function ProgressBar({
   )
 
   const endDrag = useCallback(() => {
-    lastPaused.current = null
+    lastScrub.current = null
     activePointerIdRef.current = null
     setIsDragging(false)
     setHoverTime(null)
-    clearPreview()
-  }, [clearPreview])
+  }, [])
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -355,17 +249,15 @@ export function ProgressBar({
       if (isDragging) {
         scrub(time)
       }
-      seekPreview(time)
     },
-    [isDragging, getTimeFromEvent, scrub, seekPreview],
+    [isDragging, getTimeFromEvent, scrub],
   )
 
   const handlePointerLeave = useCallback(() => {
     if (!isDragging) {
       setHoverTime(null)
-      clearPreview()
     }
-  }, [isDragging, clearPreview])
+  }, [isDragging])
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -546,12 +438,7 @@ export function ProgressBar({
           style={{ left: hoverX, transform: 'translateX(-50%) translateY(-100%)' }}
         >
           {/* Frame preview */}
-          {previewImage && (
-            <div className="mb-1 rounded-md overflow-hidden border border-white/15 shadow-2xl">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={previewImage} alt="" className="w-40 object-contain bg-black" />
-            </div>
-          )}
+          {!isDragging && <HoverVideo src={streamUrl ?? null} time={hoverTime} />}
           {/* Time label */}
           <div className="flex justify-center">
             <span className="bg-black/90 text-white text-[11px] font-mono px-2 py-0.5 rounded-md">

@@ -14,14 +14,18 @@ const SHOTS: [string, number, number][] = makeWorld().vfx(null, 'v3', 3, 'test.a
   .slice(0, 5).map(row => [row.shot_id, row.record_in - START, row.record_out - START])
 // End exactly on each streaming segment boundary. Chromium can report
 // a complete buffer but show the first picture of the following segment.
-const ranges = bursts && process.env.SHOT_EDGES === '1'
-  ? SHOTS.map(([id], i): [string, number, number] => [id, 48 * i + 18, 48 * (i + 1)])
-  : SHOTS
+// The same final markers at 60 and 110 can bound a 35- and a 7-frame shot.
+const shortShots = bursts && process.env.SHOT_SHORTS === '1'
+const ranges = shortShots
+  ? SHOTS.slice(0, 2).map(([id], i): [string, number, number] => i === 0 ? [id, 25, 60] : [id, 103, 110])
+  : bursts && process.env.SHOT_EDGES === '1'
+    ? SHOTS.map(([id], i): [string, number, number] => [id, 48 * i + 18, 48 * (i + 1)])
+    : SHOTS
 const OPTICALS: [number, number, number][] = [[0, 30, 54], [1, 96, 120], [3, 160, 196]]
 
-interface Ended { first: number; high: number; stopped: number; held: number; far: number; rest: number; paused: boolean }
+interface Ended { first: number; second: number; high: number; stopped: number; held: number; far: number; rest: number; paused: boolean }
 /** From now until it has played and stopped, by the element's own clock. */
-const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, sample]) => {
+const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, sample, short]) => {
   const v = document.querySelector<HTMLVideoElement>(sel as string)!
   const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!.get!
   const at = () => (own.call(v) as number) * (fps as number) - (last as number)
@@ -31,7 +35,7 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
     const t0 = performance.now()
     // Sample the visible layer through the pause, including the temporary
     // still. A final screenshot by itself misses a flash before the seek.
-    let first = -1, high = -1, finished = false
+    let first = -1, second = -1, high = -1, finished = false
     const strip = document.createElement('canvas')
     strip.width = 12
     strip.height = 1
@@ -46,7 +50,11 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
     }
     const look = () => {
       if (finished) return
-      if (playing && at() > -5 && v.readyState >= 2) high = Math.max(high, visibleFrame())
+      if (playing && v.readyState >= 2 && ((short && second < 0) || at() > -5)) {
+        const n = visibleFrame()
+        if (second < 0 && n !== first) second = n
+        high = Math.max(high, n)
+      }
       requestAnimationFrame(look)
     }
     if (sample) requestAnimationFrame(look)
@@ -56,7 +64,7 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
         clearInterval(poll)
         v.removeEventListener('play', play); v.removeEventListener('pause', pause); v.removeEventListener('seeked', seeked)
         finished = true
-        done({ first, high, stopped, held: stopped < 0 && seekedAt ? seekedAt - pausedAt : 0, far, rest: Math.floor(v.currentTime * (fps as number) + 1e-3), paused: v.paused })
+        done({ first, second, high, stopped, held: stopped < 0 && seekedAt ? seekedAt - pausedAt : 0, far, rest: Math.floor(v.currentTime * (fps as number) + 1e-3), paused: v.paused })
       }
     }, 4)
     const play = () => {
@@ -69,7 +77,7 @@ const watchEnd = (page: Page, last: number) => page.evaluate(([sel, last, fps, s
     const seeked = () => { if (pausedAt) seekedAt = performance.now() }
     v.addEventListener('play', play); v.addEventListener('pause', pause); v.addEventListener('seeked', seeked)
   })
-}, [VIDEO, last, FPS, bursts] as const)
+}, [VIDEO, last, FPS, bursts, shortShots] as const)
 const ended = (page: Page) => page.evaluate(() => (window as unknown as { __end: Promise<unknown> }).__end) as Promise<Ended>
 
 /** The frame number in the picture on screen. */
@@ -251,6 +259,7 @@ for (const { from, tool, how } of CASES)
           expect(peaks.filter(p => p > 0.25).length, 'final 20 ms marker missing').toBeGreaterThanOrEqual(3)
         }
         if (bursts && e.first !== a) wrong.push(`${id}: first frame ${e.first}, want ${a}`)
+        if (shortShots && e.second !== a + 1) wrong.push(`${id}: next visible frame ${e.second}, want ${a + 1}`)
         if (bursts && e.high !== b - 1) wrong.push(`${id}: furthest visible frame ${e.high}, want ${b - 1}`)
         const n = await picture(page)
         const later = n === b - 1 ? n : (await page.waitForTimeout(500), await picture(page))

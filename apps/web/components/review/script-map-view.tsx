@@ -207,6 +207,7 @@ export function ScriptMapView({ projectId, assetId, versionId, scriptIds, close 
                 const nearby = start!=null && end!=null && end>start && (s.status==='in_cut'||s.status==='partial')
                   ? continuity?.filter(r=>Math.min(end,r.end)-Math.max(start,r.start)>=(end-start)*0.7) : null
                 const row=nearby?.length===1?nearby[0]:null
+                const timing=row && start!=null && end!=null && (Math.abs(row.start-start)>0.001 || Math.abs(row.end-end)>0.001)
                 const corrected=row && [row.by?.location,row.by?.description,row.by?.int_ext,row.by?.dn].includes('you')
                 return (
                   <li key={s.id} aria-current={current === s.id ? 'time' : undefined}
@@ -226,6 +227,13 @@ export function ScriptMapView({ projectId, assetId, versionId, scriptIds, close 
                         {s.confidence < 0.6 && <span className="text-[11px] text-amber-400/80">unsure</span>}
                       </div>
                       <SceneEvidence match={match} />
+                      {row && timing && (close ?
+                        <button type="button" className="mt-1 block text-xs text-accent hover:underline" onClick={()=>seek(row.start,false,true)}>
+                          Continuity range · {formatTimecode(row.start)} – {formatTimecode(row.end)}
+                        </button> :
+                        <Link className="mt-1 block text-xs text-accent hover:underline" href={back+'&t='+row.start}>
+                          Continuity range · {formatTimecode(row.start)} – {formatTimecode(row.end)}
+                        </Link>)}
                       {corrected && <p className="mt-1 text-xs text-text-secondary">
                         Continuity · {formatTimecode(row.start)} · {[row.int_ext,row.location,row.dn,row.description].filter(Boolean).join(' ')}
                       </p>}

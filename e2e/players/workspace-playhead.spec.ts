@@ -1002,17 +1002,34 @@ test('custom shot info and a saved list layout survive a visit without moving th
   await customize.click()
   await expect(page.getByRole('checkbox',{name:'Next edit'})).toBeChecked()
   await page.keyboard.press('Escape')
+  // A nonzero frame distinguishes the requested picture from a black decoder.
+  await page.getByRole('button', {name:'Next VFX start',exact:true}).click()
   await page.locator('button[data-tab="cue-sheet"]').click()
   const bar = page.locator('.ff-monitor .ff-edit-bar')
   await expect(bar).toBeVisible()
   const video = page.locator('[data-workspace-picture] [data-stage] video')
-  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThan(0)
-  const before = await video.evaluate((v:HTMLVideoElement)=>v.currentTime)
+  // WebKit may still be restoring the clock from its 1.5 ms redraw seek.
+  // Require the requested position and the numbered picture on both sides.
+  const checkPicture = async () => {
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => {
+      if (!v.paused || v.seeking || v.readyState < 2) return null
+      const canvas = document.createElement('canvas')
+      canvas.width = 12
+      canvas.height = 1
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(v, 0, 0, 12, 1)
+      const px = ctx.getImageData(0, 0, 12, 1).data
+      let frame = 0
+      for (let bit = 0; bit < 12; bit++) if (px[4 * bit] > 128) frame |= 1 << bit
+      return { frame, time: v.currentTime }
+    })).toEqual({ frame: 18, time: expect.closeTo(18.5 / FPS, 3) })
+  }
+  await checkPicture()
   await page.getByRole('slider',{name:'Zoom the playbar'}).fill('3')
   await expect(bar).toHaveAttribute('data-zoom','8')
   await bar.locator('.ff-frame-ruler').dblclick({modifiers:['Shift']})
   await expect(bar).toHaveAttribute('data-zoom','1')
-  expect(await video.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeCloseTo(before,3)
+  await checkPicture()
   const nav = page.locator('nav[aria-label="Tools for this cut"]')
   await page.keyboard.press('Shift+l')
   await expect(nav).toHaveAttribute('data-list-focus','cue-sheet')

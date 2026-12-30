@@ -309,8 +309,12 @@ const Pane = React.forwardRef<
       return { p, t }
     }
     const seek = (t: number) => {
-      setNow(Math.max(0, Math.min(dur || t, t)))
-      onBar('move', t)
+      // Leave room for WebKit's corrective seek on either side of the target.
+      const fps = side.pictureFps || side.fps || 24
+      const last = dur > 0 ? Math.ceil(dur * fps - 1e-6) - 1 : Infinity
+      const middle = (Math.max(0, Math.min(last, Math.floor(t * fps))) + 0.5) / fps
+      setNow(middle)
+      onBar('move', middle)
     }
     const recAt = (t: number) => recordFrame(side, t)
     React.useEffect(() => {
@@ -399,10 +403,10 @@ const Pane = React.forwardRef<
           onPointerDown={(e) => {
             e.preventDefault()
             e.currentTarget.setPointerCapture(e.pointerId)
+            setHover(null)
             dragSpan.current = { left, span }
             if (e.shiftKey && onMarkBar) {
               markStart.current = { rec: recAt(at(e).t), x: e.clientX }
-              setHover(null)
               return
             }
             dragging.current = true

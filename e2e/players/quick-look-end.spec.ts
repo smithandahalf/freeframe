@@ -258,3 +258,30 @@ test('a seven-frame loop reaching the physical film end restarts on its In', asy
   expect(Math.max(...frames)).toBe(287)
   expect(frames.filter((n, i) => n === 281 && frames[i - 1] === 287).length).toBeGreaterThanOrEqual(2)
 })
+
+test('Quick Look retries a native opening stuck at metadata without exposing another frame', async ({ page, browserName }) => {
+  test.skip(browserName !== 'webkit', 'Native HLS only')
+  // The native decoder can report the requested time but stay in HAVE_METADATA
+  // with an unfinished seek. Only a fresh opening clears this simulated stall.
+  await page.addInitScript(() => {
+    const proto = HTMLMediaElement.prototype
+    let openings = 0
+    document.addEventListener('loadedmetadata', event => {
+      const v = event.target
+      if (!(v instanceof HTMLVideoElement) || !v.closest('[role="dialog"]')) return
+      v.dataset.openings = String(++openings)
+      for (const [key, stuck] of [['seeking', true], ['readyState', 1], ['buffered', { length: 0 }]] as const) {
+        const read = Object.getOwnPropertyDescriptor(proto, key)!.get!
+        Object.defineProperty(v, key, { configurable: true, get: () => openings === 1 ? stuck : read.call(v) })
+      }
+    }, true)
+  })
+  await open(page, '24', 281, 287)
+  const { seen } = await watch(page, 400, 9500)
+  const video = page.locator('[role="dialog"] video')
+  await expect(video).toHaveAttribute('data-openings', '2', {timeout: 1000})
+  const frames = seen.map(s => s.n).filter(n => n >= 0)
+  expect(frames[0]).toBe(281)
+  expect(frames.at(-1)).toBe(287)
+  expect(frames.every(n => n >= 281 && n <= 287)).toBe(true)
+})

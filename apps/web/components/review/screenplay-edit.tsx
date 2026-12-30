@@ -11,7 +11,7 @@ import { useReviewStore } from '@/stores/review-store'
 type Snapshot = {version_id:string|null; rows:SheetRow[]; job?:{state?:string}}
 export type Correction =
   | {kind:'line'; index:number; line:TranscriptSegment; revision:string; count:number}
-  | {kind:'scene'; row:SheetRow; sheet:Snapshot; revision:string}
+  | {kind:'scene'; row:SheetRow; sheet:Snapshot; revision:string; move?:{start:number; index:number; after:boolean}}
 
 const field='mt-1 block w-full rounded border border-border bg-bg-primary p-2 text-sm text-text-primary'
 const action='rounded border border-border px-2 py-1 hover:bg-bg-hover'
@@ -45,7 +45,8 @@ export function ScreenplayEdit({names,target,asset,version,segments,tc,close}:{
   const {mutate}=useSWRConfig()
   const [error,setError]=useState('')
   const [remove,setRemove]=useState(false)
-  const [scene,setScene]=useState(target.kind==='scene'?target.row:null)
+  const move=target.kind==='scene'?target.move:undefined
+  const [scene,setScene]=useState(target.kind==='scene' ? {...target.row,start:move?.start??target.row.start} : null)
   const [speaker,setSpeaker]=useState(target.kind==='line'?target.line.speaker??'':'')
   const [text,setText]=useState(target.kind==='line'?target.line.text:'')
   const previous=target.kind==='scene'?segments.filter(s=>s.start<target.row.start).at(-1):null
@@ -86,7 +87,7 @@ export function ScreenplayEdit({names,target,asset,version,segments,tc,close}:{
         const result=await api.put<Snapshot>(sheetKey,{rows})
         await mutate(sheetKey,result,{revalidate:false})
         if(result.version_id!==version)throw Error('The current cut changed. Check Continuity before continuing.')
-        close(remove?'Scene break removed from Continuity. Dialogue kept.':'Scene saved to Continuity.')
+        close(move?'Scene moved to '+tc(scene.start)+' in Screenplay and Continuity.':remove?'Scene break removed from Continuity. Dialogue kept.':'Scene saved to Continuity.')
       }
     }catch(e){
       setError(e instanceof Error?e.message:'Could not save. Check your connection and try again.')
@@ -94,12 +95,16 @@ export function ScreenplayEdit({names,target,asset,version,segments,tc,close}:{
     }
   }
   return <ConfirmDialog open onOpenChange={open=>{if(!open)close()}} onConfirm={save} error={error}
-    title={remove?'Remove scene break?':scene?'Edit scene':'Edit line'}
-    description={remove?'This deletes the scene row, including its notes and links, from Continuity. An adjoining previous scene will extend through this one. Dialogue and the source script stay intact.':
+    title={move?'Move scene heading?':remove?'Remove scene break?':scene?'Edit scene':'Edit line'}
+    description={move?'Updates the scene boundary in Continuity and the tools that use it. Dialogue timing stays the same.':remove?'This deletes the scene row, including its notes and links, from Continuity. An adjoining previous scene will extend through this one. Dialogue and the source script stay intact.':
       scene?'Changes are shared with Continuity for this cut.':'Changes are shared with the transcript for this cut.'}
-    variant={remove?'danger':'default'} confirmLabel={remove?'Remove scene break':scene?'Save scene':'Save line'}>
+    variant={remove?'danger':'default'} confirmLabel={move?'Move scene':remove?'Remove scene break':scene?'Save scene':'Save line'}>
     <div className="max-h-[50dvh] space-y-3 overflow-y-auto text-xs text-text-secondary">
-      {!scene?<>
+      {move && target.kind==='scene'?<>
+        <p className="text-sm font-bold text-text-primary">{[target.row.number,target.row.int_ext,target.row.location,target.row.dn].filter(Boolean).join(' ')||'Scene'}</p>
+        <p>{tc(target.row.start)} → {tc(move.start)}</p>
+        <p>{move.after?'After':'Before'} “{segments[move.index]?.text}”</p>
+      </>:!scene?<>
         <label className="block">Speaker<input list="screenplay-speakers" className={field} value={speaker} maxLength={80} placeholder="Unknown" onChange={e=>setSpeaker(e.target.value)} /></label>
         <datalist id="screenplay-speakers">{names?.map(n=><option key={n} value={n}/>)}</datalist>
         <label className="block">Dialogue<textarea className={field} rows={5} maxLength={2000} value={text} onChange={e=>setText(e.target.value)} /></label>

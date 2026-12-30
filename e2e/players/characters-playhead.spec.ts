@@ -149,3 +149,37 @@ test('Transcript opens Screenplay directly and keeps the same paused monitor thr
   await expect(video).toHaveAttribute('data-original-monitor', 'true')
   expect(await video.evaluate((v: HTMLVideoElement) => v.paused && Math.abs(v.currentTime - 2.3) < .06)).toBeTruthy()
 })
+
+test('dragging a screenplay heading previews the break and saves the adjacent Continuity ranges', async ({page})=>{
+  await serveApi(page,makeWorld())
+  const row = {int_ext:'INT',dn:'DAY',characters:[],notes:'Keep',script_key:null,description:'',by:{}}
+  const sheet = {version_id:'v3',rows:[
+    {...row,id:'one',number:'1',location:'PLATFORM',start:0,end:3},
+    {...row,id:'two',number:'2',location:'GATE',start:3,end:10},
+  ]}
+  let saves = 0
+  await page.route(API+'/assets/'+A+'/continuity/sheet',async route=>{
+    if(route.request().method()==='OPTIONS')return route.fallback()
+    if(route.request().method()==='PUT'){
+      sheet.rows=route.request().postDataJSON().rows
+      saves++
+    }
+    await route.fulfill({json:sheet,headers:{'access-control-allow-origin':APP,'access-control-allow-credentials':'true'}})
+  })
+  await page.goto((process.env.WORKSPACE_PREFIX??'')+review('/transcript?version=v3'))
+  await page.getByRole('button',{name:'Screenplay',exact:true}).click()
+  const heading=page.getByRole('button',{name:/2 INT GATE DAY/})
+  const line=page.locator('[data-reading="1"]')
+  for(const after of [false,true]){
+    const size=await line.boundingBox()
+    await heading.dragTo(line,{targetPosition:{x:30,y:after?(size?.height??30)-3:2}})
+    const dialog=page.getByRole('dialog',{name:'Move scene heading?'})
+    await expect(dialog).toContainText(after?'After':'Before')
+    expect(saves).toBe(after?1:0)
+    await dialog.getByRole('button',{name:'Move scene',exact:true}).click()
+    await expect(dialog).toBeHidden()
+    const at=after?3.6:2.3
+    expect(sheet.rows.map(r=>[r.start,r.end,r.notes])).toEqual([[0,at,'Keep'],[at,10,'Keep']])
+    await expect.poll(async()=>heading.evaluate(h=>!!(h.compareDocumentPosition(document.querySelector('[data-reading="1"]')!)&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(!after)
+  }
+})

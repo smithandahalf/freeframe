@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Drag a Screenplay heading above or below dialogue and confirm its new time. Continuity and Character Lab use the corrected scene break. Script Map shows the Continuity range alongside a matching estimate when the times differ.
+
 - NAS updates can opt into Workspace at the main address. Both Update now and SSH verify a private encrypted Character Lab snapshot before restarting with Workspace enabled. The existing interface remains the default.
 
 - Workspace preview now offers Web and Native playback in the VFX mini player with Review Native Lab. Open the preview over HTTPS. Signed-in version playback uses short-lived, per-version cookies and rechecks access on each media request.
@@ -61,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
 
 ### Fixed
+
+- Review avoids repeated seeks on mouse release. Picture Changes aims jumps at the center of the selected frame. Hover previews release their streams when dismissed, and Quick Look retries a stalled native opening once.
 
 - Review avoids seeking twice on paused timeline clicks. Workspace requests shorter audio buffers on supported desktop WebKit players for quicker starts after scrubbing.
 - Picture Changes gives the final scrub position priority and pauses both cuts together when one is about to run out of buffered video in low-latency playback. On WebKit, the muted viewer can start with its partner as soon as its hidden seek finishes and avoids loading an earlier segment when a buffered alternative is available.

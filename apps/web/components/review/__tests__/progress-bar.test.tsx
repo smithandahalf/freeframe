@@ -21,7 +21,7 @@ describe('ProgressBar scrubbing', () => {
     vi.restoreAllMocks()
   })
 
-  it('seeks once per paused click and keeps the release seek during playback', () => {
+  it('seeks once per click even when playback starts before release', () => {
     const onSeek = vi.fn()
     const videoRef = { current: document.createElement('video') }
     const { getByTestId } = render(<ProgressBar currentTime={0} duration={100} onSeek={onSeek} videoRef={videoRef} />)
@@ -33,7 +33,10 @@ describe('ProgressBar scrubbing', () => {
     click()
     click()
     expect(onSeek).toHaveBeenCalledTimes(2)
+    fireEvent.pointerDown(track, { pointerId: 1, clientX: 20, isPrimary: true, button: 0 })
     Object.defineProperty(videoRef.current, 'paused', { value: false })
+    fireEvent.pointerUp(track, { pointerId: 1, clientX: 20 })
+    expect(onSeek).toHaveBeenCalledTimes(3)
     click()
     expect(onSeek).toHaveBeenCalledTimes(4)
   })

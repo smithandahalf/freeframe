@@ -131,6 +131,17 @@ export function ShotPreview(options: ShotPreviewProps) {
   })
   const { videoRef } = player
   useStreamRecovery(own, videoRef, player.error)
+  // Native HLS can park at the right time indefinitely with no decoded
+  // picture. Reopen just once, keeping the cover and the original In.
+  const retried = React.useRef(false)
+  React.useEffect(() => { retried.current = false }, [picked, givenShot.key])
+  const recoverOpening = React.useCallback(() => {
+    const v = videoRef.current
+    if (retried.current || !v || v.dataset.engine !== 'native' ||
+        !v.paused || !v.seeking || v.readyState !== 1 || v.buffered.length || v.error) return
+    retried.current = true
+    setReload(n => n + 1)
+  }, [videoRef])
   const setVideo = React.useCallback(
     (el: HTMLVideoElement | null) => {
       ;(videoRef as React.MutableRefObject<HTMLVideoElement | null>).current = el
@@ -139,7 +150,7 @@ export function ShotPreview(options: ShotPreviewProps) {
     [videoRef],
   )
   return <ShotTransport pictureRate={fps} options={options} player={player} src={src ?? null} videoEl={videoEl} setVideo={setVideo}
-    openingError={own.openingError}
+    recover={recoverOpening} openingError={own.openingError}
     retry={() => !master && own.retryOpening ? own.retryOpening() : setReload(n => n + 1)}
     quality={variants.length > 1 && <QualityPicker pref={qualityPref} variants={variants} onPick={setQualityPref} />} />
 }
@@ -370,7 +381,8 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     starting.current = true
     opening.current = true
     reported.current = null
-    v.currentTime = target
+    // The native metadata handler may have already issued exactly this seek.
+    if (!v.seeking || v.currentTime !== target) v.currentTime = target
     // Safari's engine (the Mac app) can drop that first seek: the stream
     // player starts the video at 0 once it has loaded, after we jumped to the
     // shot. Left there, the picture sat before the shot under the black cover
@@ -543,7 +555,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
     cover(true)
     if (v.readyState >= 1) begin()
     else v.addEventListener('loadedmetadata', begin, { once: true })
-    // Only the workspace reuses a longplay stream across shots. A hung
+    // Quick Look and the workspace each bound their own recovery. A hung
     // seek can still read the requested time while no picture ever arrives.
     // Reopen once on the selected shot. Never lift the first-frame cover here.
     const recovery = recover && window.setTimeout(() => {
