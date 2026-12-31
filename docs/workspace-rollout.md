@@ -35,6 +35,8 @@ Both **Update now** and SSH start the copy of `nas-update.sh` already on disk. F
 
 ## Playback recovery
 
+If a decoder closes while a shot is paused at its last picture and the stream stays disconnected, the player makes one attempt to reopen at the saved position. A new selection, seek or play takes priority. Check this after a quick Cut List replay and confirm that the picture still matches the playhead after a second.
+
 If the first request fails, check the message in the affected viewer. Restore connectivity or sign in again as needed, then choose **Retry playback** (or **Try again** in a shot). A successful renewal can also open a missing picture automatically. Normal playback can resume at the saved point. If the decoder has to reconnect during a bounded shot, start the shot again to play it with its original Out point.
 
 ## Playback acceptance before the pilot

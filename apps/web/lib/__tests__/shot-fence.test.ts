@@ -60,6 +60,30 @@ describe('nothing after the shot', () => {
   }
   const settle = () => new Promise((r) => setTimeout(r, 30))
 
+  it.each(['missed', 'replaced', 'detached', 'moved', 'other-url', 'play'])('bounds recovery when sourceclose is %s', async mode => {
+    const { video, source, detach, heard, hls, fence } = make()
+    video.src = 'blob:https://example.test/shot'
+    await fence.close(8, 7.98, vi.fn())
+    film.at = 7.98
+    fence.open()
+    await settle()
+    vi.useFakeTimers()
+    try {
+      source.dispatchEvent(new Event('sourceclose'))
+      source.dispatchEvent(new Event('sourceclose'))
+      if (mode === 'replaced') heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
+      if (mode === 'detached') detach()
+      if (mode === 'moved') { film.at = 1; video.dispatchEvent(new Event('seeking')) }
+      if (mode === 'other-url') video.src = 'blob:https://example.test/other'
+      if (mode === 'play') video.dispatchEvent(new Event('play'))
+      vi.advanceTimersByTime(1500)
+      expect(hls.reopen).toHaveBeenCalledTimes(mode === 'missed' ? 1 : 0)
+      if (mode === 'missed') expect(hls.reopen).toHaveBeenCalledWith(7.98)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps reordered pictures intact even at a segment edge and forgets them on replacement', async () => {
     const { heard, hls, fence } = make()
     const data = new Uint8Array([

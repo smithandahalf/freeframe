@@ -193,9 +193,28 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   let requested = false
   let retried = false
   let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let closeTimer: ReturnType<typeof setTimeout> | undefined
   const stopRetry = () => {
+    clearTimeout(closeTimer)
+    closeTimer = undefined
     video.removeEventListener('loadedmetadata', checkDecoder)
     clearTimeout(retryTimer)
+  }
+  // hls.js normally replaces the blob synchronously on sourceclose.
+  // If it never does, there is no new loadedmetadata to start checkDecoder.
+  // Only retry the paused shot we still own. Never reload over another URL.
+  const onSourceClose = () => {
+    if (!reopen || parked === null || retried || !video.paused || closeTimer !== undefined) return
+    const url = video.src
+    if (!url.startsWith('blob:') || (video.currentSrc && video.currentSrc !== url)) return
+    closeTimer = setTimeout(() => {
+      closeTimer = undefined
+      if (parked === null || retried || !video.paused || video.src !== url ||
+          (video.currentSrc && video.currentSrc !== url) ||
+          (now() !== 0 && Math.abs(now() - parked) > 0.002)) return
+      retried = true
+      reopen(parked)
+    }, 600)
   }
   // A reset while the trimmed segment is refilling can leave WebKit
   // with metadata but no picture. Wait until metadata arrives,
@@ -444,10 +463,12 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     pending = null
     if (film !== null) unshield()
     source?.removeEventListener('sourceopen', onOpened)
+    source?.removeEventListener('sourceclose', onSourceClose, true)
     source = next
     if (source) sources.set(video, source)
     else sources.delete(video)
     source?.addEventListener('sourceopen', onOpened)
+    source?.addEventListener('sourceclose', onSourceClose, true)
     stopRetry()
     if (source && parked !== null && video.paused && (requested || now() === 0)) {
       if (!retried && isWebKitOnly()) video.addEventListener('loadedmetadata', checkDecoder, { once: true })
@@ -472,6 +493,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     if (film !== null) e.stopImmediatePropagation()
   }
   source?.addEventListener('sourceopen', onOpened)
+  source?.addEventListener('sourceclose', onSourceClose, true)
   function onAppend(_event: Events.BUFFER_APPENDING, { type, data }: BufferAppendingData) {
     if (source && type !== 'audio' && !reordered.has(source) && hasOffsets(data)) reordered.add(source)
   }
@@ -508,6 +530,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     hls.off(events.MEDIA_ATTACHED, onAttached)
     hls.off(events.BUFFER_CREATED, onCreated)
     source?.removeEventListener('sourceopen', onOpened)
+    source?.removeEventListener('sourceclose', onSourceClose, true)
     video.removeEventListener('ended', onEnded, true)
   }
 }

@@ -1197,9 +1197,10 @@ test('Workspace opens the same cut in Screenplay from the music check list',asyn
   await expect(page.getByLabel('Jump to scene')).toBeVisible()
 })
 
-for (const mode of [0, 3, 20, 'reset', 'zero', 'backward', 'forward', 'latest', 'metadata'] as const) {
+for (const mode of [0, 3, 20, 'reset', 'missed', 'zero', 'backward', 'forward', 'latest', 'metadata'] as const) {
   const delay = typeof mode === 'number' ? mode : 20
   const action = typeof mode === 'number' ? 'accepts immediate replay'
+    : mode === 'missed' ? 'reopens a decoder when the loader misses sourceclose'
     : mode === 'reset' ? 'recovers a replaced decoder on replay'
     : `respects a ${mode} seek during decoder recovery`
   test(`Cut List ${action} after ${delay} ms while refetching a trimmed segment`, async ({ page }) => {
@@ -1217,9 +1218,14 @@ for (const mode of [0, 3, 20, 'reset', 'zero', 'backward', 'forward', 'latest', 
       URL.createObjectURL = function (obj) {
         const url = create.call(URL, obj)
         if (obj instanceof MediaSource) {
-          window.addEventListener('reset-decoder', () => {
+          window.addEventListener('reset-decoder', event => {
             const v = document.querySelector<HTMLVideoElement>('[data-workspace-picture] [data-stage] video')
             if (!v || v.src !== url) return
+            event.preventDefault() // Confirm this event reached the current MediaSource.
+            if ((event as CustomEvent).detail === 'missed') {
+              // Leave the player's capture listener in place but block hls.js.
+              obj.addEventListener('sourceclose', e => e.stopImmediatePropagation(), { capture: true, once: true })
+            }
             // During a decoder failure the clock can already be zero when
             // hls.js reads it to resume. Keep the real reattachment path.
             const previous = Object.getOwnPropertyDescriptor(v, 'currentTime')
@@ -1274,16 +1280,16 @@ for (const mode of [0, 3, 20, 'reset', 'zero', 'backward', 'forward', 'latest', 
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && !v.seeking
       ? Math.floor(v.currentTime * 24000 / 1001) : -1)).toBe(15)
     if (typeof mode === 'number') return
-    const targets = {reset: [], zero: [0], backward: [3], forward: [47], latest: [47, 0, 3], metadata: [47, 0, 3]}[mode]
+    const targets = {reset: [], missed: [], zero: [0], backward: [3], forward: [47], latest: [47, 0, 3], metadata: [47, 0, 3]}[mode]
     const expected = targets.at(-1) ?? 15
-    const old = await video.evaluate((v: HTMLVideoElement, {times, atMetadata}) => {
+    const old = await video.evaluate((v: HTMLVideoElement, {times, atMetadata, mode}) => {
       const src = v.src
       const seek = () => { for (const t of times) v.currentTime = t }
       if (atMetadata) v.addEventListener('loadedmetadata', seek, { once: true })
-      window.dispatchEvent(new Event('reset-decoder'))
+      if (window.dispatchEvent(new CustomEvent('reset-decoder', { cancelable: true, detail: mode }))) throw new Error('No active MediaSource for decoder reset')
       if (!atMetadata) seek()
       return src
-    }, {times: targets.map(frame => frame === 0 ? 0 : (frame + 0.5) / FPS), atMetadata: mode === 'metadata'})
+    }, {mode, times: targets.map(frame => frame === 0 ? 0 : (frame + 0.5) / FPS), atMetadata: mode === 'metadata'})
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.src)).not.toBe(old)
     const position = () => video.evaluate((v: HTMLVideoElement, fps) => {
       if (v.readyState < 2 || !v.paused || v.seeking) return null
