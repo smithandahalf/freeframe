@@ -84,6 +84,9 @@ export class ReviewHls extends Hls {
   }
 
   constructor(...args: ConstructorParameters<typeof Hls>) {
+    // sourceclose can fire again before resource selection catches up with
+    // the replacement blob. Only trust this player's last attached URL.
+    let attached: { media: HTMLMediaElement; url: string } | undefined
     const Base = args[0]?.bufferController ?? Hls.DefaultConfig?.bufferController
     super(Base ? {
       ...args[0],
@@ -91,10 +94,32 @@ export class ReviewHls extends Hls {
         constructor(hls: Hls, tracker: FragmentTracker) {
           super(hls, tracker)
           trackers.set(hls, tracker)
+          // hls.js has no public hook for its replacement check. Keep the
+          // original behavior for unknown controllers and alternate sources.
+          const controller = this as unknown as {
+            media?: HTMLMediaElement
+            _objectUrl?: string
+            isMediaSourceReplaced?: (url?: string) => boolean
+          }
+          const original = controller.isMediaSourceReplaced
+          if (typeof original === 'function') {
+            controller.isMediaSourceReplaced = (url = controller._objectUrl) => {
+              const media = controller.media
+              if (media && attached?.media === media && url?.startsWith('blob:') &&
+                  url === controller._objectUrl && url !== attached.url &&
+                  media.currentSrc === attached.url && media.getAttribute('src') === url &&
+                  !media.srcObject && !media.querySelector('source')) return false
+              return original.call(controller, url)
+            }
+          }
         }
       },
     } : args[0])
-    this.on(Hls.Events.MEDIA_ATTACHED, (_, { media }) => media.addEventListener('seeking', this.checkJoin))
+    this.on(Hls.Events.MEDIA_ATTACHED, (_, { media }) => {
+      const url = media.getAttribute('src')
+      attached = url?.startsWith('blob:') ? { media, url } : undefined
+      media.addEventListener('seeking', this.checkJoin)
+    })
     this.on(Hls.Events.MEDIA_DETACHING, () => {
       this.media?.removeEventListener('seeking', this.checkJoin)
       this.clearSegments()

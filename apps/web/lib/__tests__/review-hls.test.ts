@@ -87,3 +87,36 @@ it('keeps both pictures at an adaptive switch when audio ends before the video',
     hls.destroy()
   }
 })
+
+it('distinguishes a stale prior blob from AirPlay and actual source changes', () => {
+  const hls = new ReviewHls({ autoStartLoad: false })
+  const media = document.createElement('video')
+  media.src = 'blob:prior'
+  const attached = ReviewHls.Events.MEDIA_ATTACHED
+  const observe = hls.listeners(attached).at(-1)!
+  const control = (hls as unknown as { bufferController: {
+    media: HTMLMediaElement | null
+    _objectUrl: string | null
+    isMediaSourceReplaced: () => boolean
+  } }).bufferController
+  try {
+    observe(attached, { media })
+    control.media = media
+    control._objectUrl = media.src = 'blob:replacement'
+    Object.defineProperty(media, 'currentSrc', { configurable: true, value: 'blob:prior' })
+    expect(control.isMediaSourceReplaced()).toBe(false)
+    const alternate = document.createElement('source')
+    media.append(alternate)
+    expect(control.isMediaSourceReplaced()).toBe(true)
+    alternate.remove()
+    media.src = 'blob:other'
+    expect(control.isMediaSourceReplaced()).toBe(true)
+    media.src = 'blob:replacement'
+    Object.defineProperty(media, 'currentSrc', { value: 'blob:unrelated' })
+    expect(control.isMediaSourceReplaced()).toBe(true)
+  } finally {
+    control.media = null
+    control._objectUrl = null
+    hls.destroy()
+  }
+})

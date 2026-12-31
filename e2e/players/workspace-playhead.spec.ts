@@ -1197,9 +1197,10 @@ test('Workspace opens the same cut in Screenplay from the music check list',asyn
   await expect(page.getByLabel('Jump to scene')).toBeVisible()
 })
 
-for (const mode of [0, 3, 20, 'reset', 'missed', 'zero', 'backward', 'forward', 'latest', 'metadata'] as const) {
+for (const mode of [0, 3, 20, 'reset', 'double', 'missed', 'zero', 'backward', 'forward', 'latest', 'metadata'] as const) {
   const delay = typeof mode === 'number' ? mode : 20
   const action = typeof mode === 'number' ? 'accepts immediate replay'
+    : mode === 'double' ? 'recovers two consecutive decoder resets before resource selection'
     : mode === 'missed' ? 'reopens a decoder when the loader misses sourceclose'
     : mode === 'reset' ? 'recovers a replaced decoder on replay'
     : `respects a ${mode} seek during decoder recovery`
@@ -1280,13 +1281,19 @@ for (const mode of [0, 3, 20, 'reset', 'missed', 'zero', 'backward', 'forward', 
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && !v.seeking
       ? Math.floor(v.currentTime * 24000 / 1001) : -1)).toBe(15)
     if (typeof mode === 'number') return
-    const targets = {reset: [], missed: [], zero: [0], backward: [3], forward: [47], latest: [47, 0, 3], metadata: [47, 0, 3]}[mode]
+    const targets = {reset: [], double: [], missed: [], zero: [0], backward: [3], forward: [47], latest: [47, 0, 3], metadata: [47, 0, 3]}[mode]
     const expected = targets.at(-1) ?? 15
     const old = await video.evaluate((v: HTMLVideoElement, {times, atMetadata, mode}) => {
       const src = v.src
       const seek = () => { for (const t of times) v.currentTime = t }
       if (atMetadata) v.addEventListener('loadedmetadata', seek, { once: true })
       if (window.dispatchEvent(new CustomEvent('reset-decoder', { cancelable: true, detail: mode }))) throw new Error('No active MediaSource for decoder reset')
+      if (mode === 'double') {
+        if (!v.src || v.src === src) throw new Error('First reset did not replace the decoder')
+        const first = v.src
+        if (window.dispatchEvent(new CustomEvent('reset-decoder', { cancelable: true, detail: mode }))) throw new Error('Replacement decoder missing')
+        return first
+      }
       if (!atMetadata) seek()
       return src
     }, {mode, times: targets.map(frame => frame === 0 ? 0 : (frame + 0.5) / FPS), atMetadata: mode === 'metadata'})
@@ -1307,5 +1314,19 @@ for (const mode of [0, 3, 20, 'reset', 'missed', 'zero', 'backward', 'forward', 
     // A later loader seek must not overwrite the selected picture.
     await page.waitForTimeout(800)
     expect(await position()).toEqual({ clock: expected, picture: expected })
+    if (mode === 'double') {
+      // A parked picture alone could hide a permanently detached loader.
+      const start = await video.evaluate((v: HTMLVideoElement) => new Promise<number>((resolve) => {
+        const timeout = setTimeout(() => resolve(-1), 5000)
+        v.addEventListener('playing', () => {
+          clearTimeout(timeout)
+          resolve(v.currentTime)
+        }, { once: true })
+        document.querySelector('[data-cut-row="1"]')!
+          .dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }))
+      }))
+      expect(Math.floor(start * FPS)).toBe(6)
+      await expect.poll(position).toEqual({ clock: 15, picture: 15 })
+    }
   })
 }

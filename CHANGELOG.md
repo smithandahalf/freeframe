@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the selected frame in Workspace when a second decoder reset interrupts shot recovery.
+
 - Cut List can recover the paused last picture after a quick replay if the decoder closes and the stream fails to reconnect.
 
 - Preserve exact shot stops after interrupted quality changes. On Macs, redraw a cold backward seek and refresh the start of short shots when the first video callback arrives late.
