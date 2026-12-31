@@ -1,6 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import * as frames from '../video-frames'
-import { holdShotTail, pictureTime } from '../shot-tail'
+import { holdShotTail, pictureTime, tailClockDelay } from '../shot-tail'
+
+it('rechecks the held WebKit shot before Out and follows the media clock through a stall', () => {
+  expect([290, 65, 40, 40, 17, 2, 0.5].map(tailClockDelay)).toEqual([258, 33, 4, 4, 4, 2, 0.5])
+})
 
 afterEach(() => {
   document.body.replaceChildren()

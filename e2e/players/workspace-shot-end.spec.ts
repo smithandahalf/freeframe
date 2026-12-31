@@ -330,6 +330,10 @@ for (const { from, tool, how } of CASES)
           const peaks = await page.evaluate(() => (window as Window & {shotPeaks?: number[]}).shotPeaks!.slice(-12))
           expect(peaks.length, 'control tone missing').toBeGreaterThan(5)
           expect(peaks.filter(p => p > 0.25).length, 'final 20 ms marker missing').toBeGreaterThanOrEqual(3)
+          // At 48 kHz four trailing 256-sample tone blocks span one AAC packet.
+          // The last 12 blocks already include at least three loud marker blocks.
+          const trailing = peaks.reverse().findIndex(p => p > 0.25)
+          expect(trailing, 'more than one packet of tone after the final marker').toBeLessThanOrEqual(4)
         }
         if (bursts && e.first !== a) wrong.push(`${id}: first frame ${e.first}, want ${a}`)
         if (shortShots && !e.sawCover) wrong.push(`${id}: missing shot cover probe`)

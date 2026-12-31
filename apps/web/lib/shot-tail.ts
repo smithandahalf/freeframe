@@ -16,6 +16,13 @@ export function pictureTime(v: HTMLVideoElement) {
   return last === undefined || v.seeking ? t : Math.min(t, last)
 }
 
+// WebKit's media clock can gain on a long wall-clock timer after a stall.
+// Resample shortly before Out, then poll only during the last packet or two.
+// This schedules a clock read, never an early pause.
+export function tailClockDelay(remainingMs: number) {
+  return remainingMs > 40 ? remainingMs - 32 : Math.min(4, remainingMs)
+}
+
 export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: number, audition = false) {
   active.get(v)?.()
   const parent = v.parentElement

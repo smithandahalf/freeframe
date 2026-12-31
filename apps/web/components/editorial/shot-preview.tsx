@@ -32,7 +32,7 @@ import { timecode } from '@/lib/cue-sheet'
 import { HoverFrame } from '@/components/editorial/hover-frame'
 import { firstFrame, ownPlayer } from '@/lib/first-frame'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
-import { holdShotTail, pictureTime } from '@/lib/shot-tail'
+import { holdShotTail, pictureTime, tailClockDelay } from '@/lib/shot-tail'
 import { sealShot, type Sealed } from '@/lib/shot-fence'
 import { RIDE, endsEarly, noteEnd, previewTime, rideIn, inlineShotClock, seekOncePaused, stopAhead } from '@/lib/quick-look-seek'
 import { zoomStyle, type ZoomOrigin } from '@/lib/zoom-origin'
@@ -721,7 +721,7 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       if (tail.current?.held()) {
         const remaining = (last + f - v.currentTime) * 1000 / (v.playbackRate || 1)
         if (remaining <= 0) stopOnLast()
-        else armStop(remaining)
+        else armStop(inlineClock() ? tailClockDelay(remaining) : remaining)
         return
       }
       const soon = last + f - stopAhead(f) - v.currentTime
