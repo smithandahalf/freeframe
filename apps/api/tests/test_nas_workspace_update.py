@@ -65,7 +65,7 @@ esac
         ]:
             conn.execute("INSERT INTO library VALUES ('p',?,3,?)", (item, encrypt_password(json.dumps(record))))
 
-    def run(setting, watcher=False, **extra):
+    def run(setting, watcher=False, branch="test", **extra):
         (tmp_path / ".env.prod").write_text(setting)
         (tmp_path / "calls").write_text("")
         env = dict(os.environ, PYTHON=sys.executable, PATH=str(tmp_path / "bin")+":"+os.environ["PATH"],
@@ -73,7 +73,7 @@ esac
                    FF_CAST_DB=str(db), FF_CAST_REQUIRE_EXISTING="1")
         env.pop("NEXT_PUBLIC_WORKSPACE", None)
         env.pop("NEXT_PUBLIC_BASE_PATH", None)
-        args = ["bash", "nas-update.sh", "test"]
+        args = ["bash", "nas-update.sh", branch]
         if watcher:
             (tmp_path / "update-requests/request.json").write_text('{"branch":"test"}')
             args = ["bash", "deploy/nas-update-watch.sh"]
@@ -173,3 +173,16 @@ esac
     else:
         assert result.returncode != 0
         assert not log.exists() and not files
+
+def test_off_preflight_never_builds_or_updates(nas, tmp_path):
+    (tmp_path / "bin" / "git").write_text("#!/bin/sh\nexit 1\n")
+    option = "--check-workspace-off"
+    for flag in ("", "NEXT_PUBLIC_WORKSPACE=0"):
+        ok, calls = nas(flag, branch=option)
+        assert ok and len(calls) == 1 and calls[0].startswith("config ")
+        assert "docker-compose.workspace.yml" not in calls[0]
+    assert not nas("NEXT_PUBLIC_WORKSPACE=1", branch=option)[0]
+    assert not nas("", branch=option, CONFIG_STATUS="1")[0]
+    assert not nas("", branch="codex/preview-workspace")[0]
+    (tmp_path / "docker-compose.workspace.yml").unlink()
+    assert not nas("", branch=option)[0]

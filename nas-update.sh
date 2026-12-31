@@ -6,6 +6,8 @@
 #   ./nas-update.sh                 # update to the newest main
 #   ./nas-update.sh feat/something  # test a branch Claude pushed
 #
+#   ./nas-update.sh --check-workspace-off   # inspect local Compose only
+#
 # What it does:
 #   1. fetches from origin (smithandahalf/freeframe)
 #   2. checks out the branch at exactly what is on GitHub
@@ -31,6 +33,10 @@ REMOTE="origin"
 
 say()  { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+
+if [[ "$BRANCH" == codex/preview-workspace ]]; then
+  fail "Use nas-workspace.sh for the preview. Production needs a validated release."
+fi
 
 # --- docker: use sudo only when the current user can't reach the daemon ---
 DOCKER=(docker)
@@ -75,6 +81,39 @@ if grep -qE '^WATCH_FOLDER_HOST=.+' .env.prod; then WATCH_FILE=docker-compose.wa
 # The sound effects library only when its folder is named (docker-compose.sfx.yml).
 SFX_FILE=""
 if grep -qE '^SFX_LIBRARY_HOST=.+' .env.prod; then SFX_FILE=docker-compose.sfx.yml; fi
+
+compose_files() {
+  for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $LIVE_GPU_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml $WORKSPACE_FILE; do
+    if [ -f "$f" ]; then
+      COMPOSE+=(-f "$f")
+    elif [ "$f" = docker-compose.yml ]; then
+      fail "docker-compose.yml not found in $(pwd)"
+    fi
+  done
+}
+
+# Check the local release configuration before any fetch, build, chmod or
+# checkout. No driver setup here. Validate the optional GPU file separately.
+if [[ "$BRANCH" == --check-workspace-off ]]; then
+  [[ $# == 1 && $workspace == 0 ]] || fail "Expected Workspace off and no other arguments."
+  [[ -f docker-compose.workspace.yml && -f tools/workspace_snapshot.py ]] ||
+    fail "This checkout lacks Workspace deployment files."
+  LIVE_GPU_FILE=""
+  compose_files
+  check_off() {
+    local services
+    services=$("${COMPOSE[@]}" "$@" config --services) || fail "Cannot render production Compose."
+    grep -qx web <<< "$services" || fail "Missing production web service."
+    if grep -qx workspace-private <<< "$services"; then fail "Workspace service unexpectedly enabled."; fi
+  }
+  check_off
+  if [[ -n "$LIVE_FILE" && -f docker-compose.live-gpu.yml && -e /dev/dri/renderD128 ]] &&
+      ! grep -qE '^LIVE_GPU=(off|false|0|no)$' .env.prod; then
+    check_off -f docker-compose.live-gpu.yml
+  fi
+  say "Workspace flag off. Production service list checked without changing the checkout or services."
+  exit 0
+fi
 
 # --- refuse to run over hand edits to tracked files ---
 if ! git diff --quiet || ! git diff --cached --quiet; then
@@ -125,13 +164,7 @@ fi
 
 # The compose files, chosen after the checkout: an optional file that this
 # update brings (e.g. docker-compose.sfx.yml) is then already here.
-for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $LIVE_GPU_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml $WORKSPACE_FILE; do
-  if [ -f "$f" ]; then
-    COMPOSE+=(-f "$f")
-  elif [ "$f" = docker-compose.yml ]; then
-    fail "docker-compose.yml not found in $(pwd)"
-  fi
-done
+compose_files
 
 # Fix up anything written earlier under the old umask, before it is copied
 # into an image. Only adds read (and directory search) permission.
@@ -157,8 +190,9 @@ say "Rebuilding"
 services=$("${COMPOSE[@]}" config --services) || fail "Invalid Compose configuration. Nothing restarted."
 [[ -n "$services" ]] || fail "couldn't read the list of services from the compose files"
 if [[ -n "$WORKSPACE_FILE" ]]; then
-  grep -qx workspace-private <<< "$services" && grep -qx web <<< "$services" ||
+  if ! grep -qx workspace-private <<< "$services" || ! grep -qx web <<< "$services"; then
     fail "Missing Workspace services. Nothing restarted."
+  fi
   say "Workspace enabled at the production address"
 fi
 SERVICES=()

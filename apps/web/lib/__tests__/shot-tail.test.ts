@@ -274,3 +274,39 @@ it('refreshes a stale WebKit cover after the initial handoff, never at the edit'
   expect(drawImage).toHaveBeenCalledTimes(2)
   tail.stop()
 })
+
+it('keeps WebKit from replacing the cover with a late decoder picture at Out', () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1')
+  const { v, frame, drawImage } = setup()
+  const f = 1001 / 24000
+  const tail = holdShotTail(v, 25 * f, 60 * f, f)!
+  frame(55 * f)
+  frame(56 * f, 60 * f)
+  expect(drawImage).toHaveBeenCalledOnce()
+  frame(58.1 * f, 58 * f)
+  frame(59.9 * f, 59 * f)
+  expect(drawImage).toHaveBeenCalledTimes(2)
+  expect(tail.held()).toBe(true)
+  tail.stop()
+})
+
+it('keeps the WebKit cover past the fallback deadline while the final seek is outstanding', () => {
+  vi.useFakeTimers()
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1')
+  const { v, frame } = setup()
+  let seeking = false
+  Object.defineProperty(v, 'seeking', {get: () => seeking})
+  const f = 1001 / 24000
+  const tail = holdShotTail(v, 25 * f, 60 * f, f)!
+  frame(59.1 * f, 59 * f)
+  tail.settle()
+  seeking = true
+  v.currentTime = 59.5 * f
+  vi.advanceTimersByTime(950)
+  expect(tail.held()).toBe(true)
+  seeking = false
+  v.dispatchEvent(new Event('seeked'))
+  expect(tail.held()).toBe(true)
+  vi.advanceTimersByTime(65)
+  expect(tail.held()).toBe(false)
+})

@@ -498,6 +498,35 @@ describe('nothing after the shot', () => {
     expect(hls.startLoad).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['play', 'cancel', 'timeout'])('waits for Chromium to paint after the trim seek: %s', async mode => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Chrome/140')
+    const { video, fence } = make()
+    film.at = 5
+    Object.defineProperties(video, {
+      buffered: { value: {length: 1, start: () => 0, end: () => 20} },
+      readyState: {value: 4},
+    })
+    vi.spyOn(fence, 'close').mockResolvedValue(true)
+    const start = vi.fn()
+    const seal = sealShot(video, {inline: true, from: 5, to: 5.28, rest: 5.26, start, out: vi.fn()})!
+    await settle()
+    vi.useFakeTimers()
+    try {
+      if (mode === 'timeout') vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1)
+      video.dispatchEvent(new Event('seeked'))
+      expect(start).not.toHaveBeenCalled()
+      if (mode === 'cancel') seal.release()
+      vi.advanceTimersByTime(70)
+      expect(start).toHaveBeenCalledTimes(mode === 'play' ? 1 : 0)
+      vi.advanceTimersByTime(200)
+      expect(start).toHaveBeenCalledTimes(mode === 'cancel' ? 0 : 1)
+    } finally {
+      seal.release()
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
   it('stops trying to trim a source that reopens after every close', async () => {
     const { video, fence } = make()
     Object.defineProperty(video, 'buffered', { value: {length: 1, start: () => 0, end: () => 20} })

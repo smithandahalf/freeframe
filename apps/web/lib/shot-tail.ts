@@ -66,15 +66,25 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     v.removeEventListener('emptied', stop)
     v.removeEventListener('play', stop)
     v.removeEventListener('seeked', reveal)
+    v.removeEventListener('canplay', revealParked)
     if (active.get(v) === stop) {
       active.delete(v)
       heldUntil.delete(v)
     }
   }
   const reveal = () => {
+    if (stopped || v.seeking || v.readyState < 2) return
     heldUntil.delete(v)
+    clearTimeout(timer)
     if (paint) cancelAnimationFrame(paint)
-    paint = requestAnimationFrame(() => { paint = requestAnimationFrame(stop) })
+    paint = requestAnimationFrame(() => {
+      paint = requestAnimationFrame(() => {
+        if (!v.seeking && v.readyState >= 2) stop()
+      })
+    })
+  }
+  const revealParked = () => {
+    if (v.currentTime >= out - f && v.currentTime < out) reveal()
   }
   // A user pause or an already sealed shot may never request another seek.
   const paused = () => {
@@ -94,6 +104,10 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
   let finalPicture = false
   const copy = () => {
     if (finalPicture) return
+    // WebKit may draw the next decoded picture while the callback still
+    // names the last one. Its VideoFrame timestamp can also be zero. Once
+    // inside the last half-frame keep the safe cover until the parked seek.
+    if (webkit && !audition && held && v.currentTime >= out - f / 2) return
     let frame: VideoFrame | undefined
     if (highRate && typeof VideoFrame !== 'undefined') {
       try { frame = new VideoFrame(v) } catch { /* unavailable on some sources */ }
@@ -140,6 +154,12 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     const t = v.currentTime
     // WebKit can report zero on a reused stream. Fall back to the clock,
     // but never copy a callback from the far side of the cut.
+    // Never convert an explicit out-of-range report into an in-range
+    // sample just because the media clock is behind.
+    if (webkit && !audition && held && meta.mediaTime >= out - 0.001) {
+      if (t < out - f / 2) handle = requestFrame(v, capture)
+      return
+    }
     const pts = Math.abs(meta.mediaTime - t) < 2 * f && meta.mediaTime > 0 ? meta.mediaTime : t
     if (!v.seeking && !v.paused && t >= from && t >= out - windowSeconds && t < out &&
         pts >= from - f / 2 && pts < out - 0.001 && v.readyState >= 2) {
@@ -217,9 +237,12 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
       handle = undefined
       v.addEventListener('play', stop, {once: true})
       v.addEventListener('seeked', reveal)
-      // A seek to an already parked frame may not fire seeked.
+      v.addEventListener('canplay', revealParked)
+      // A no-op seek may not fire seeked. The timeout is only for a
+      // decoder already parked on the final frame. While seeking, even
+      // an in-range currentTime can still have the next shot underneath.
       clearTimeout(timer)
-      timer = setTimeout(stop, 600)
+      timer = setTimeout(revealParked, 600)
     },
   }
 }

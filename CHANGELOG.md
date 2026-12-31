@@ -66,6 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Workspace guards against a flash into the following shot in WebKit. Short inline shots in Chromium wait for the decoder to display the opening after trimming.
+- The NAS updater rejects the Workspace preview branch and supports a read-only check of the production service list with Workspace disabled.
+
 - WebKit mini players recheck the playback clock near the end of a held shot to reduce audio spill while keeping the final picture visible.
 
 - Cut List keeps the latest paused seek, including a jump to zero, while a decoder is being replaced. Repeated resets can recognize recently assigned streams even if they never finished opening.

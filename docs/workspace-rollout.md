@@ -29,7 +29,11 @@ Use the same HTTPS origin in Review. When the separate preview stops owning its 
 
 ## NAS pilot and rollback
 
-Both **Update now** and SSH start the copy of `nas-update.sh` already on disk. First install a release containing the updated script with Workspace **off**. Keep the preview separate. Do not use the production updater to deploy the preview branch.
+Both **Update now** and SSH start the copy of `nas-update.sh` already on disk. First install a release containing the updated script with Workspace **off**. Keep the preview separate. The production updater rejects the preview branch. Use `nas-workspace.sh` for that branch.
+
+Before the first release update, run `bash nas-update.sh --check-workspace-off` from the prepared release with the NAS Compose files and settings in place. This checks the off flag, required deployment files and Compose service list. It does not fetch, build, restart services or test playback. Keep Workspace off during this first update. Repeat the check on the installed release before enabling the pilot.
+
+Keep the preview queue volume and original paired browser profile. A completed library enrollment can remain queued even after polling. Check its project library status on the paired device before switching. Preserve an independent private copy of the encrypted response and metadata if still pending. A copy alone does not import the result into the official queue.
 
 1. Rehearse on an isolated stack first. Put the restored external volume name in `FF_WORKSPACE_LIBRARY_VOLUME` in its private `.env.prod` because sudo can discard shell exports. Check the resolved Compose configuration and the database and storage targets. Keep `NEXT_PUBLIC_BASE_PATH=` empty.
 2. Before the approved switch, record the previous images and configuration, verify the database restore and independent nightly Character Lab backup, and retain the original encryption secret in private recovery storage. Finish uploads, transcription, Studio jobs and Live Room sessions. Pause edits in both interfaces.

@@ -630,6 +630,31 @@ export function sealShot(
       if (ok && to - v.currentTime < AHEAD) fence.seek(v.currentTime + 1e-4)
     })
   }
+  let opening = 0
+  let openingTimeout: ReturnType<typeof setTimeout> | undefined
+  const afterTrim = () => {
+    if (done) return
+    if (!inline || isWebKitOnly()) return start()
+    // Trimming flushes Chromium's decoder after the original opening
+    // check. Let the reseek paint and get a timely refresh before play.
+    let previous = performance.now()
+    let samples = 0
+    const resume = () => {
+      clearTimeout(openingTimeout)
+      cancelAnimationFrame(opening)
+      if (!done) start()
+    }
+    const ready = () => {
+      if (done) return
+      const now = performance.now()
+      const gap = now - previous
+      previous = now
+      if (++samples >= 2 && gap <= 34 && !v.seeking && v.readyState >= 2) resume()
+      else opening = requestAnimationFrame(ready)
+    }
+    openingTimeout = setTimeout(resume, 150)
+    opening = requestAnimationFrame(ready)
+  }
   const asked = performance.now()
   const begin = () => {
     if (done) return
@@ -652,9 +677,7 @@ export function sealShot(
       if (!ok || !short) return start()
       v.addEventListener(
         'seeked',
-        () => {
-          if (!done) start()
-        },
+        afterTrim,
         { once: true },
       )
       fence.seek(v.currentTime + 1e-4)
@@ -683,6 +706,9 @@ export function sealShot(
       if (done) return
       done = true
       on = false
+      if (opening) cancelAnimationFrame(opening)
+      clearTimeout(openingTimeout)
+      v.removeEventListener('seeked', afterTrim)
       clearTimeout(timer)
       v.removeEventListener('pause', onPause)
       fence.open()
