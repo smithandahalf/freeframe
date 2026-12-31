@@ -105,13 +105,19 @@ it('distinguishes a stale prior blob from AirPlay and actual source changes', ()
     control._objectUrl = media.src = 'blob:replacement'
     Object.defineProperty(media, 'currentSrc', { configurable: true, value: 'blob:prior' })
     expect(control.isMediaSourceReplaced()).toBe(false)
+    // A decoder assigned before the last reset never reached MEDIA_ATTACHED.
+    const attaching = ReviewHls.Events.MEDIA_ATTACHING
+    hls.listeners(attaching).at(-1)!(attaching, { media })
+    control._objectUrl = media.src = 'blob:third'
+    Object.defineProperty(media, 'currentSrc', { configurable: true, value: 'blob:replacement' })
+    expect(control.isMediaSourceReplaced()).toBe(false)
     const alternate = document.createElement('source')
     media.append(alternate)
     expect(control.isMediaSourceReplaced()).toBe(true)
     alternate.remove()
     media.src = 'blob:other'
     expect(control.isMediaSourceReplaced()).toBe(true)
-    media.src = 'blob:replacement'
+    media.src = 'blob:third'
     Object.defineProperty(media, 'currentSrc', { value: 'blob:unrelated' })
     expect(control.isMediaSourceReplaced()).toBe(true)
   } finally {

@@ -26,3 +26,10 @@ export function shotStartup(clicked = performance.now()): ShotStartup {
     },
   }
 }
+
+// A page stalled by the tool switch may deliver both initial refreshes
+// hundreds of milliseconds apart. Let it paint one timely refresh before
+// starting the audio clock. Never wait indefinitely for a slow display.
+export function shotOpeningReady(elapsed: number, gap: number, wait: number, frameMs: number) {
+  return elapsed >= wait && (gap <= Math.max(34, frameMs) || elapsed >= wait + 150)
+}

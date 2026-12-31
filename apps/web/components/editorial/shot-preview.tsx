@@ -23,7 +23,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowLeftToLine, ArrowRightToLine, ChevronLeft, ChevronRight, Loader2, Pause, Play, Repeat, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { streamPath, useAssetStream, useStreamRecovery } from '@/hooks/use-asset-stream'
 import { useVideoPlayer } from '@/hooks/use-video-player'
-import type { ShotStartup } from '@/lib/shot-startup'
+import { shotOpeningReady, type ShotStartup } from '@/lib/shot-startup'
 import { useQuickLookPref, useQuickLookSource } from '@/lib/quick-look-quality'
 import { QualityPicker } from '@/components/editorial/quality-picker'
 import { useScrub } from '@/hooks/use-scrub'
@@ -419,9 +419,15 @@ export function ShotTransport({ reelTc, pictureRate: fps, options, player, src, 
       const wait = (tooShort ? last - (target - f / 2) : f / 2) * 1000 - 2
       const shown = performance.now()
       let hold = 0
+      let previous = shown
       let refreshed = 0
       const start = () => {
-        if (++refreshed < 2 || performance.now() - shown < wait) {
+        const now = performance.now()
+        const gap = now - previous
+        previous = now
+        if (++refreshed < 2 || (stage && !tooShort && last - target < 1.5
+          ? !shotOpeningReady(now - shown, gap, wait, f * 1000)
+          : now - shown < wait)) {
           hold = requestAnimationFrame(start)
           return
         }

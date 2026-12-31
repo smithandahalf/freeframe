@@ -254,3 +254,19 @@ it.each(['late', 'cancel', 'settle', 'expired', 'replaced', 'seek'])('prevents l
   expect(drawImage).toHaveBeenCalledOnce()
   tail.stop()
 })
+
+it('refreshes a stale WebKit cover after the initial handoff, never at the edit', () => {
+  vi.useFakeTimers()
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1')
+  const { v, frame, drawImage } = setup()
+  const f = 1 / 24
+  const tail = holdShotTail(v, 2, 2 + 35 * f, f)!
+  frame(2 + 25 * f)
+  v.currentTime = 2 + 27 * f
+  vi.advanceTimersByTime(54)
+  expect(drawImage).toHaveBeenCalledTimes(2)
+  v.currentTime = 2 + 34 * f
+  vi.advanceTimersByTime(100)
+  expect(drawImage).toHaveBeenCalledTimes(2)
+  tail.stop()
+})

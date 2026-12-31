@@ -66,6 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cut List keeps the latest paused seek, including a jump to zero, while a decoder is being replaced. Repeated resets can recognize recently assigned streams even if they never finished opening.
+- The inline shot player gives a busy page a chance to paint before short shots start. WebKit refreshes a stalled still during playback while leaving the final frame and audio controls in place.
+
 - Keep short VFX shots moving in the WebKit mini-player when display callbacks arrive late, while protecting the last picture as audio finishes.
 
 - Keep the selected frame in Workspace when a second decoder reset interrupts shot recovery.

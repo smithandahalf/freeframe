@@ -85,8 +85,15 @@ export class ReviewHls extends Hls {
 
   constructor(...args: ConstructorParameters<typeof Hls>) {
     // sourceclose can fire again before resource selection catches up with
-    // the replacement blob. Only trust this player's last attached URL.
-    let attached: { media: HTMLMediaElement; url: string } | undefined
+    // the replacement blob. Keep a bounded history per element, including
+    // decoders replaced before they could signal MEDIA_ATTACHED.
+    const owned = new WeakMap<HTMLMediaElement, string[]>()
+    const remember = (media: HTMLMediaElement, url: string | null) => {
+      if (!url?.startsWith('blob:')) return
+      const recent = owned.get(media) ?? []
+      if (recent[0] !== url) owned.set(media, [url, ...recent.slice(0, 3)])
+    }
+    let assigned: ((media: HTMLMediaElement) => void) | undefined
     const Base = args[0]?.bufferController ?? Hls.DefaultConfig?.bufferController
     super(Base ? {
       ...args[0],
@@ -101,13 +108,17 @@ export class ReviewHls extends Hls {
             _objectUrl?: string
             isMediaSourceReplaced?: (url?: string) => boolean
           }
+          assigned = media => {
+            const url = media.getAttribute('src')
+            if (media === controller.media && url === controller._objectUrl) remember(media, url)
+          }
           const original = controller.isMediaSourceReplaced
           if (typeof original === 'function') {
             controller.isMediaSourceReplaced = (url = controller._objectUrl) => {
               const media = controller.media
-              if (media && attached?.media === media && url?.startsWith('blob:') &&
-                  url === controller._objectUrl && url !== attached.url &&
-                  media.currentSrc === attached.url && media.getAttribute('src') === url &&
+              if (media && url?.startsWith('blob:') &&
+                  url === controller._objectUrl && url !== media.currentSrc &&
+                  owned.get(media)?.includes(media.currentSrc) && media.getAttribute('src') === url &&
                   !media.srcObject && !media.querySelector('source')) return false
               return original.call(controller, url)
             }
@@ -115,9 +126,10 @@ export class ReviewHls extends Hls {
         }
       },
     } : args[0])
+    this.on(Hls.Events.MEDIA_ATTACHING, (_, { media }) => assigned?.(media))
     this.on(Hls.Events.MEDIA_ATTACHED, (_, { media }) => {
       const url = media.getAttribute('src')
-      attached = url?.startsWith('blob:') ? { media, url } : undefined
+      remember(media, url)
       media.addEventListener('seeking', this.checkJoin)
     })
     this.on(Hls.Events.MEDIA_DETACHING, () => {

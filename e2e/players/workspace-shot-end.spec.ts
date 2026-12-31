@@ -254,13 +254,33 @@ for (const { from, tool, how } of CASES)
     const measure = bursts && browserName === 'chromium'
     if (measure) await video.evaluate(async (v: HTMLVideoElement) => {
       const ctx = new AudioContext({ sampleRate: 48000 })
-      const tap = ctx.createScriptProcessor(256, 1, 1)
+      // ScriptProcessor drops whole blocks when the page stalls. Measure
+      // on the audio rendering thread, still using 256 samples per peak.
+      const moduleURL = URL.createObjectURL(new Blob([`
+        class ShotMeter extends AudioWorkletProcessor {
+          constructor() { super(); this.n = 0; this.peak = 0 }
+          process(inputs, outputs) {
+            const samples = inputs[0][0]
+            if (!samples) return true
+            outputs[0][0].set(samples)
+            for (const value of samples) {
+              this.peak = Math.max(this.peak, value)
+              if (++this.n === 256) {
+                if (this.peak > 0.01) this.port.postMessage(this.peak)
+                this.n = this.peak = 0
+              }
+            }
+            return true
+          }
+        }
+        registerProcessor('shot-meter', ShotMeter)
+      `], { type: 'text/javascript' }))
+      try { await ctx.audioWorklet.addModule(moduleURL) }
+      finally { URL.revokeObjectURL(moduleURL) }
+      const tap = new AudioWorkletNode(ctx, 'shot-meter', { channelCount: 1, channelCountMode: 'explicit' })
       const peaks: number[] = []
       Object.assign(window, { shotPeaks: peaks })
-      tap.onaudioprocess = e => {
-        const peak = Math.max(...e.inputBuffer.getChannelData(0))
-        if (peak > 0.01) peaks.push(peak)
-      }
+      tap.port.onmessage = e => peaks.push(e.data)
       ctx.createMediaElementSource(v).connect(tap).connect(ctx.destination)
       await ctx.resume()
     })

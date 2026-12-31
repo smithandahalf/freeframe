@@ -211,7 +211,7 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
       closeTimer = undefined
       if (parked === null || retried || !video.paused || video.src !== url ||
           (video.currentSrc && video.currentSrc !== url) ||
-          (now() !== 0 && Math.abs(now() - parked) > 0.002)) return
+          (!requested && now() !== 0 && Math.abs(now() - parked) > 0.002)) return
       retried = true
       reopen(parked)
     }, 600)
@@ -240,6 +240,9 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
     video.removeEventListener('seeked', restoreParked)
   }
   const checkParked = () => {
+    // A queued seeking event from the closing source can still report
+    // the old Out. The paused setter has the newer, explicit destination.
+    if (closeTimer !== undefined && requested) return
     // WebKit refreshes this same picture up to 1.6 ms later.
     if (parked !== null && Math.abs(now() - parked) > 0.002) forgetParked()
   }
@@ -269,6 +272,13 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
   // Retarget both the replacement loader and the pending restore.
   const pausedSeek = (event: Event) => {
     const target = (event as CustomEvent<number>).detail
+    // A sourceclose precedes emptied. Until the new source attaches,
+    // HAVE_ENOUGH_DATA may refer to the abandoned decoder.
+    if (closeTimer !== undefined) {
+      requested = true
+      park(target)
+      return
+    }
     if (video.readyState >= 2) {
       if (parked !== null && Math.abs(target - parked) > 0.002) forgetParked()
       return
@@ -423,6 +433,13 @@ export function attachShotFence(video: HTMLVideoElement, hls: Player, events: ty
         pending = null
         opening = null
         unshield()
+        // A reset can close the source during the await above, before
+        // MEDIA_ATTACHED gets to see pending. Keep the last seek for the
+        // replacement instead of restoring the former Out.
+        if (!gone && source?.readyState === 'closed' && to !== null && video.paused) {
+          requested = true
+          park(to)
+        }
         if (!gone && source?.readyState !== 'closed') {
           hls.forgetTrimmed?.(end)
           // An immediate loop already requested In while we reopened.

@@ -38,6 +38,7 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
   let settling = false
   let paint = 0
   let opening = 0
+  let followTimer: ReturnType<typeof setTimeout> | undefined
   let openingTimer: ReturnType<typeof setTimeout> | undefined
   const stopOpening = () => {
     if (opening) cancelAnimationFrame(opening)
@@ -52,6 +53,7 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     if (paint) cancelAnimationFrame(paint)
     clearTimeout(timer)
     stopOpening()
+    clearTimeout(followTimer)
     canvas.remove()
     v.removeEventListener('pause', paused)
     v.removeEventListener('emptied', stop)
@@ -109,6 +111,19 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
       heldUntil.set(v, Math.max(from, out - f / 2))
     }
   }
+  // Once callbacks take over from the opening still they may go quiet
+  // again, including on longer shots. Refresh only a stale cover, never
+  // extend playback or use a timer to guess the picture at the edit.
+  let lastDraw = 0
+  const follow = () => {
+    if (stopped || settling || v.paused || v.seeking || v.parentElement !== parent) return
+    const t = v.currentTime
+    if (t < from || t >= out - 1.5 * f || v.readyState < 2) return
+    if (t <= lastDraw) return
+    lastDraw = t
+    copy()
+    if (!stopped) followTimer = setTimeout(follow, f * 1000)
+  }
   const capture: FrameCb = (_, meta) => {
     handle = undefined
     if (stopped || v.parentElement !== parent) return stop()
@@ -121,7 +136,14 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     const pts = Math.abs(meta.mediaTime - t) < 2 * f && meta.mediaTime > 0 ? meta.mediaTime : t
     if (!v.seeking && !v.paused && t >= from && t >= out - windowSeconds && t < out &&
         pts >= from - f / 2 && pts < out - 0.001 && v.readyState >= 2) {
-      if (pts >= from + f - 0.001) stopOpening()
+      if (pts >= from + f - 0.001) {
+        stopOpening()
+        if (webkit && !audition && t < out - 1.5 * f) {
+          lastDraw = t
+          clearTimeout(followTimer)
+          followTimer = setTimeout(follow, f * 1250)
+        }
+      }
       copy()
       if (stopped) return
       if (finalPicture || (!highRate && pts >= out - f - 0.001)) return
@@ -182,6 +204,7 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     settle() {
       if (!held || stopped) return stop()
       stopOpening()
+      clearTimeout(followTimer)
       settling = true
       if (handle !== undefined) cancelFrame(v, handle)
       handle = undefined

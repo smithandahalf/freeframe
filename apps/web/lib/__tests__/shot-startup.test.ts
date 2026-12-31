@@ -4,7 +4,7 @@ import { api } from '../api'
 import { monitorMaster, rememberMonitorMaster } from '../monitor-master'
 import { useQuickLookSource } from '../quick-look-quality'
 import { requestThumbnail } from '../shot-thumbnails'
-import { shotStartup } from '../shot-startup'
+import { shotOpeningReady, shotStartup } from '../shot-startup'
 
 vi.mock('../api', () => ({ api: { get: vi.fn() } }))
 afterEach(() => {
@@ -59,4 +59,12 @@ it('separates the click delay, setup and first verified picture, ignoring loops'
   load.seek()
   load.shown()
   expect(load.summary()).toBe('880 ms to first frame · 280 ms click delay · 150 ms setup · 450 ms seek and frame check')
+})
+
+it('lets the first picture settle after a stall without holding normal starts', () => {
+  expect(shotOpeningReady(16, 16, 19, 42)).toBe(false)
+  expect(shotOpeningReady(32, 16, 19, 42)).toBe(true)
+  expect(shotOpeningReady(110, 94, 19, 42)).toBe(false)
+  expect(shotOpeningReady(127, 17, 19, 42)).toBe(true)
+  expect(shotOpeningReady(175, 65, 19, 42)).toBe(true)
 })

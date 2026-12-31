@@ -405,6 +405,36 @@ describe('nothing after the shot', () => {
     expect(film.at).toBeCloseTo(target)
   })
 
+  it.each([0, 3/24])('keeps a seek to %s while the closing decoder still reports ready', async target => {
+    const { video, heard, source, hls, fence } = make()
+    video.src = 'blob:https://example.test/shot'
+    await fence.close(8, 7.98, vi.fn())
+    film.at = 7.98
+    fence.open()
+    await settle()
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 4 })
+    source.dispatchEvent(new Event('sourceclose'))
+    video.dispatchEvent(new CustomEvent('ff-paused-seek', { detail: target }))
+    video.dispatchEvent(new Event('seeking')) // stale clock still at the former Out
+    heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
+    expect(hls.startLoad).toHaveBeenLastCalledWith(target)
+    video.dispatchEvent(new Event('loadeddata'))
+    expect(film.at).toBeCloseTo(target)
+  })
+
+  it('preserves a pending zero when the trimmed decoder closes during reopen', async () => {
+    const { video, heard, hls, fence } = make()
+    await fence.close(8, 7.98, vi.fn())
+    film.at = 7.98
+    fence.open()
+    film.state = 'closed'
+    video.currentTime = 0
+    await settle()
+    film.at = 0
+    heard.attached.forEach(fn => fn('attached', { mediaSource: setup().source }))
+    expect(hls.startLoad).toHaveBeenLastCalledWith(0)
+  })
+
   it('honors a seek to zero during a second decoder replacement after a full reopen', () => {
     const { video, heard, hls } = make()
     film.at = 0

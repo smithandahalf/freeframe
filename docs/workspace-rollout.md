@@ -4,6 +4,10 @@ This is a rollout proposal. Publishing #405 to the preview does not change the p
 
 ## Scene corrections and playback checks
 
+On a busy tool switch, the inline player may hold the selected first frame for up to 150 ms extra while waiting for a timely refresh. The WebKit fallback only samples a moving clock before the last 1.5 frames. A full page stall can still delay all callbacks. Check the first play and the replay from Music and ADR. The Chromium audio meter uses the rendering thread and the same 256-sample peak windows as before. Check actual sound separately in Review.
+
+During Cut List recovery, test a seek before the previous decoder has cleared its ready state and repeat the reset before the new source opens. A jump to zero must survive both. A different player or an external source must retain control of its own media.
+
 Check the Mac shot ending job on the pilot revision. It uses synthetic 23.976 fps H.264 video with AAC bursts and checks the displayed clip name, short shots and a delayed stop. It does not verify speaker output. In Review, replay 7- and 35-frame shots and check for a backward flash as the still clears. During recovery, seek to frames 0, 3 and 47, then try 47 → 0 → 3 in quick succession. Confirm the picture and clock settle on the last selection before replaying.
 
 With a Continuity sheet for the current cut, drag a Screenplay heading to the upper or lower half of a dialogue block. Check the insertion line, quoted dialogue and timecode, then choose **Move scene**. Cancel to leave the sheet unchanged. The preceding scene follows when it shared the moved boundary. A break cannot cross another scene. The original transcript, screenplay, AAF and recognition decisions stay intact.
