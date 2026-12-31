@@ -27,6 +27,23 @@ For the synthetic seven- and 35-frame VFX checks, run the player harness with `S
 
 Use the same HTTPS origin in Review. When the separate preview stops owning its route, the root Workspace redirects old project links temporarily and keeps their query string. The redirect covers only project pages. It does not forward the preview API, move browser storage across origins or redirect the Studio polling service. Keep the preview relay available for existing workers until their endpoint is verified separately. Check a bookmarked cut, a paired browser profile and a saved scene break after reloading. Disable the root Workspace flag to remove this redirect during rollback.
 
+## Keeping a validated NAS installation current
+
+Keep the preview and production on separate update branches. Set a single plain
+`UPDATE_BRANCH` in the private NAS `.env.prod` to the validated branch. The
+server compares against this branch and queues it for the DSM watcher. Workspace
+rejects an explicit update to another branch. Keep the watcher scheduled at
+boot. Set `MAC_APP_UPDATE_BRANCH` if Review app artifacts come from a different
+branch. Check the displayed revision after the web, API and private service
+pass health checks. A failed health check after restart needs operator review.
+
+For a pilot using the existing `freeframe-workspace-studio` queue, also set
+`FF_KEEP_STUDIO_QUEUE=1` before enabling Workspace. The extra Compose overlay
+requires this external volume and preserves the paired worker's queue across
+updates. Stop the preview writer before starting production. Leave the library,
+encryption settings, nightly backups and browser profile intact. Keep a separate
+verified backup of the queue and the database. Missing volumes stop deployment.
+
 ## NAS pilot and rollback
 
 Both **Update now** and SSH start the copy of `nas-update.sh` already on disk. First install a release containing the updated script with Workspace **off**. Keep the preview separate. The production updater rejects the preview branch. Use `nas-workspace.sh` for that branch.

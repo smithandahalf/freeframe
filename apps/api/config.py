@@ -165,6 +165,7 @@ class Settings(BaseSettings):
     # available" compares the running version against.
     update_repo: str = "smithandahalf/freeframe"
     update_branch: str = "main"
+    mac_app_update_branch: str = ""  # Optional separate source for Review builds
     #: The project this fork came from (fork): Settings shows how far behind it is.
     upstream_repo: str = "Techiebutler/freeframe"
     upstream_branch: str = "main"

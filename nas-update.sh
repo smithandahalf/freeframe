@@ -3,7 +3,7 @@
 # nas-update.sh - deploy a branch of this fork on the Synology NAS
 # ============================================================
 # Usage, from the repo folder on the NAS:
-#   ./nas-update.sh                 # update to the newest main
+#   ./nas-update.sh                 # follow the configured update branch
 #   ./nas-update.sh feat/something  # test a branch Claude pushed
 #
 #   ./nas-update.sh --check-workspace-off   # inspect local Compose only
@@ -72,6 +72,24 @@ case "$workspace_setting" in
   *) fail "Use a single NEXT_PUBLIC_WORKSPACE=0 or NEXT_PUBLIC_WORKSPACE=1 line in .env.prod." ;;
 esac
 [[ ${NEXT_PUBLIC_WORKSPACE:-$workspace} == "$workspace" ]] || fail "Conflicting NEXT_PUBLIC_WORKSPACE in shell and .env.prod."
+QUEUE_FILE=""
+if [[ $workspace == 1 ]]; then
+  queue_setting=$(grep -E '^[[:space:]]*(export[[:space:]]+)?FF_KEEP_STUDIO_QUEUE([[:space:]]|=|$)' .env.prod || true)
+  case "$queue_setting" in
+    ""|FF_KEEP_STUDIO_QUEUE=0) ;;
+    FF_KEEP_STUDIO_QUEUE=1) QUEUE_FILE=docker-compose.workspace-queue.yml ;;
+    *) fail "Use one plain FF_KEEP_STUDIO_QUEUE=0 or FF_KEEP_STUDIO_QUEUE=1." ;;
+  esac
+  channel=$(grep -E '^[[:space:]]*(export[[:space:]]+)?UPDATE_BRANCH([[:space:]]|=|$)' .env.prod || true)
+  if [[ -n "$channel" ]]; then
+    [[ $channel =~ ^UPDATE_BRANCH=[a-zA-Z0-9][a-zA-Z0-9._/-]*$ ]] || fail "Expected one plain UPDATE_BRANCH setting."
+    channel=${channel#UPDATE_BRANCH=}
+    git check-ref-format "refs/heads/$channel" || fail "Invalid update branch."
+    [[ $channel != codex/preview-workspace ]] || fail "Cannot deploy preview."
+    [[ $# == 0 || $BRANCH == "$channel" ]] || fail "Requested branch differs from the Workspace update branch."
+    BRANCH=$channel
+  fi
+fi
 LIVE_FILE=""
 # The Live Room's MediaMTX only when switched on (it opens UDP 8189).
 if grep -qE '^LIVE_ENABLED=(true|1|yes)$' .env.prod; then LIVE_FILE=docker-compose.live.yml; fi
@@ -83,7 +101,7 @@ SFX_FILE=""
 if grep -qE '^SFX_LIBRARY_HOST=.+' .env.prod; then SFX_FILE=docker-compose.sfx.yml; fi
 
 compose_files() {
-  for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $LIVE_GPU_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml $WORKSPACE_FILE; do
+  for f in docker-compose.yml docker-compose.storage.yml docker-compose.backup.yml docker-compose.update.yml $LIVE_FILE $LIVE_GPU_FILE $WATCH_FILE $SFX_FILE docker-compose.override.yml $WORKSPACE_FILE $QUEUE_FILE; do
     if [ -f "$f" ]; then
       COMPOSE+=(-f "$f")
     elif [ "$f" = docker-compose.yml ]; then
@@ -149,6 +167,7 @@ if [[ -n "$WORKSPACE_FILE" ]]; then
   if [[ -n ${NEXT_PUBLIC_BASE_PATH:-} ]] || grep -Eq '^[[:space:]]*(export[[:space:]]+)?NEXT_PUBLIC_BASE_PATH[[:space:]]*=[[:space:]]*[^[:space:]#]' .env.prod; then
     fail "Root Workspace needs an empty NEXT_PUBLIC_BASE_PATH. Nothing restarted."
   fi
+  [[ -z "$QUEUE_FILE" || -f "$QUEUE_FILE" ]] || fail "Missing Studio queue overlay. Nothing restarted."
   [[ -f "$WORKSPACE_FILE" && -f tools/workspace_snapshot.py ]] ||
     fail "Workspace is enabled but this revision lacks its deployment files. Nothing restarted."
 fi
@@ -222,8 +241,25 @@ fi
 
 say "Restarting"
 "${COMPOSE[@]}" up -d
+if [[ -n "$WORKSPACE_FILE" ]]; then
+  say "Verifying the running Workspace before recording the update"
+  ready=no
+  for _ in {1..45}; do
+    if "${COMPOSE[@]}" exec -T web node -e '
+      const fs=require("fs")
+      const spool=process.env.FF_STUDIO_SPOOL
+      if (spool!=="/app/studio-spool" || process.env.NEXT_PUBLIC_WORKSPACE!=="1") process.exit(1)
+      fs.accessSync(spool,fs.constants.R_OK|fs.constants.W_OK)
+      Promise.all(["http://127.0.0.1:3000/login","http://api:8000/health","http://workspace-private:8000/health"].map(async url=>{
+        const r=await fetch(url,{redirect:"error",signal:AbortSignal.timeout(4000)})
+        if(r.status!==200)throw Error(url)
+      })).catch(()=>process.exit(1))' 2>/dev/null; then ready=yes; break; fi
+    sleep 2
+  done
+  [[ $ready == yes ]] || fail "Workspace health checks failed. Version not advanced."
+fi
 # The version the app shows, and compares with GitHub (fork).
-bash deploy/write-version.sh "$BRANCH" || true
+bash deploy/write-version.sh "$BRANCH" || fail "Could not record the deployed version."
 
 say "Status"
 "${COMPOSE[@]}" ps

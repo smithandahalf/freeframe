@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Update Now follows the configured server branch. NAS Workspace updates can keep an existing Studio queue and check service health before reporting success.
+
 - Workspace guards against a flash into the following shot in WebKit. Short inline shots in Chromium wait for the decoder to display the opening after trimming.
 - The NAS updater rejects the Workspace preview branch and supports a read-only check of the production service list with Workspace disabled.
 

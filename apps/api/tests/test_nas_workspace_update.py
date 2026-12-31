@@ -27,7 +27,7 @@ def nas(tmp_path):
     for cmd, code in {
         "git": 'case "$1" in rev-parse) echo test;; esac',
         "flock": "exit 0", "chown": "exit 0", "stat": "echo 1:1",
-        "sudo": "exit 99",
+        "sudo": "exit 99", "sleep": "exit 0",
         "docker": """
 case "$1" in info) exit 0;; compose) shift;; *) exit 99;; esac
 if [[ $1 == version ]]; then exit 0; fi
@@ -47,6 +47,7 @@ case "$1" in
         "$PYTHON" -c 'import sqlite3, os; db=sqlite3.connect(os.environ["FF_CAST_DB"]); db.execute("UPDATE library SET rev=rev+1"); db.commit()'
     fi
     exec "$PYTHON" "$@";;
+  exec) exit "${BAD_HEALTH:-0}";;
   build|up|ps) exit 0;;
   *) exit 98;;
 esac
@@ -92,7 +93,7 @@ def test_update_now_and_ssh_keep_existing_records(nas, tmp_path):
     before = (tmp_path / "library.sqlite").read_bytes()
     for watcher in (False, True):
         ok, calls = nas("NEXT_PUBLIC_WORKSPACE=1\n", watcher)
-        assert ok and [c.split()[0] for c in calls] == ["config", "build", "build", "run", "run", "up", "ps"]
+        assert ok and [c.split()[0] for c in calls] == ["config", "build", "build", "run", "run", "up", "exec", "ps"]
         assert all(c.endswith("docker-compose.override.yml docker-compose.workspace.yml") for c in calls)
     saved = list(tmp_path.glob("backups/workspace-*/characters.sqlite"))
     assert len(saved) == 2
@@ -186,3 +187,21 @@ def test_off_preflight_never_builds_or_updates(nas, tmp_path):
     assert not nas("", branch="codex/preview-workspace")[0]
     (tmp_path / "docker-compose.workspace.yml").unlink()
     assert not nas("", branch=option)[0]
+
+
+def test_pinned_workspace_channel(nas, tmp_path):
+    settings = "NEXT_PUBLIC_WORKSPACE=1\nUPDATE_BRANCH=production/workspace\n"
+    assert nas(settings, branch="main") == (False, [])
+    assert nas(settings, watcher=True) == (False, [])
+    assert nas(settings + "UPDATE_BRANCH=other\n", branch="production/workspace") == (False, [])
+    assert nas(settings, branch="production/workspace")[0]
+    assert nas(settings, branch="production/workspace", BAD_HEALTH="1")[0] is False
+
+
+def test_existing_spool_must_be_external(nas, tmp_path):
+    flag = "NEXT_PUBLIC_WORKSPACE=1\nFF_KEEP_STUDIO_QUEUE=1\n"
+    assert nas(flag) == (False, [])
+    shutil.copy(ROOT / "docker-compose.workspace-queue.yml", tmp_path)
+    ok, calls = nas(flag)
+    assert ok and all(c.endswith("docker-compose.workspace-queue.yml") for c in calls)
+    assert nas(flag + "FF_KEEP_STUDIO_QUEUE=0\n") == (False, [])

@@ -66,7 +66,7 @@ STARTED="$(now)"
 # How long the last good update's log was, so the page can show progress.
 EXPECT="$(sed -n 's/.*"lines":\([0-9]*\).*/\1/p' "$DIR/status.json" 2>/dev/null | head -n 1)"
 LAST_STATE="$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' "$DIR/status.json" 2>/dev/null | head -n 1)"
-[ "$LAST_STATE" = done ] || EXPECT="$(sed -n 's/.*"expect_lines":\([0-9]*\).*/\1/p' "$DIR/status.json" 2>/dev/null | head -n 1)"
+[ "$LAST_STATE" = "done" ] || EXPECT="$(sed -n 's/.*"expect_lines":\([0-9]*\).*/\1/p' "$DIR/status.json" 2>/dev/null | head -n 1)"
 case "$EXPECT" in ""|*[!0-9]*) EXPECT=0 ;; esac
 status() { printf '{"state":"%s","branch":"%s","started_at":"%s","finished_at":%s,"commit":"%s","expect_lines":%s,"lines":%s}\n' \
   "$1" "$BRANCH" "$STARTED" "$2" "$3" "$EXPECT" "${4:-0}" > "$DIR/status.json"; chmod 666 "$DIR/status.json"; }
@@ -77,8 +77,8 @@ OWNER="$(stat -c %u:%g "$REPO")"
 # Root runs git here; let it work in a folder another user owns.
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$REPO"
 
-cd "$REPO"
-if ./nas-update.sh "$BRANCH" >> "$DIR/update.log" 2>&1; then STATE=done; else STATE=failed; fi
+cd "$REPO" || exit 1
+if ./nas-update.sh "$BRANCH" >> "$DIR/update.log" 2>&1; then STATE="done"; else STATE=failed; fi
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || true)"
 
 # Give back what git wrote to the folder's owner: the files, and the code

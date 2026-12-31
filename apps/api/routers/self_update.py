@@ -1,6 +1,6 @@
 """Update FreeFrame from the app (fork).
 
-POST /admin/update   ask the server to update itself to the newest main
+POST /admin/update   ask the server to update itself to the configured update branch
 GET  /admin/update   whether it can, and how the last update went
 
 The API never touches the host: it writes a small request file into a
@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -160,7 +161,12 @@ def request_update(current_user: User = Depends(require_admin)):
     status = _read_json(os.path.join(d, "status.json")) or {}
     if status.get("state") == "running" and not _stalled(d, status):
         raise HTTPException(status_code=409, detail="An update is already running.")
-    req = {"branch": "main", "requested_at": datetime.now(timezone.utc).isoformat(),
+    branch = settings.update_branch or "main"
+    if (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*", branch)
+            or ".." in branch or "//" in branch or branch.endswith(("/", "."))
+            or branch == "codex/preview-workspace"):
+        raise HTTPException(status_code=409, detail="Check the server's update branch.")
+    req = {"branch": branch, "requested_at": datetime.now(timezone.utc).isoformat(),
            "by": current_user.email or current_user.name or str(current_user.id)}
     tmp = os.path.join(d, ".request.json.tmp")
     try:

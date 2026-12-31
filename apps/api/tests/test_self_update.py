@@ -63,3 +63,15 @@ def test_a_running_update_with_a_quiet_log_counts_as_stalled(tmp_path):
     os.utime(log, (old, old))
     body = status_body(str(tmp_path))
     assert body["status"]["state"] == "stalled" and body["progress"]["label"] == "Stopped responding"
+
+
+def test_update_request_uses_configured_channel(client, auth_headers, test_user, tmp_path, monkeypatch):
+    monkeypatch.setattr(su.settings, "update_request_dir", str(tmp_path))
+    test_user.is_superadmin = True
+    for branch in ("--help", "bad ref", "../unsafe", "codex/preview-workspace"):
+        monkeypatch.setattr(su.settings, "update_branch", branch)
+        assert client.post("/admin/update", headers=auth_headers).status_code == 409
+        assert not (tmp_path / "request.json").exists()
+    monkeypatch.setattr(su.settings, "update_branch", "production/workspace")
+    assert client.post("/admin/update", headers=auth_headers).status_code == 202
+    assert json.loads((tmp_path / "request.json").read_text())["branch"] == "production/workspace"
