@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep short VFX shots moving in the WebKit mini-player when display callbacks arrive late, while protecting the last picture as audio finishes.
+
 - Keep the selected frame in Workspace when a second decoder reset interrupts shot recovery.
 
 - Cut List can recover the paused last picture after a quick replay if the decoder closes and the stream fails to reconnect.

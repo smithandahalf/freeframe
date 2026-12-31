@@ -215,3 +215,42 @@ it('updates a seeded WebKit shot on refresh when its first frame callback is lat
   expect(drawImage).toHaveBeenCalledTimes(2)
   tail.stop()
 })
+
+it('advances a seven-frame WebKit still when both display callbacks stall and the clock leads', () => {
+  vi.useFakeTimers()
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1')
+  vi.stubGlobal('requestAnimationFrame', () => 1)
+  const { v, frame, drawImage } = setup()
+  const f = 1001 / 24000
+  v.currentTime = 2 + f / 2
+  const tail = holdShotTail(v, 2, 2 + 7 * f, f)!
+  expect(drawImage).toHaveBeenCalledOnce()
+  vi.advanceTimersByTime(200)
+  expect(drawImage).toHaveBeenCalledOnce()
+  v.currentTime = 2 + 3.7 * f
+  vi.advanceTimersByTime(12)
+  expect(drawImage).toHaveBeenCalledTimes(2)
+  frame(2 + 4 * f)
+  vi.advanceTimersByTime(100)
+  expect(drawImage).toHaveBeenCalledTimes(3)
+  tail.stop()
+})
+
+it.each(['late', 'cancel', 'settle', 'expired', 'replaced', 'seek'])('prevents late opening draws after %s', action => {
+  vi.useFakeTimers()
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('AppleWebKit/605.1.15 Safari/605.1')
+  vi.stubGlobal('requestAnimationFrame', () => 1)
+  const { v, drawImage } = setup()
+  const f = 1 / 24
+  v.currentTime = 2 + f / 2
+  const tail = holdShotTail(v, 2, 2 + 7 * f, f)!
+  if (action === 'cancel') tail.stop()
+  if (action === 'settle') tail.settle()
+  if (action === 'expired') vi.advanceTimersByTime(650)
+  if (action === 'replaced') v.dispatchEvent(new Event('emptied'))
+  if (action === 'seek') Object.defineProperty(v, 'seeking', { value: true })
+  v.currentTime = 2 + (action === 'late' ? 6 : 1.5) * f
+  vi.advanceTimersByTime(100)
+  expect(drawImage).toHaveBeenCalledOnce()
+  tail.stop()
+})

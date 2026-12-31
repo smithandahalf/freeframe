@@ -38,13 +38,20 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
   let settling = false
   let paint = 0
   let opening = 0
+  let openingTimer: ReturnType<typeof setTimeout> | undefined
+  const stopOpening = () => {
+    if (opening) cancelAnimationFrame(opening)
+    opening = 0
+    clearTimeout(openingTimer)
+    openingTimer = undefined
+  }
   const stop = () => {
     if (stopped) return
     stopped = true
     if (handle !== undefined) cancelFrame(v, handle)
     if (paint) cancelAnimationFrame(paint)
     clearTimeout(timer)
-    if (opening) cancelAnimationFrame(opening)
+    stopOpening()
     canvas.remove()
     v.removeEventListener('pause', paused)
     v.removeEventListener('emptied', stop)
@@ -114,10 +121,7 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     const pts = Math.abs(meta.mediaTime - t) < 2 * f && meta.mediaTime > 0 ? meta.mediaTime : t
     if (!v.seeking && !v.paused && t >= from && t >= out - windowSeconds && t < out &&
         pts >= from - f / 2 && pts < out - 0.001 && v.readyState >= 2) {
-      if (opening && pts >= from + f - 0.001) {
-        cancelAnimationFrame(opening)
-        opening = 0
-      }
+      if (pts >= from + f - 0.001) stopOpening()
       copy()
       if (stopped) return
       if (finalPicture || (!highRate && pts >= out - f - 0.001)) return
@@ -147,6 +151,21 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
         if (!stopped) opening = requestAnimationFrame(followOpening)
       }
       opening = requestAnimationFrame(followOpening)
+      // WebKit can defer both display callbacks while the decoded video
+      // keeps advancing under the still. Its clock can lead the picture by
+      // several frames. Copy the live picture until callbacks take over,
+      // never the clock's idea of the frame. Leave the cut itself alone.
+      const expires = performance.now() + 600
+      const interval = Math.min(12, f * 1000 / 3)
+      const rescue = () => {
+        if (stopped || settling || v.seeking || v.paused || v.parentElement !== parent ||
+            performance.now() >= expires) return
+        const t = v.currentTime
+        if (t < from || t >= out - 1.5 * f) return
+        if (t >= from + f && v.readyState >= 2) copy()
+        if (!stopped) openingTimer = setTimeout(rescue, interval)
+      }
+      openingTimer = setTimeout(rescue, interval)
     }
   }
   handle = requestFrame(v, capture)
@@ -162,6 +181,7 @@ export function holdShotTail(v: HTMLVideoElement, from: number, out: number, f: 
     },
     settle() {
       if (!held || stopped) return stop()
+      stopOpening()
       settling = true
       if (handle !== undefined) cancelFrame(v, handle)
       handle = undefined
