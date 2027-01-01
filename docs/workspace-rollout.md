@@ -186,3 +186,20 @@ In Characters, **Compare appearances** opens six samples at a time. Choose
 a timecode to inspect a sample. Browsing does not save a name. In Music,
 **Check music** filters the current reel and change selection. Reasons appear
 under Title. A listed publisher or license status still needs editorial review.
+
+## Parallel preview after the permanent switch
+
+On the NAS running the permanent root Workspace, use the web-only helper in the preview branch. Run it from the production checkout while the NAS is idle. Fetch the preview ref and extract the helper into a private temporary folder. Leave the production checkout on its update branch.
+
+```bash
+git fetch origin refs/heads/codex/preview-workspace:refs/remotes/origin/codex/preview-workspace &&
+rev=$(git rev-parse FETCH_HEAD) &&
+tmp=$(mktemp -d) &&
+git show "$rev:nas-parallel.sh" > "$tmp/preview.sh" &&
+bash "$tmp/preview.sh" check "$rev" &&
+bash "$tmp/preview.sh" start "$rev"
+```
+
+The preflight checks production health, routing and the shared Docker network. A staged web container must serve login and reject anonymous requests before replacing an earlier trial. A failed final check attempts to restore the previous trial. Only the web interface is separate. Account permissions, cookies, project edits, storage, Studio jobs and media are shared. The same users can reach this path. The build uses NAS resources. No additional Studio queue worker runs.
+
+Open the usual HTTPS address with `/workspace-preview/projects` appended. Open a cut, choose **Inspect**, check Scenes and Checks, then try Notes. The checklist is temporary. Export it before leaving. **Exit preview** returns to the corresponding production URL. To disable the trial for everyone, run `bash "$tmp/preview.sh" stop` in the same shell or stop only `freeframe-workspace-trial`. It stays stopped across reboots. Saved project edits persist. Avoid the legacy pre-cutover installer on a permanent installation.

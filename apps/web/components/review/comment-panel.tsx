@@ -1,5 +1,7 @@
 "use client";
 
+import { withBasePath } from "@/lib/base-path";
+
 import * as React from "react";
 import {
   CheckCircle2,
@@ -1388,7 +1390,7 @@ export function CommentPanel({
                     onClick={() => {
                       setExportOpen(false);
                       const v = exportVersionId ?? currentVersion?.id;
-                      window.open(`/report/${currentAsset.id}${v ? `?version=${v}` : ""}`, "_blank", "noopener");
+                      window.open(withBasePath(`/report/${currentAsset.id}${v ? `?version=${v}` : ""}`), "_blank", "noopener");
                     }}
                   >
                     Printable report (PDF)

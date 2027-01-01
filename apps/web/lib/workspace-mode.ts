@@ -14,7 +14,7 @@ export function workspaceService(path: Service) {
 
 // Never derive the private destination from client headers.
 export function workspaceBackend() {
-  return process.env.NEXT_PUBLIC_BASE_PATH === prefix
+  return process.env.NEXT_PUBLIC_BASE_PATH === prefix && process.env.FF_PARALLEL_WORKSPACE !== '1'
     ? 'http://freeframe-workspace-speakers:8000'
     : 'http://workspace-private:8000'
 }

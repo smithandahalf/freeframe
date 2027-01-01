@@ -1,5 +1,7 @@
 "use client";
 
+import { currentAppPath } from "@/lib/base-path";
+
 import { AuthBootstrap } from "@/components/auth/auth-bootstrap";
 import * as React from "react";
 import { usePathname } from "next/navigation";
@@ -68,7 +70,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       // In a project ⌘K is Search everywhere's (components/layout/search-everywhere).
-      if ((e.metaKey || e.ctrlKey) && e.key === "k" && !/^\/projects\/[^/]+/.test(window.location.pathname)) {
+      if ((e.metaKey || e.ctrlKey) && e.key === "k" && !/^\/projects\/[^/]+/.test(currentAppPath())) {
         e.preventDefault();
         setCommandOpen((prev) => !prev);
       }

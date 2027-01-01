@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Open a parallel Workspace preview over the existing project. Inspect scenes, linked cues, shots, ADR and review checks beside the player, then return to the same production page.
+
 - Review filtered VFX, music, ADR, continuity and credit lists in Turnover. Check open items, locate source rows, collect tasks across tools and export selected entries with timecodes.
 
 - Filter project search by tool or result type. Star tools in the command palette, open screenplay and cast directly, and switch to compact tabs. Edit, reorder and filter private session items with undo.

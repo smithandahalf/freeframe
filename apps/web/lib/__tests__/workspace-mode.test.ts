@@ -51,3 +51,13 @@ it('requires protected playback when building Workspace at the official address'
   expect(() => config('0', '0')).not.toThrow()
   expect(() => config('0', '0', '/workspace-preview')).not.toThrow()
 })
+
+it('uses the production private service only for an explicitly parallel preview', async () => {
+  const { workspaceBackend } = await import('../workspace-mode')
+  vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/workspace-preview')
+  vi.stubEnv('FF_PARALLEL_WORKSPACE', '0')
+  expect(workspaceBackend()).toBe('http://freeframe-workspace-speakers:8000')
+  vi.stubEnv('FF_PARALLEL_WORKSPACE', '1')
+  expect(workspaceBackend()).toBe('http://workspace-private:8000')
+  expect(workspaceService('/workspace-playback')).toBe('/workspace-preview/api/workspace-playback')
+})

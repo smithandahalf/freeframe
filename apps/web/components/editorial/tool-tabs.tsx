@@ -7,6 +7,7 @@
  * can show one.
  */
 import * as React from 'react'
+import { CutInspector } from './cut-inspector'
 import { CutActivity } from './cut-activity'
 import { WorkspacePerformance } from './workspace-performance'
 import { startSwitch } from '@/lib/workspace-performance'
@@ -459,9 +460,12 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
         </div>
       </dialog>
       <div className="flex items-center gap-1 pr-2 text-xs text-text-tertiary">
-        {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&<WorkspacePerformance tool={here}/>}
+        {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'&&<>
+          <CutInspector project={projectId} asset={assetId} version={version} review={!!review} cutId={cut}/>
+          <WorkspacePerformance tool={here}/>
+        </>}
         {!review && <>
-          <PoweredByBadge className="mr-2 hidden xl:flex" />
+          <PoweredByBadge className={process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview'?'mr-2 hidden 2xl:flex':'mr-2 hidden xl:flex'} />
           <Link href={`/projects/${projectId}`} className="rounded p-2 hover:bg-bg-hover" aria-label="Open project" title="Open project"><FolderOpen size={15} /></Link>
           <button type="button" className="rounded p-2 hover:bg-bg-hover" aria-label="Search project" title="Search project" onClick={() => window.dispatchEvent(new Event('ff:search-everywhere'))}><Search size={15} /></button>
         </>}
@@ -536,6 +540,14 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
       })}
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1 pl-2 text-xs text-text-tertiary">
+        {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && <button type="button" className="whitespace-nowrap rounded px-2 py-1 text-amber-300 hover:bg-bg-hover" title="Shared project · saved edits are live. Return to production." onClick={()=>{
+          const { pathname, search, hash }=window.location
+          const root=new URL(window.location.href)
+          root.pathname=pathname.slice('/workspace-preview'.length)||'/'
+          root.search=search
+          root.hash=hash
+          window.location.assign(root.href)
+        }}>Exit preview</button>}
         {!review&&<>
           <button type="button" className="rounded-md px-2 py-1 hover:bg-bg-hover" onClick={()=>{choose(true);chooser.current?.showModal()}}>Workspace</button>
           <dialog ref={chooser} aria-label="Workspace" onClose={()=>choose(false)} onKeyDown={e=>e.stopPropagation()}
@@ -590,7 +602,6 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
                 } catch { setKeep(false) }
               }}>Keep playing</button>
           )}
-        {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && <span className="hidden px-2 xl:block" title="Workspace preview · edits are saved to the real project">Preview</span>}
       </div>
     </nav>
   )
