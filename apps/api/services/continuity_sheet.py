@@ -198,6 +198,9 @@ def clean_rows(incoming: list, current: list[dict], duration: float | None = Non
         row["characters"] = [str(c).strip()[:80] for c in chars if str(c).strip()][:40] if isinstance(chars, list) else []
         old = have.get(rid)
         if old:
+            # Remember explicit boundary corrections across subsequent sheet saves.
+            if old.get("by", {}).get("start") == "you" or abs(old["start"] - a) > 0.001:
+                row["by"]["start"] = "you"
             for f in FIELDS:
                 if not row[f] and old.get(f) and old.get("by", {}).get(f) == "claude" and by.get(f) != "you":
                     row[f] = old[f]

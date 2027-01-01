@@ -1,20 +1,93 @@
 import { useMemo, useState } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
-import { GripVertical, RotateCcw } from 'lucide-react'
+import { GripVertical, RotateCcw, Trash2 } from 'lucide-react'
 import type { SheetRow } from '@/components/editorial/continuity-sheet'
 import { api } from '@/lib/api'
 import { transcriptKey, type Transcript, type TranscriptSegment } from '@/lib/transcripts'
 import type { MapState } from '@/lib/script-map'
 
 type Block = { id: string; text: string }
-type Placement = { start: number | null; after: boolean }
+type Placement = { start?: number | null; after?: boolean; hidden?: boolean }
 type Source = {
-  scenes: {key: string; script: string; n: number; heading: string; blocks: Block[]}[]
+  scenes: {key: string; script: string; n: number; heading: string; dialogue_start?:number; blocks: Block[]}[]
   placements: Record<string, Placement>
   missing: number
 }
 type Entry = Block & { scene: string; moved: boolean; companions: string[] }
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toUpperCase()
+
+export function useReaderScript(enabled:boolean, asset:string, version:string, mapped:boolean) {
+  const path=transcriptKey(asset,version)+'/script-actions'
+  return useSWR<Source>(enabled ? path+(mapped?'?mapped=true':'') : null, (key:string)=>api.get<Source>(key))
+}
+
+// This is a reading projection only. Never write automatic boundaries to Continuity.
+export function readerScenes(rows:SheetRow[], source?:Source) {
+  if(!source?.scenes?.length)return rows
+  const scripts=new Map(source.scenes.map(s=>[s.key,s]))
+  const groups=new Map<string,SheetRow[]>()
+  const result:SheetRow[]=[]
+  const linked=rows.some(row=>row.script_key&&scripts.has(row.script_key))
+  if(!linked)return rows
+  for(const row of rows){
+    if(!row.script_key||!scripts.has(row.script_key)){
+      if(row.script_key||Object.values(row.by??{}).includes('you'))result.push(row)
+      continue
+    }
+    const group=groups.get(row.script_key)??[]
+    group.push(row)
+    groups.set(row.script_key,group)
+  }
+  // A silent scene can still use a picture boundary, but a stray insert
+  // outside its neighbouring dialogue anchors should not introduce it.
+  const bounds=new Map<string,{lo?:number;hi?:number}>()
+  const last=new Map<string,number>()
+  for(const scene of source.scenes){
+    if(!groups.has(scene.key))continue
+    bounds.set(scene.key,{lo:last.get(scene.script)})
+    if(scene.dialogue_start!=null)last.set(scene.script,scene.dialogue_start)
+  }
+  last.clear()
+  for(const scene of [...source.scenes].reverse()){
+    const boundary=bounds.get(scene.key)
+    if(!boundary)continue
+    boundary.hi=last.get(scene.script)
+    if(scene.dialogue_start!=null)last.set(scene.script,scene.dialogue_start)
+  }
+  const projected=new Set<string>()
+  const placed=new Set(Object.keys(source.placements??{}).map(k=>k.slice(0,k.lastIndexOf('/'))))
+  for(const [key,group] of groups){
+    const script=scripts.get(key)!
+    const start=script.dialogue_start
+    const manual=group.filter(r=>Object.entries(r.by??{}).some(([field,by])=>
+      by==='you'&&['start','location','dn','number','int_ext'].includes(field)))
+    const saved=group.filter(r=>placed.has(r.id))
+    if(manual.length||saved.length>1){
+      result.push(...new Set([...manual,...saved]))
+      continue
+    }
+    const {lo,hi}=bounds.get(key)??{}
+    const possible=start==null&&!saved.length&&((lo??-1)<(hi??Infinity))
+      ?group.filter(r=>r.start>(lo??-1)&&r.start<(hi??Infinity)):group
+    if(!possible.length)continue
+    const longest=possible.reduce((a,b)=>a.end-a.start>=b.end-b.start?a:b)
+    const containing=start==null?undefined:group.find(r=>r.start<=start&&start<r.end)
+    const row=saved[0]??containing??longest
+    const heading=script.heading?.trim()
+    // Keep a short lead-in when the matching dialogue is in the right shot.
+    const time=start==null?row.start:containing&&start-containing.start<=5?containing.start:start
+    if(time!==row.start||group.length>1)projected.add(row.id)
+    result.push({...row,...(heading?{location:heading,int_ext:'',dn:''}:{}),start:time})
+  }
+  result.sort((a,b)=>a.start-b.start)
+  const end=Math.max(...rows.map(r=>r.end))
+  return result.map((row,i)=>{
+    const next=result[i+1]?.start
+    if(projected.has(row.id))
+      return {...row,end:next??Math.max(end,row.start)}
+    return next!=null&&row.end>next?{...row,end:next}:row
+  })
+}
 
 export function indexActions(source: Source, scenes: SheetRow[], segments: TranscriptSegment[], map?: MapState) {
   const slots = new Map<string, Entry[]>()
@@ -35,8 +108,9 @@ export function indexActions(source: Source, scenes: SheetRow[], segments: Trans
     for (const block of script?.blocks ?? []) {
       const position = source.placements[row.id + '/' + block.id]
       const line = position?.start == null ? undefined : times.get(position.start)
-      const slot = line == null ? 'scene-' + row.id : (position.after ? 'after-' : 'before-') + line
-      const previous = grouped.get(slot)
+      const slot = position?.hidden ? 'hidden' : line == null ? 'scene-' + row.id : (position.after ? 'after-' : 'before-') + line
+      const groupKey=position?.hidden?'removed-'+position.start+'-'+position.after:slot
+      const previous = grouped.get(groupKey)
       if (previous) {
         previous.companions.push(block.id)
         previous.text += ' ' + block.text
@@ -44,7 +118,7 @@ export function indexActions(source: Source, scenes: SheetRow[], segments: Trans
         continue
       }
       const entry = {...block, scene: row.id, moved: !!position, companions: []}
-      grouped.set(slot, entry)
+      grouped.set(groupKey, entry)
       const entries = slots.get(slot) ?? []
       entries.push(entry)
       slots.set(slot, entries)
@@ -54,11 +128,11 @@ export function indexActions(source: Source, scenes: SheetRow[], segments: Trans
 }
 
 export function useScriptActions(enabled: boolean, asset: string, version: string, revision: string,
-  scenes: SheetRow[], segments: TranscriptSegment[], map?: MapState) {
+  scenes: SheetRow[], segments: TranscriptSegment[], source:ReturnType<typeof useReaderScript>, map?: MapState) {
   const transcript = transcriptKey(asset, version)
   const path = transcript + '/script-actions'
   const { mutate } = useSWRConfig()
-  const { data, error, mutate: refresh } = useSWR<Source>(enabled ? (map ? path + '?mapped=true' : path) : null, (key: string) => api.get<Source>(key))
+  const { data, error, mutate: refresh } = source
   const slots = useMemo(() => enabled && data?.scenes ? indexActions(data, scenes, segments, map) : null,
     [enabled, data, scenes, segments, map])
   const [drag, setDrag] = useState<{entry: Entry; revision: string} | null>(null)
@@ -66,7 +140,7 @@ export function useScriptActions(enabled: boolean, asset: string, version: strin
   const [selected, setSelected] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
-  async function save(entry: Entry, line: number | null, after: boolean, expected = revision) {
+  async function save(entry: Entry, line: number | null, after: boolean, expected = revision, hidden?:boolean) {
     if (!data || saving) return
     setSelected(null)
     setSaving(true)
@@ -74,13 +148,13 @@ export function useScriptActions(enabled: boolean, asset: string, version: strin
     try {
       if (expected !== revision) throw Error()
       const result = await api.patch<Pick<Source,'placements'> & {updated_at:string}>(path, {
-        scene: entry.scene, block: entry.id, line, after, revision,
+        scene: entry.scene, block: entry.id, line, after, revision, ...(hidden==null?{}:{hidden}),
         ...(entry.companions.length ? {companions:entry.companions} : {}),
       })
       await refresh({...data, placements: result.placements}, false)
       await mutate(transcript, (old?: Transcript) => old?.updated_at === revision
         ? {...old, updated_at: result.updated_at} : old, false)
-      setNotice(line == null ? 'Action returned to its heading.' : 'Action moved in this cut only.')
+      setNotice(hidden===true?'Removed from this screenplay only.':hidden===false?'Action restored.':line == null ? 'Action returned to its heading.' : 'Action moved in this cut only.')
     } catch {
       setNotice('Could not save action. Refresh the transcript and check edit access.')
     } finally { setSaving(false) }
@@ -108,6 +182,10 @@ export function useScriptActions(enabled: boolean, asset: string, version: strin
         </button>
         {entry.moved && <button type="button" title="Return action to scene heading" disabled={saving}
           aria-label="Return action to scene heading" onClick={() => void save(entry, null, false)}><RotateCcw size={14}/></button>}
+        <button type="button" disabled={saving} aria-label="Remove action from this screenplay"
+          title="Remove from this screenplay only" onClick={()=>void save(entry,null,false,revision,true)}>
+          <Trash2 size={15}/>
+        </button>
       </div>
       {choosing && <LinePicker segments={segments} scene={scenes.find(s=>s.id===entry.scene)}
         cancel={()=>setSelected(null)} place={(i,after)=>void save(entry,i,after)} />}
@@ -117,7 +195,16 @@ export function useScriptActions(enabled: boolean, asset: string, version: strin
   const status = !enabled ? '' : error ? 'Script action unavailable.' : !data ? 'Reading script…'
     : saving ? 'Saving placement…' : notice || (data.missing ? 'Some linked scripts are unavailable.'
     : !slots?.size ? 'No linked action for these scenes.' : '')
-  const arrange = slots?.size && revision ? (
+  const hidden=slots?.get('hidden')??[]
+  const arrange = slots?.size && revision ? (<>
+    {!!hidden.length&&<details className="max-h-40 overflow-auto text-xs">
+      <summary className="cursor-pointer">Removed action ({hidden.length})</summary>
+      {hidden.map(entry=><div key={entry.scene+'/'+entry.id} className="flex gap-2 p-2">
+        <span>{entry.text}</span>
+        <button type="button" className="text-accent" disabled={saving}
+          onClick={()=>void save(entry,null,false,revision,false)}>Restore</button>
+      </div>)}
+    </details>}
     <button type="button" disabled={saving} aria-pressed={editing}
       className="rounded border border-border px-2 py-1 text-xs hover:bg-accent/10"
       onClick={()=>{
@@ -126,7 +213,7 @@ export function useScriptActions(enabled: boolean, asset: string, version: strin
         setDrag(null)
         setNotice('')
       }}>{editing?'Done arranging':'Arrange action'}</button>
-  ) : null
+  </>) : null
   return {render, status, arrange, drag, drop(i: number, after: boolean) {
     if (drag) void save(drag.entry, i, after, drag.revision)
     setDrag(null)

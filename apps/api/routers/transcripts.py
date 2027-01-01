@@ -471,7 +471,8 @@ def speakers_batch(
 def script_actions(asset_id: uuid.UUID, version_id: uuid.UUID, db: Session = Depends(get_db),
                    current_user: User = Depends(get_current_user), mapped: bool = False):
     from ..services.project_scripts import load_script
-    from ..services.script_actions import action_scenes
+    from ..services.script_actions import action_scenes, dialogue_starts
+    dialogue = {}
 
     asset, version = _asset_and_version(db, asset_id, version_id)
     require_asset_access(db, asset, current_user)
@@ -515,7 +516,11 @@ def script_actions(asset_id: uuid.UUID, version_id: uuid.UUID, db: Session = Dep
         if index in legacy_names and legacy_names[index] != {name}:
             missing += 1
             continue
-        scenes.extend(action_scenes(source, name, index, str(sid), elements))
+        scenes.extend(action_scenes(source, name, index, str(sid), elements, dialogue=dialogue))
+    starts = dialogue_starts(dialogue, transcript.segments or [])
+    for scene in scenes:
+        if scene["key"] in starts:
+            scene["dialogue_start"] = starts[scene["key"]]
     return {"scenes": scenes, "missing": missing,
             "placements": (transcript.memory or {}).get("script_positions", {})}
 
@@ -525,6 +530,7 @@ BlockId = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 class ActionPosition(BaseModel):
     block: BlockId
+    hidden: bool | None = None
     companions: list[BlockId] = Field(default_factory=list, max_length=4999)
     scene: str = Field(min_length=1, max_length=200)
     line: int | None = Field(default=None, ge=0)
@@ -545,7 +551,20 @@ def move_script_action(asset_id: uuid.UUID, version_id: uuid.UUID, body: ActionP
     memory = dict(transcript.memory or {})
     positions = dict(memory.get("script_positions") or {})
     keys = {body.scene + "/" + block for block in [body.block, *body.companions]}
-    if body.line is None:
+    if body.hidden is not None:
+        if body.line is not None or (body.hidden and len(positions.keys() | keys) > 5000):
+            raise HTTPException(422, "Invalid action removal.")
+        for key in keys:
+            prior = dict(positions.get(key) or {})
+            if body.hidden:
+                positions[key] = {**prior, "hidden": True}
+            else:
+                prior.pop("hidden", None)
+                if prior:
+                    positions[key] = prior
+                else:
+                    positions.pop(key, None)
+    elif body.line is None:
         for key in keys:
             positions.pop(key, None)
     else:

@@ -63,3 +63,9 @@ The row play button auditions the edited cue. Temp and Master play the full file
 Open **Workspace** on a cut for keyboard shortcuts, project tools and **Compact tool tabs**. In project search (⌘K or Ctrl+K), choose a category to narrow results. Type **>** for tools only. Try **>faces**, **>gang**, or **>sfx**. Star a tool to move it up for this session. The transcript, character and screenplay shortcuts carry the version in the current address.
 
 The **Session list** can filter by source, text and completion status. Use **Top** to prioritize an item, **Edit** to revise a note or direction, or **Clear done** to remove completed entries. Undo restores the last change. Export includes the entire list, including filtered items. Reloading or signing out clears this private list.
+
+### Placing action in Transcript → Screenplay
+
+**Follow script** keeps the spoken lines in cut order. For linked scenes it uses distinctive dialogue to place headings and opening action, grouping repeated appearances of a scene. A short lead-in can stay with its dialogue. When dialogue is inconclusive, the reader uses the longest matching section consistent with nearby script anchors. **Continuity breaks** shows the underlying picture-based rows, including repeats. Neither view rewrites your sheet.
+
+Choose **Arrange action** to drag an action block or click it and choose a line. Search beyond the current scene if necessary. Use the trash button to remove the block from this cut’s screenplay. **Removed action** lets you restore it, including any saved placement. **Done arranging** hides the controls. The linked script, spoken lines and Continuity descriptions stay intact. Editing or moving a scene heading with the existing scene editor still updates the shared Continuity break.

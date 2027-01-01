@@ -165,3 +165,25 @@ it('reads one plain action block up front and moves it together only in arrangem
   fireEvent.click(screen.getByText('Done arranging'))
   expect(screen.getByText(text).tagName).toBe('P')
 })
+
+it('removes a grouped action only from this cut and lets the editor restore it',async()=>{
+  const {container}=open(false,true)
+  const block='a'.repeat(64)
+  const companion='c'.repeat(64)
+  const text='The train arrives. Steam rises.'
+  fireEvent.click(screen.getByText('Arrange action'))
+  vi.mocked(api.patch).mockResolvedValueOnce({placements:{
+    ['a/'+block]:{hidden:true},['a/'+companion]:{hidden:true}
+  },updated_at:'2'})
+  fireEvent.click(screen.getAllByRole('button',{name:'Remove action from this screenplay'})[0])
+  expect(await screen.findByText('Removed action (1)')).toBeInTheDocument()
+  expect(container.querySelector('article')).not.toHaveTextContent(text)
+  expect(container.querySelector('article')).toHaveTextContent('Stand back!')
+  expect(api.patch).toHaveBeenLastCalledWith('/assets/film/versions/cut/transcript/script-actions',
+    {block,companions:[companion],scene:'a',line:null,after:false,hidden:true,revision:'1'})
+  vi.mocked(api.patch).mockResolvedValueOnce({placements:{},updated_at:'3'})
+  fireEvent.click(screen.getByText('Removed action (1)'))
+  fireEvent.click(screen.getByText('Restore'))
+  expect(await screen.findByText('Action restored.')).toBeInTheDocument()
+  expect(container.querySelector('article')).toHaveTextContent(text)
+})

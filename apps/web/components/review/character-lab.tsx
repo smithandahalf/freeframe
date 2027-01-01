@@ -6,7 +6,6 @@ import { SavedCutCheck } from './saved-cut-check'
 import { workspaceEnabled } from '@/lib/workspace-mode'
 import type { Assignment } from '@/lib/workspace-speakers'
 import { useSceneIdentity } from '@/hooks/use-scene-identity'
-import { SceneEvidence } from '@/components/editorial/scene-evidence'
 import { SampleTranscript } from './sample-media'
 import * as React from 'react'
 import { flushSync } from 'react-dom'
@@ -37,7 +36,8 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { menuContentClass, menuItemClass } from '@/components/shared/item-menu'
 import { ChevronDown, GripVertical, Pencil } from 'lucide-react'
 import { ScreenplayEdit, correctScene, type Correction } from './screenplay-edit'
-import { useScriptActions } from './script-actions'
+import { SceneEvidence } from '@/components/editorial/scene-evidence'
+import { useScriptActions, useReaderScript, readerScenes } from './script-actions'
 import { LiveWords, ReadingTimer } from './live-screenplay'
 import { StudioReview } from './studio-review'
 import useSWR from 'swr'
@@ -179,7 +179,9 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     [row.id, row.by?.number === 'you' ? null : identify(row)])), [sourceRows, identify])
   const scriptScenes=React.useMemo(()=>new Map((sheet?.version_id===version ? sheet.script_scenes??[] : [])
     .map(scene=>[scene.key,scene])),[sheet,version])
-  const scenes = React.useMemo(() => sourceRows.flatMap(row => {
+  const [sheetBreaks,setSheetBreaks]=React.useState(false)
+  const reader=useReaderScript(mode==='Screenplay'&&!archiveOnly&&!!sourceRows.length,asset,version,!hasSheet&&!!map)
+  const headings = React.useMemo(() => sourceRows.flatMap(row => {
     if(mode==='Screenplay'){
       const linked=row.script_key?scriptScenes.get(row.script_key):undefined
       if(linked?.status==='omitted'||linked?.status==='not_in_cut')return []
@@ -190,12 +192,15 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       if(heading && ![row.by?.location,row.by?.int_ext,row.by?.dn].includes('you')){
         return {...row,number:row.by?.number==='you'?row.number:linked.number||row.number,location:heading,int_ext:'',dn:''}
       }
+      if(row.script_key||!hasSheet)return row
     }
     const hint = evidenceByScene.get(row.id)
     if (!hint?.number || hint.number === row.number) return row
     const label = 'AAF ' + hint.number + (hint.confidence === 'strong' ? '' : '?')
     return { ...row, number: [row.number, label].filter(Boolean).join(' · ') }
-  }), [sourceRows, evidenceByScene, mode, scriptScenes])
+  }), [sourceRows, evidenceByScene, mode, scriptScenes,hasSheet])
+  const scenes=React.useMemo(()=>mode==='Screenplay'&&hasSheet&&!sheetBreaks
+    ?readerScenes(headings,reader.data):headings,[mode,hasSheet,sheetBreaks,headings,reader.data])
   const context=React.useMemo(()=>{
     const headings=new Map((sheet?.script_scenes??[]).map(s=>[s.key,s.heading] as const))
     return scenes.map(r=>({start:r.start,end:r.end,scene:[r.number,
@@ -369,7 +374,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     return [...text,...scenes.map((scene,index)=>({start:scene.start,i:-1-index,scene}))].sort((a,b)=>a.start-b.start || (a.scene && b.scene ? 0 : a.i-b.i))
   },[segments,scenes,mode])
   const scriptActions=useScriptActions(mode==='Screenplay'&&actions&&!inline?.visible&&!archiveOnly&&!!scenes.length,
-    asset,version,revision,scenes,segments,hasSheet?undefined:map)
+    asset,version,revision,scenes,segments,reader,hasSheet?undefined:map)
   const lineFilter = inline?.visible
   const readingRows = React.useMemo(() => lineFilter
     ? lines.filter(row => !row.scene && lineFilter.has(row.i))
@@ -1047,6 +1052,11 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       candidates={candidates} projectNames={projectNames} references={activeLinks} scriptNames={scriptNames} link={link} />}{undoBar}</>:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Script action</label>
+        {hasSheet&&!!reader.data?.scenes?.length&&<select aria-label="Scene placement" className="rounded border border-border bg-bg-primary p-1 text-xs"
+          value={sheetBreaks?'sheet':'script'} onChange={e=>setSheetBreaks(e.target.value==='sheet')}>
+          <option value="script">Follow script</option>
+          <option value="sheet">Continuity breaks</option>
+        </select>}
         {scriptActions.arrange}
         {scriptActions.status&&<span role="status" className="text-xs text-text-secondary">{scriptActions.status}</span>}
         <label title="Word positions are estimated from each line’s start and end times."><input type="checkbox" checked={words} onChange={e=>setWords(e.target.checked)}/> Words (estimated)</label>
@@ -1104,7 +1114,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
               onClick={()=>seek(start,true)} className={'text-left font-bold uppercase hover:underline '+(hasSheet?'cursor-grab active:cursor-grabbing':'')}>
               {hasSheet&&<GripVertical aria-hidden className="mr-1 inline opacity-60" size={15}/>}
               {[r.number,r.int_ext,r.location,r.dn].filter(Boolean).join('  ')||'Scene'}</button>
-            <SceneEvidence match={evidenceByScene.get(r.id)} />
+            {!r.script_key&&<SceneEvidence match={evidenceByScene.get(r.id)} />}
             {scriptActions.render('scene-'+r.id,r===currentScene)}
           </section>:<React.Fragment key={i}>
             {scriptActions.render('before-'+i)}

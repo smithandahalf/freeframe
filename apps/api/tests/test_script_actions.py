@@ -45,6 +45,12 @@ def test_placement_preserves_memory_and_rejects_stale_writes(find, role, access)
     moved = routes.move_script_action(None, None, body, db, None)["placements"]
     assert moved == {"scene/" + key*64: {"start": 1, "after": True} for key in ["a", "b"]}
     body.line = None
+    body.hidden = True
+    hidden = routes.move_script_action(None, None, body, db, None)["placements"]
+    assert hidden == {k: {**v, "hidden": True} for k, v in moved.items()}
+    body.hidden = False
+    assert routes.move_script_action(None, None, body, db, None)["placements"] == moved
+    body.hidden = None
     assert not routes.move_script_action(None, None, body, db, None)["placements"]
     assert t.memory["excluded"] == ["Music"]
     assert t.segments == [{"start": 1}]
@@ -166,3 +172,40 @@ def test_pdf_reader_removes_print_artifacts_without_changing_scene_or_placement_
 def test_pdf_reader_skips_production_markers(marker):
     scene = next(action_scenes(["INT. SET - DAY\n" + marker + "\n\nA door opens."], "Script", 0, "s"))
     assert [b["text"] for b in scene["blocks"]] == ["A door opens."]
+
+
+def test_dialogue_matches_ignore_shared_phrases_and_isolated_insert():
+    from apps.api.services.script_actions import dialogue_starts
+    common = "Are you sure you really want to leave now"
+    first = "Please leave the blue notebook on the kitchen table"
+    second = "Take the last train"
+    third = "We will meet tomorrow"
+    dialogue = {"A": [common, first], "B": [common, second, third]}
+    lines = [{"start": i, "text": text} for i, text in enumerate([common, second, first, second, third])]
+    assert dialogue_starts(dialogue, lines) == {"A": 2, "B": 3}
+    assert dialogue_starts(dialogue, lines[:2]) == {}
+    assert dialogue_starts(dialogue, lines + [{"start": 8, "text": first}]) == {"B": 3}
+
+
+def test_manual_break_survives_later_sheet_saves():
+    from apps.api.services.continuity_sheet import blank_row, clean_rows
+    original = blank_row(1, 12)
+    [moved] = clean_rows([{**original, "start": 4}], [original])
+    assert moved["by"]["start"] == "you"
+    [again] = clean_rows([{**moved, "notes": "Hello"}], [moved])
+    assert again["by"]["start"] == "you"
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_action_sources_can_anchor_to_spoken_dialogue_without_exposing_it(typed):
+    from apps.api.services.script_actions import dialogue_starts
+    words = "We'll take the midnight train across the border."
+    elements = [{"type": "scene", "text": "INT. STATION - NIGHT"},
+                {"type": "action", "text": "Snow falls."},
+                {"type": "character", "text": "SAM"}, {"type": "dialogue", "text": words}]
+    pages = [] if typed else ["INT. STATION - NIGHT\nSnow falls.\n\nSAM\n" + words]
+    dialogue = {}
+    [scene] = action_scenes(pages, "Draft", 0, "doc", elements if typed else None, dialogue=dialogue)
+    assert dialogue_starts(dialogue, [{"start": 8.25, "text": words.replace("'", "’")}]) == {scene["key"]: 8.25}
+    assert [block["text"] for block in scene["blocks"]] == ["Snow falls."]
+    assert words not in str(scene)
