@@ -61,3 +61,16 @@ it('reveals a distant row again when the virtual placeholder is replaced',async(
   fireEvent.keyDown(search,{key:'Enter'})
   await waitFor(()=>expect(scroll).toHaveBeenCalledTimes(2))
 })
+
+it('does not rescan unchanged data during playback and refreshes after edits',()=>{
+  const fields=vi.fn(source.fields)
+  const list={current:null}
+  const {rerender}=render(<RowFinder source={{...source,fields,data:rows}} list={list}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Find in list'}))
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'door'}})
+  fields.mockClear()
+  rerender(<RowFinder source={{...source,fields,data:rows}} list={list}/>)
+  expect(fields).not.toHaveBeenCalled()
+  rerender(<RowFinder source={{...source,fields,data:[...rows]}} list={list}/>)
+  expect(fields).toHaveBeenCalled()
+})

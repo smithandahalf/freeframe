@@ -1,5 +1,7 @@
 'use client'
 
+import { SessionList } from '@/components/editorial/session-list'
+
 import { matchWords } from '@/lib/tool-search'
 import * as React from 'react'
 import Link from 'next/link'
@@ -163,6 +165,8 @@ export function MusicBrowser({project,asset,shared=false}:{project?:string;asset
           filter==='Recently Added'?'Newest available uploads first.':
           'Private library. Project labels come from shared files and confirmed assignments. Check Review matches for possible AAF matches.'}</p>
         <div className="flex min-h-9 flex-wrap items-center gap-2">
+          <SessionList project={project} label={picked.length?'Spot selection':'Session list'}
+            items={available.filter(r=>picked.includes(r.id)).map(r=>({title:r.title||r.source_name,source:'Music',detail:[r.composer,r.source_name].filter(Boolean).join(' · ')}))}/>
           <strong>{picked.length?picked.length+' selected':rows.length+' tracks'}</strong>
           {!shared&&<>
             {!project&&<select className={field} aria-label="Assign to project" value={target} onChange={e=>setTarget(e.target.value)}>

@@ -2,11 +2,16 @@
 
 import { matchWords } from '@/lib/tool-search'
 
-import { useRef, useState, type RefObject } from 'react'
+import { useMemo, useRef, useState, type RefObject } from 'react'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 import { revealIn } from '@/lib/scroll-follow'
 
 export type Finder = {
+  /** References to immutable row data and any other inputs to fields(). */
+  data?: unknown
+  rate?: number
+  names?: unknown
+  metadata?: unknown
   count: number
   fields: (i: number) => unknown[]
   target: (i: number) => string
@@ -33,10 +38,15 @@ export function RowFinder({source,list}:{source:Finder;list:RefObject<HTMLElemen
   const [query,setQuery] = useState('')
   const [index,setIndex] = useState(-1)
   const pending = useRef(0)
+  const data = source.data ?? source
+  // Inline field readers change on every playhead tick. Only their inputs
+  // affect matches. Use the latest target/load functions when navigating.
+  const results = useMemo(()=>open?findRows(source,query):[],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [open,query,data,source.count,source.rate,source.names,source.metadata])
   if (!open) return <button type="button" aria-label="Find in list" title="Find in list without moving the player"
     className="pointer-events-auto flex h-6 items-center gap-1 rounded-full border border-border bg-bg-secondary px-2 text-xs text-text-secondary hover:text-text-primary"
     onClick={()=>setOpen(true)}><Search size={12}/> Find</button>
-  const results = findRows(source,query)
   const pos = index < results.length ? index : -1
   function step(direction:number) {
     if (!results.length) return
@@ -52,7 +62,7 @@ export function RowFinder({source,list}:{source:Finder;list:RefObject<HTMLElemen
       if (row && (!row.hasAttribute('aria-hidden') || attempt===0)) {
         revealIn(list.current,row,{block:'center'})
         if (!row.hasAttribute('aria-hidden')) {
-          row.animate?.([{outline:'2px solid var(--accent)',outlineOffset:'-2px'},{outline:'2px solid transparent',outlineOffset:'-2px'}],1800)
+          if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) row.animate?.([{outline:'2px solid var(--accent)',outlineOffset:'-2px'},{outline:'2px solid transparent',outlineOffset:'-2px'}],1800)
           return
         }
       }

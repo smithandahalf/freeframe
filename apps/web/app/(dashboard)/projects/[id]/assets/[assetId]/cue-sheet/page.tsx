@@ -208,9 +208,10 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   // A cue heard on its own from its row (fork): which, and its clock.
   const [activeListen, setListen] = React.useState<{ id: string; clock: AudioClock; full?: false } | { id: string; clock: SongPreview; full: true } | null>(null)
   const full = activeListen?.full ? activeListen : null
-  const currentFile = full ? cues.find(c => c.id === full.id)?.files?.[full.clock.slot] : undefined
-  const listen = full && (full.clock.asset !== assetId || currentFile?.name !== full.clock.file ||
-    currentFile?.at !== full.clock.revision) ? null : activeListen
+  const audition = activeListen && cues.find(c => c.id === activeListen.id)
+  const currentFile = full ? audition?.files?.[full.clock.slot] : undefined
+  const listen = !audition || (full && (full.clock.asset !== assetId || currentFile?.name !== full.clock.file ||
+    currentFile?.at !== full.clock.revision)) ? null : activeListen
   React.useEffect(() => () => listen?.clock.pause(), [listen])
   const [hear, setHear] = useHear()
   const listenTo = (c: { id: string; record_in: number; record_out: number }) => {
@@ -281,17 +282,15 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     setListen({id:c.id,clock,full:true})
     void clock.toggle(offset,resume)
   }
-  function compareSong(c:Cue,clock:SongPreview) {
-    const slot = clock.slot==='temp'?'master':'temp'
-    const file = c.files?.[slot]
-    return file && !file.link ? ()=>startSong(c,slot,file,true) : undefined
-  }
+  const otherSlot = full?.clock.slot === 'temp' ? 'master' : 'temp'
+  const otherFile = audition?.files?.[otherSlot]
   const keepPlayhead = () => {
     window.clearTimeout(playTimer.current)
     playTimer.current = 0
   }
   const selectedIndex = cues.findIndex(r => r.id === picked)
   const quickIndex = selectedIndex >= 0 ? selectedIndex : liveIndex ?? -1
+  const waveCue = cues[quickIndex]
   const pickCue = (index: number) => {
     const row = cues[index]
     if (!row || !imp) return
@@ -344,7 +343,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
   React.useEffect(() => {
     const video = monitor.current?.video()
     if (!listen || !video) return
-    const stop = () => listen.clock.pause()
+    const stop = () => { listen.clock.pause(); setListen(null) }
     video.addEventListener('play', stop)
     return () => video.removeEventListener('play', stop)
   }, [listen, mediaVersion])
@@ -355,7 +354,7 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
     if (!picked) return
     function onDown(e: MouseEvent) {
       const t = e.target as HTMLElement
-      if (t.closest('[data-workspace-tabs], .ff-monitor, [data-cue-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      if (t.closest('[data-workspace-tabs], .ff-monitor, [data-audition-strip], [data-cue-row], [role="dialog"], [role="menu"], [role="listbox"]')) return
       setPicked(null)
     }
     document.addEventListener('mousedown', onDown)
@@ -543,8 +542,8 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
               <Expand size={14} /> <span>Quick Look</span>
             </button>
           }
-          waveform={cutId ? undefined : (from, length) => picked && selectedIndex >= 0
-            ? <CueWaveform key={picked} assetId={assetId} cueId={picked} secOf={waveTime} view={{from, length}} />
+          waveform={cutId || listen ? undefined : (from, length) => waveCue && (selectedIndex >= 0 || waveCue.files?.temp || waveCue.files?.master)
+            ? <CueWaveform key={waveCue.id} assetId={assetId} cueId={waveCue.id} secOf={waveTime} view={{from, length}} />
             : <span className="flex h-full items-center justify-center text-[11px] text-text-tertiary">Select a cue to see its waveform</span>}
           ranges={imp ? cues.map(r => ({
             id: r.id, label: [r.cue_number, r.title || r.source_name].filter(Boolean).join(' · '), detail: r.composer,
@@ -552,6 +551,29 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             t_out: frameToSeconds(r.record_out + playOffset, imp, sourceBase),
           })) : []}
           onPick={id => pickCue(cues.findIndex(r => r.id === id))} />
+        {listen && audition && (
+          <section aria-label="Music audition" data-audition-strip=""
+            className="mt-1 min-w-0 rounded-lg border border-border bg-bg-secondary px-3 py-2 text-xs print:hidden">
+            {listen.full ? (
+              <SongStrip key={JSON.stringify([audition.id, listen.clock.slot, listen.clock.file, listen.clock.revision])}
+                song={listen.clock} cueId={cutId ? null : audition.id} compare={otherFile && !otherFile.link ? () => startSong(audition, otherSlot, otherFile, true) : undefined}
+                close={() => { listen.clock.pause(); setListen(null) }} />
+            ) : (
+              <>
+                <div className="mb-1 flex items-center gap-3">
+                  <strong>Edited cue</strong>
+                  <span className="min-w-0 flex-1 truncate">{audition.cue_number} · {audition.title || audition.source_name}</span>
+                  <ListenButton clock={listen.clock} onStart={() => listenTo(audition)} label="Play or pause edited cue" />
+                  <button type="button" onClick={() => { listen.clock.pause(); setListen(null) }}>Close</button>
+                </div>
+                <MusicStrip key={audition.id} assetId={assetId} cueId={audition.id} clock={listen.clock}
+                  secOf={rec => (rec - audition.record_in) / fps}
+                  view={{ from: 0, length: (audition.record_out - audition.record_in) / fps }}
+                  hear={hear === 'raw' ? 'raw' : 'music'} onHear={setHear} muted={false} noCut />
+              </>
+            )}
+          </section>
+        )}
         <div className="ff-work-filters">
         {imp && (
           <TrackerFilters projectId={projectId} compare={sheet?.compare} canEdit={role === 'owner' || role === 'editor'}
@@ -759,31 +781,13 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
                     })()}
                   </tr>
                   </ContextMenuArea>
-                  {listen?.id === c.id && (
-                    <tr className="print:hidden">
-                      <td colSpan={cueCols.length + 1} className="px-3 pb-3 pt-1">
-                        {listen.full ? <SongStrip key={JSON.stringify([c.id,listen.clock.slot,listen.clock.file,listen.clock.revision])}
-                          song={listen.clock} cueId={cutId?null:c.id} compare={compareSong(c,listen.clock)} close={()=>{listen.clock.pause();setListen(null)}}/> : <><strong className="text-xs">Edited cue</strong><MusicStrip
-                          assetId={assetId}
-                          cueId={c.id}
-                          clock={listen.clock}
-                          secOf={(rec) => (rec - c.record_in) / fps}
-                          view={{ from: 0, length: (c.record_out - c.record_in) / fps }}
-                          hear={hear === 'raw' ? 'raw' : 'music'}
-                          onHear={setHear}
-                          muted={false}
-                          noCut
-                        /></>}
-                      </td>
-                    </tr>
-                  )}
                   </React.Fragment>
                 )}
               </TrackerRows>
             </tbody>
             </table>
             <BackToPlayhead finder={{
-              count: cues.length,
+              data: cues, rate: fps, count: cues.length,
               fields: i => { const r = cues[i]; return [r.cue_number,timecode(r.record_in,fps),timecode(r.record_out,fps),r.title,r.source_name,r.composer,r.publisher,r.scene,r.scene_hint,r.notes] },
               target: i => `[data-cue-row="${i}"]`,
             }} listRef={playListRef} selector={playSelector} />

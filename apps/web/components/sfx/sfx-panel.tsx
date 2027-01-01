@@ -1,5 +1,7 @@
 'use client'
 
+import { SessionList } from '@/components/editorial/session-list'
+
 /**
  * Sound effects (fork), as a panel (the full page, or a floating window): a Soundly-style browser for the library folder on the
  * server. Search by what the files say, preview with a waveform, select part
@@ -1235,6 +1237,7 @@ function Player({ item, playFor, onNext, onPrev, onFavorite, compact, scope, ext
         >
           <GripVertical className="h-3.5 w-3.5" /> Drag {region ? 'selection' : 'sound'}
         </div>
+        <SessionList label="Spot sound" items={[{source:'SFX',title:item.name,detail:region?region.start.toFixed(3)+'–'+region.end.toFixed(3)+' s':'Whole file'}]}/>
         <a href={fileHref(item, region)} download={fileName(item, region)} className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-text-secondary hover:bg-bg-hover">
           <Download className="h-3.5 w-3.5" /> Download
         </a>

@@ -1,7 +1,35 @@
 """Literal screenplay paragraphs for the transcript reader. No sheet summaries."""
 import hashlib
+import re
 
 from .continuity import breakdown
+
+
+# Only filter extracted PDF lines. Typed screenplay elements are authoritative.
+# Do this after scene detection so keys, sequence numbers and saved placements
+# still refer to the same source even if the visible text is cleaned up.
+_PAGE = r"[A-Z]?\d+[A-Z]{0,2}\.?"
+_REVISION = re.compile(
+    rf"(?:{_PAGE}\s+)?(?:DOUBLE\s+)?(?:WHITE|BLUE|PINK|YELLOW|GREEN|GOLDENROD|BUFF|SALMON|CHERRY|TAN|GRAY|GREY|IVORY)?\s*REV(?:ISIONS?|ISED)?\.?"
+    rf"(?:\s*\(?\d{{1,4}}[./-]\d{{1,2}}[./-]\d{{1,4}}\)?)?(?:\s+{_PAGE})?", re.I,
+)
+_OMITTED = re.compile(rf"(?:{_PAGE}\s+)?\(?OMITTED\)?\.?(?:\s+{_PAGE})?", re.I)
+_FURNITURE = re.compile(rf"(?:{_PAGE}|\(MORE\)|\(?CONTINUED\)?:?(?:\s*\(\d+\))?|CUT TO:|FADE (?:IN|OUT)[:.]?)", re.I)
+
+
+def _pdf_action(lines):
+    text = []
+    for raw in lines:
+        line = raw.strip(" *\t")
+        if _REVISION.fullmatch(line) or _OMITTED.fullmatch(line) or _FURNITURE.fullmatch(line):
+            continue
+        # A direction and speech can be extracted together without a cue.
+        if re.match(r"^\([^()]+\)(?:\s|$)", line):
+            break
+        if line:
+            text.append(line)
+    value = " ".join(text)
+    return "" if re.fullmatch("[A-Z]", value) else value
 
 
 def action_scenes(pages, name, index, sid, elements=None):
@@ -34,7 +62,10 @@ def action_scenes(pages, name, index, sid, elements=None):
             text = " ".join(paragraph)
             i = occurrences.get(text, 0)
             occurrences[text] = i + 1
+            visible = text if elements else _pdf_action(paragraph)
+            if not visible:
+                continue
             identity = f"{sid}|{scene['key']}|{i}|{text}"
-            blocks.append({"id": hashlib.sha256(identity.encode()).hexdigest(), "text": text})
+            blocks.append({"id": hashlib.sha256(identity.encode()).hexdigest(), "text": visible})
         yield {"key": scene["key"], "script": sid, "n": scene["seq"],
                "heading": scene["heading"], "blocks": blocks}

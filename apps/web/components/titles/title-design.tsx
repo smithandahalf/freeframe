@@ -12,6 +12,7 @@ import { Check, ImageDown, Loader2, Move } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { DEFAULT_LOOK, FONTS, canvasBlob, downloadBlob, drawCard, fontsReady, safeName, type CardBox, type Look, type TitleItem } from '@/lib/titles'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { snapPercent } from '@/lib/workspace-tools'
 import { titleBounds } from '@/lib/title-layout'
 import { cn } from '@/lib/utils'
 
@@ -59,21 +60,15 @@ export function CardPreview({
   const [guides, setGuides] = React.useState(false)
   const [handles, setHandles] = React.useState(false)
   const [box, setBox] = React.useState<CardBox | null>(null)
-  // The picture comes straight from the review stream (fast to seek), not a
-  // frame grab from the original. The version the cut was imported with,
-  // or the video's newest if that one can't play.
-  const withVersion = givenSrc === undefined && still?.version_id ? `/assets/${still.asset_id}/stream?version_id=${still.version_id}` : null
-  const { data: stream, error: streamError } = useSWR<{ url: string }>(
-    withVersion,
-    (k: string) => api.get<{ url: string }>(k),
+  // Only legacy pins without a version should follow the current cut.
+  const request = givenSrc === undefined && still
+    ? '/assets/' + still.asset_id + '/stream' + (still.version_id ? '?version_id=' + still.version_id : '')
+    : null
+  const { data: stream, error: streamError, mutate: retry } = useSWR<{ url: string }>(
+    request, (k: string) => api.get<{ url: string }>(k),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
-  const { data: fallback, error: fallbackError } = useSWR<{ url: string }>(
-    givenSrc === undefined && streamError && still ? `/assets/${still.asset_id}/stream` : null,
-    (k: string) => api.get<{ url: string }>(k),
-    { revalidateOnFocus: false, shouldRetryOnError: false },
-  )
-  const raw = givenSrc !== undefined ? givenSrc : stream?.url ?? fallback?.url ?? null
+  const raw = givenSrc !== undefined ? givenSrc : stream?.url ?? null
   const src = raw ? (raw.startsWith('/') ? `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}${raw}` : raw) : null
   const player = useVideoPlayer(src, { detached: true })
   const { videoRef } = player
@@ -101,9 +96,9 @@ export function CardPreview({
     }
   }, [videoRef, src, t, onDuration])
   const stillError =
-    still && streamError && fallbackError
-      ? fallbackError instanceof ApiError
-        ? fallbackError.detail
+    still && streamError
+      ? streamError instanceof ApiError
+        ? streamError.detail
         : "Couldn't load that video"
       : null
 
@@ -143,7 +138,9 @@ export function CardPreview({
         <span className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white/70">Loading the picture…</span>
       )}
       {stillError && (
-        <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">{stillError}</span>
+        <span className="absolute left-2 top-2 z-10 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">
+          {stillError} <button type="button" className="underline" onClick={() => void retry()}>Retry</button>
+        </span>
       )}
       <canvas ref={ref} width={1280} height={720} className="absolute inset-0 h-full w-full" />
       {guides && <div aria-hidden className="pointer-events-none absolute inset-[10%] border border-dashed border-white/60">
@@ -289,7 +286,7 @@ function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook:
     if (d.kind === 'move') {
       const nx = Math.min(100, Math.max(0, d.lx + ((e.clientX - d.x) / r.width) * 100))
       const ny = Math.min(100, Math.max(0, d.ly + ((e.clientY - d.y) / r.height) * 100))
-      onLook({ x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10 })
+      onLook({ x: snapPercent(nx,r.width,e.altKey), y: snapPercent(ny,r.height,e.altKey) })
     } else if (d.kind === 'size') {
       const k = Math.hypot(e.clientX - ax, e.clientY - ay) / d.d0
       onLook({ size: Math.round(Math.min(400, Math.max(8, d.size * k))), role_size: Math.round(Math.min(200, Math.max(6, d.role * k))) })
@@ -310,8 +307,19 @@ function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook:
       <div
         onPointerDown={(e) => start('move', e)}
         onDoubleClick={() => onLook({ rotate: 0 })}
-        title="Drag to move · double-click to level"
-        className="absolute cursor-move rounded-sm border border-dashed border-white/80 bg-white/[0.03] shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+        tabIndex={0} role="group" aria-label="Position title with arrows. Shift for larger steps."
+        onKeyDown={e=>{
+          const shift=e.shiftKey?1:0.1
+          const dx=e.key==='ArrowLeft'?-shift:e.key==='ArrowRight'?shift:0
+          const dy=e.key==='ArrowUp'?-shift:e.key==='ArrowDown'?shift:0
+          if(!(dx||dy)||e.altKey||e.ctrlKey||e.metaKey)return
+          e.preventDefault()
+          e.stopPropagation()
+          const position=(v:number)=>Math.round(Math.min(100,Math.max(0,v))*10)/10
+          onLook({x:position(look.x+dx),y:position(look.y+dy)})
+        }}
+        title="Drag to move · Arrow keys to nudge · Double-click to level"
+        className="absolute touch-none cursor-move rounded-sm border border-dashed border-white/80 bg-white/[0.03] shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
         style={{
           left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%`,
           transform: `rotate(${look.rotate ?? 0}deg)`,

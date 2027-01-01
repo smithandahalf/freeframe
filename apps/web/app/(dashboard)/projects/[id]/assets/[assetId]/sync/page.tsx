@@ -480,7 +480,7 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
               </button>
             )}
             <BackToPlayhead finder={{
-              count: cuts.length, load:i=>{if(i>=shown)setShown(Math.ceil((i+1)/PAGE)*PAGE)},
+              data: cuts, rate: fps, names, metadata: imp, count: cuts.length, load:i=>{if(i>=shown)setShown(Math.ceil((i+1)/PAGE)*PAGE)},
               fields: i => { const r = cuts[i]; return [names[i],timecode(r,fps),reelTimecode(r,imp)] },
               target: i => `[data-cut-row="${i}"]`,
             }}

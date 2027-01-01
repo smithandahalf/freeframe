@@ -40,6 +40,12 @@ def test_placement_preserves_memory_and_rejects_stale_writes(find, role, access)
     assert result["placements"]["scene/" + body.block] == {"start": 1, "after": True}
     body.line = None
     assert routes.move_script_action(None, None, body, db, None)["placements"] == {}
+    body.line = 0
+    body.companions = ["b"*64]
+    moved = routes.move_script_action(None, None, body, db, None)["placements"]
+    assert moved == {"scene/" + key*64: {"start": 1, "after": True} for key in ["a", "b"]}
+    body.line = None
+    assert not routes.move_script_action(None, None, body, db, None)["placements"]
     assert t.memory["excluded"] == ["Music"]
     assert t.segments == [{"start": 1}]
     access.assert_called_with(db, find.return_value[0], None)
@@ -139,3 +145,24 @@ def test_retranscribe_keeps_only_this_cuts_action_and_reanchors_unique_lines(mon
     tasks._carry_over(None, next_cut, [{"start": 1, "text": "Tea please"}])
     assert "script_positions" not in next_cut.memory
     assert next_cut.memory["excluded"] == ["Music"]
+
+
+def test_pdf_reader_removes_print_artifacts_without_changing_scene_or_placement_keys():
+    import hashlib
+
+    pages = ["40 EXT. HOUSE - DAY 40\nThey walk.\nYellow Rev. (08/06/26) 32.\n\n"
+             "(earnest) Thanks for doing this.\n\nH\n\nShe waits.\n\n41 OMITTED 41\n\n"
+             "42 INT. CAR - DAY 42\nThe engine revs.\n\nThe omitted pages fall out."]
+    first, second = action_scenes(pages, "Script", 0, "s")
+    assert [b["text"] for b in first["blocks"]] == ["They walk.", "She waits."]
+    original = "s|" + first["key"] + "|0|They walk. Yellow Rev. (08/06/26) 32."
+    assert first["blocks"][0]["id"] == hashlib.sha256(original.encode()).hexdigest()
+    assert [b["text"] for b in second["blocks"]] == ["The engine revs.", "The omitted pages fall out."]
+    assert [first["key"], second["key"]] == [s["key"] for s in breakdown(pages, "Script", 0)]
+
+
+@pytest.mark.parametrize("marker", ["BLUE REVISION 9A.", "Pink Rev. 8/6/26", "32. YELLOW REV. (08/06/26)",
+                                    "A41 OMITTED A41", "(CONTINUED)", "CONTINUED: (2)", "(MORE)"])
+def test_pdf_reader_skips_production_markers(marker):
+    scene = next(action_scenes(["INT. SET - DAY\n" + marker + "\n\nA door opens."], "Script", 0, "s"))
+    assert [b["text"] for b in scene["blocks"]] == ["A door opens."]

@@ -428,9 +428,11 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
   }
   const chooser=React.useRef<HTMLDialogElement>(null)
   const [choosing,choose]=React.useState(false)
+  const [compact,setCompact]=useWorkspacePref<boolean>('compact-tools',false)
   const transcriptHref=review?null:hrefOf(TOOL_TABS[6])
   const tabClass = (key: string) => cn(
-    'inline-flex shrink-0 items-center border-b-2 px-2 lg:px-3 h-10 text-xs min-[1180px]:text-sm whitespace-nowrap focus-visible:outline-offset-[-3px]',
+    'inline-flex shrink-0 items-center border-b-2 whitespace-nowrap focus-visible:outline-offset-[-3px]',
+    compact ? 'px-1.5 h-8 text-xs' : 'px-2 lg:px-3 h-10 text-xs min-[1180px]:text-sm',
     active === key ? 'border-accent font-medium text-text-primary' : 'border-transparent text-text-secondary hover:bg-bg-hover hover:text-text-primary',
   )
   return (
@@ -537,20 +539,36 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
         {!review&&<>
           <button type="button" className="rounded-md px-2 py-1 hover:bg-bg-hover" onClick={()=>{choose(true);chooser.current?.showModal()}}>Workspace</button>
           <dialog ref={chooser} aria-label="Workspace" onClose={()=>choose(false)} onKeyDown={e=>e.stopPropagation()}
-            className="fixed m-auto w-[min(94vw,430px)] space-y-4 rounded-xl border border-border bg-bg-secondary p-4 text-sm text-text-primary shadow-xl backdrop:bg-black/60">
+            className="fixed m-auto max-h-[86dvh] w-[min(94vw,520px)] overflow-y-auto space-y-4 rounded-xl border border-border bg-bg-secondary p-4 text-sm text-text-primary shadow-xl backdrop:bg-black/60">
             <div className="flex justify-between"><strong>Open at this position</strong>
               <button type="button" onClick={()=>chooser.current?.close()}>Close</button>
             </div>
             {choosing&&<div className="grid grid-cols-3 gap-1">
-              {TOOL_TABS.map(t=>{
+              {TOOL_TABS.map((t,i)=>{
                 const href=hrefOf(t)
                 return href?<Link key={t.seg} href={href} prefetch={false} data-tab={t.seg}
-                  className="rounded-md p-2 hover:bg-bg-hover" onClick={()=>chooser.current?.close()}>{t.label}</Link>:null
+                  className="flex items-center justify-between gap-1 rounded-md bg-bg-primary p-2 text-text-primary hover:bg-bg-hover" onClick={()=>chooser.current?.close()}>
+                    {t.label}<kbd className="text-[10px] text-text-tertiary">⌥{i+1}</kbd></Link>:null
               })}
               {transcriptHref&&['Screenplay','Characters','Map'].map(label=><Link key={label} prefetch={false} data-tab="transcript"
                 href={transcriptHref+(transcriptHref.includes('?')?'&':'?')+'view='+label.toLowerCase()}
                 className="rounded-md p-2 hover:bg-bg-hover" onClick={()=>chooser.current?.close()}>{label==='Map'?'Script Map':label}</Link>)}
             </div>}
+            <div className="space-y-2 border-t border-border pt-3">
+              <strong>Project tools</strong>
+              <div className="flex flex-wrap gap-2">
+                {['titles','scripts','running-times','tracker-links'].map((path,i)=>
+                  <Link key={path} href={'/projects/'+projectId+'/'+path} prefetch={false} onClick={()=>chooser.current?.close()}
+                    className="rounded-md border border-border px-2 py-1.5 text-text-secondary hover:bg-bg-hover">
+                    {['Title designer','Screenplay writer','Running times','Tracker history'][i]}</Link>)}
+                <Link prefetch={false} href="/sfx" className="rounded-md border border-border px-2 py-1.5 text-text-secondary hover:bg-bg-hover"
+                  onClick={()=>chooser.current?.close()}>Sound effects</Link>
+              </div>
+            </div>
+            <label className="flex items-center justify-between gap-2">
+              Compact tool tabs
+              <input type="checkbox" className="accent-[var(--accent)]" checked={compact} onChange={e=>setCompact(e.target.checked)}/>
+            </label>
             {cycleList&&<label className="flex items-center justify-between">Default view for this tool
               <select className="rounded-md bg-bg-primary p-2" value={pin} onChange={e=>{
                 const value=Number(e.target.value)
@@ -572,7 +590,7 @@ export function ToolTabs({ projectId, assetId, review, info, toggleInfo, onListF
                 } catch { setKeep(false) }
               }}>Keep playing</button>
           )}
-        <span className="hidden px-2 xl:block" title="Workspace preview · edits are saved to the real project">Preview</span>
+        {process.env.NEXT_PUBLIC_BASE_PATH==='/workspace-preview' && <span className="hidden px-2 xl:block" title="Workspace preview · edits are saved to the real project">Preview</span>}
       </div>
     </nav>
   )

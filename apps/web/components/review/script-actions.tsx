@@ -13,7 +13,7 @@ type Source = {
   placements: Record<string, Placement>
   missing: number
 }
-type Entry = Block & { scene: string; moved: boolean }
+type Entry = Block & { scene: string; moved: boolean; companions: string[] }
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toUpperCase()
 
 export function indexActions(source: Source, scenes: SheetRow[], segments: TranscriptSegment[], map?: MapState) {
@@ -29,12 +29,24 @@ export function indexActions(source: Source, scenes: SheetRow[], segments: Trans
       if (mapped) script = source.scenes.find(s => s.script === map?.script_ids?.[mapped.script_index]
         && s.n === mapped.n && norm(s.heading) === norm(mapped.heading))
     }
+    // One move per scene and destination. Keep previous line placements
+    // separate, even when two scenes point to the same transcript line.
+    const grouped = new Map<string, Entry>()
     for (const block of script?.blocks ?? []) {
       const position = source.placements[row.id + '/' + block.id]
       const line = position?.start == null ? undefined : times.get(position.start)
       const slot = line == null ? 'scene-' + row.id : (position.after ? 'after-' : 'before-') + line
+      const previous = grouped.get(slot)
+      if (previous) {
+        previous.companions.push(block.id)
+        previous.text += ' ' + block.text
+        previous.moved ||= !!position
+        continue
+      }
+      const entry = {...block, scene: row.id, moved: !!position, companions: []}
+      grouped.set(slot, entry)
       const entries = slots.get(slot) ?? []
-      entries.push({...block, scene: row.id, moved: !!position})
+      entries.push(entry)
       slots.set(slot, entries)
     }
   }
@@ -50,6 +62,7 @@ export function useScriptActions(enabled: boolean, asset: string, version: strin
   const slots = useMemo(() => enabled && data?.scenes ? indexActions(data, scenes, segments, map) : null,
     [enabled, data, scenes, segments, map])
   const [drag, setDrag] = useState<{entry: Entry; revision: string} | null>(null)
+  const [editing, setEditing] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -62,6 +75,7 @@ export function useScriptActions(enabled: boolean, asset: string, version: strin
       if (expected !== revision) throw Error()
       const result = await api.patch<Pick<Source,'placements'> & {updated_at:string}>(path, {
         scene: entry.scene, block: entry.id, line, after, revision,
+        ...(entry.companions.length ? {companions:entry.companions} : {}),
       })
       await refresh({...data, placements: result.placements}, false)
       await mutate(transcript, (old?: Transcript) => old?.updated_at === revision
@@ -74,6 +88,7 @@ export function useScriptActions(enabled: boolean, asset: string, version: strin
   function render(slot: string, active = false) {
     return slots?.get(slot)?.map(entry => {
       const id = entry.scene + '/' + entry.id
+      if (!editing) return <p key={id} className={active?'mt-2 font-bold':'mt-2'}>{entry.text}</p>
       const choosing = selected === id
       return (
         <div key={id}>
@@ -101,8 +116,18 @@ export function useScriptActions(enabled: boolean, asset: string, version: strin
   }
   const status = !enabled ? '' : error ? 'Script action unavailable.' : !data ? 'Reading script…'
     : saving ? 'Saving placement…' : notice || (data.missing ? 'Some linked scripts are unavailable.'
-    : !slots?.size ? 'No linked action for these scenes.' : 'Drag action to dialogue or click to place.')
-  return {render, status, drag, drop(i: number, after: boolean) {
+    : !slots?.size ? 'No linked action for these scenes.' : '')
+  const arrange = slots?.size && revision ? (
+    <button type="button" disabled={saving} aria-pressed={editing}
+      className="rounded border border-border px-2 py-1 text-xs hover:bg-accent/10"
+      onClick={()=>{
+        setEditing(!editing)
+        setSelected(null)
+        setDrag(null)
+        setNotice('')
+      }}>{editing?'Done arranging':'Arrange action'}</button>
+  ) : null
+  return {render, status, arrange, drag, drop(i: number, after: boolean) {
     if (drag) void save(drag.entry, i, after, drag.revision)
     setDrag(null)
   }}

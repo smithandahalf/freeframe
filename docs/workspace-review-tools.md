@@ -30,13 +30,15 @@ Choose **Sort by time** to review a scene in sequence. **Reference + confirmed d
 
 ## Placing script action
 
-Open **Transcript → Screenplay** and turn on **Script action**. The reader shows the linked script’s action under each matched scene heading. Written screenplays provide typed action paragraphs. PDF paragraph detection depends on line spacing and character cues in the extracted text. Scenes without a reliable script link stay blank. Edit the description of what actually appears on screen in **Continuity**.
+Open **Transcript → Screenplay** and turn on **Script action**. The reader groups action in script order into one block at the front of each matched scene. Dialogue stays in cut order. Manually placed blocks stay at their chosen lines. Omitted scenes and standard PDF revision headers are excluded from the reader. Manually edited headings take precedence over script headings. Written screenplays provide typed action paragraphs. PDF paragraph detection depends on line spacing and character cues in the extracted text. Scenes without a reliable script link stay blank. Edit the description of what actually appears on screen in **Continuity**.
 
-Drag an action to the upper or lower half of a dialogue line. You can also click the paragraph, search the cut by speaker or dialogue, then choose **Before** or **After**. The curved arrow returns a moved paragraph to its heading. These placements are shared for this cut. They leave dialogue timing, script text and Continuity summaries intact. If a paragraph changes or its target line disappears, check its placement again. Moving a scene heading still changes the shared scene boundary.
+Select **Arrange action** to show a handle for each block. Drag the block to the upper or lower half of a dialogue line. Choose **Done arranging** to hide the handles. You can also click the paragraph, search the cut by speaker or dialogue, then choose **Before** or **After**. The curved arrow returns a moved paragraph to its heading. These placements are shared for this cut. They leave dialogue timing, script text and Continuity summaries intact. If a paragraph changes or its target line disappears, check its placement again. Moving a scene heading still changes the shared scene boundary.
 
 ## Designing a title card
 
-In **Titles and credits**, select a card. The preview shows how many cards use the current look and whether it also styles the end crawl. Choose **Style separately** before changing a shared design to give one card its own copy. **Shuffle** adds a new look to the palette. **Link this card** links the selected card to the look in the preview. **Show assigned look** leaves that preview without deleting the look.
+In **Titles and credits**, select a card. The preview shows how many cards use the current look and whether it also styles the end crawl. Choose **Style separately** before changing a shared design to give one card its own copy. **Shuffle** previews a new look. Under **Apply look to**, choose **This credit**, **Entire group**, or **All credits**. Group and page changes replace individual style assignments and set the group defaults. Undo restores them together. Use **End crawl** separately for rolling credits. **Back to its look** leaves the preview without deleting the new look.
+
+**Choose cut** lists uploaded project videos, including stacks in folders. Choose a ready version. **Current** identifies the current video and **AAF** marks a known import. An AAF is optional. Scrub to a frame and choose **Pin to this card** to save it. Previewing another cut leaves the pin intact until you choose **Replace pin** or **Unpin still**.
 
 Choose **Adjust on frame** to move, scale or rotate the title. Use the nine positions for a starting point, then enter exact values beside the sliders. **Safe guides** shows a 10% inset and centre lines. The warning uses the rotated text bounds. Check shadows and individual glyphs visually. Guides stay out of PNG exports.
 
@@ -51,3 +53,13 @@ In Screenplay Writer, open **Scenes** and search for a scene number, heading, sy
 Music Library search can combine the title, composer, publisher, collection and file names. In SFX, remove individual filter chips or choose **Clear search and filters**. Typing a new query leaves **More like this**. Changing the search or filters clears the group selection. When every selected file has a known length, the total appears beside the count.
 
 **Transcribe again** keeps action placements for the same cut. A placement follows a line whose words still match at the same start time, or a unique match if the time shifted. Ambiguous or missing dialogue returns the action to the heading for review. Starting fresh deliberately clears placements. A new cut starts with its own placements. Switching from Script Map to a newly created Continuity sheet can change the scene IDs, so review placement after the switch.
+
+## Listening in Music
+
+The row play button auditions the edited cue. Temp and Master play the full file. The strip stays below the picture as you scroll. Close it to return to the cut timeline. WAV previews can fill in from left to right while loading. The full decode is still required to hear AAF edits, and some formats show their waveform only after decoding.
+
+## Moving between tools
+
+Open **Workspace** on a cut for keyboard shortcuts, project tools and **Compact tool tabs**. In project search (⌘K or Ctrl+K), choose a category to narrow results. Type **>** for tools only. Try **>faces**, **>gang**, or **>sfx**. Star a tool to move it up for this session. The transcript, character and screenplay shortcuts carry the version in the current address.
+
+The **Session list** can filter by source, text and completion status. Use **Top** to prioritize an item, **Edit** to revise a note or direction, or **Clear done** to remove completed entries. Undo restores the last change. Export includes the entire list, including filtered items. Reloading or signing out clears this private list.

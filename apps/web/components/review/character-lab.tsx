@@ -64,7 +64,7 @@ import type { SheetRow } from '@/components/editorial/continuity-sheet'
 
 const control='inline-flex min-h-7 shrink-0 items-center rounded border border-border px-2 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50'
 const field='h-8 min-w-0 rounded border border-border bg-bg-primary px-2 text-xs text-text-primary'
-type SceneSheet={proposed_at?:string|null;version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string}[]|null}
+type SceneSheet={proposed_at?:string|null;version_id:string|null;rows:SheetRow[];script_scenes?:{key:string;heading:string;number?:string;status?:string}[]|null}
 type Props={
   inline?:{visible?:Set<number>;change:(i:number,value:string)=>void;highlight:(text:string)=>React.ReactNode}
   onRead?:()=>void
@@ -177,12 +177,25 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const { resolve: identify,picture,clock } = useSceneIdentity(project, asset, sourceRows.length || (lab && mode==='Characters'&&!archiveOnly) ? version : null, sheet ?? null, segments)
   const evidenceByScene = React.useMemo(() => new Map(sourceRows.map(row =>
     [row.id, row.by?.number === 'you' ? null : identify(row)])), [sourceRows, identify])
-  const scenes = React.useMemo(() => sourceRows.map(row => {
+  const scriptScenes=React.useMemo(()=>new Map((sheet?.version_id===version ? sheet.script_scenes??[] : [])
+    .map(scene=>[scene.key,scene])),[sheet,version])
+  const scenes = React.useMemo(() => sourceRows.flatMap(row => {
+    if(mode==='Screenplay'){
+      const linked=row.script_key?scriptScenes.get(row.script_key):undefined
+      if(linked?.status==='omitted'||linked?.status==='not_in_cut')return []
+      const heading=linked?.heading
+      const omitted=/^(?:[A-Z]?\d+[A-Z]*\.?\s+)?\(?OMITTED\)?\.?(?:\s+[A-Z]?\d+[A-Z]*\.?)?$/i
+      if(omitted.test(row.location?.trim()??'')||omitted.test(heading?.trim()??'')||
+        omitted.test(row.number?.trim()??''))return []
+      if(heading && ![row.by?.location,row.by?.int_ext,row.by?.dn].includes('you')){
+        return {...row,number:row.by?.number==='you'?row.number:linked.number||row.number,location:heading,int_ext:'',dn:''}
+      }
+    }
     const hint = evidenceByScene.get(row.id)
     if (!hint?.number || hint.number === row.number) return row
     const label = 'AAF ' + hint.number + (hint.confidence === 'strong' ? '' : '?')
     return { ...row, number: [row.number, label].filter(Boolean).join(' · ') }
-  }), [sourceRows, evidenceByScene])
+  }), [sourceRows, evidenceByScene, mode, scriptScenes])
   const context=React.useMemo(()=>{
     const headings=new Map((sheet?.script_scenes??[]).map(s=>[s.key,s.heading] as const))
     return scenes.map(r=>({start:r.start,end:r.end,scene:[r.number,
@@ -950,7 +963,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       {recognition}
       {!inGuide&&<CharacterDirectory musicReview={musicReview} key={reviewKey} reviewKey={reviewKey} excludedCount={excludedCount} excluded={excluded} photos={photos} choosePhoto={choosePhoto} reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={[]} lab={lab} active={-1} busy={busy}
         startFaces correct={()=>{}} save={save} canSave={false} audition={audition}
-        candidates={candidates} projectNames={projectNames} scriptNames={scriptNames} link={link}/>}
+        candidates={candidates} projectNames={projectNames} references={activeLinks} scriptNames={scriptNames} link={link}/>}
       {undoBar}
     </>:!error&&<p>No local scan for this version. Shared samples appear under Saved identifications when available. To edit the original scan, open it on the device where you ran it.</p>}
   </div></EditSample.Provider></SampleTools.Provider>
@@ -1031,9 +1044,10 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       <p>The report and group names are saved on this device for this cut. Only speakers you explicitly save change the project.</p>
     </div>:mode==='Characters'?<>{recognition}{!inGuide&&<CharacterDirectory musicReview={musicReview} key={reviewKey} reviewKey={reviewKey} excludedCount={excludedCount} excluded={excluded} photos={photos} choosePhoto={choosePhoto} reviewDecision={improve} choices={choices} dismiss={dismiss} ignored={ignored} restore={restore} tc={tc} segments={segments} scenes={scenes} lab={lab} active={active}
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
-      candidates={candidates} projectNames={projectNames} scriptNames={scriptNames} link={link} />}{undoBar}</>:mode==='Screenplay'?<>
+      candidates={candidates} projectNames={projectNames} references={activeLinks} scriptNames={scriptNames} link={link} />}{undoBar}</>:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
         <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Script action</label>
+        {scriptActions.arrange}
         {scriptActions.status&&<span role="status" className="text-xs text-text-secondary">{scriptActions.status}</span>}
         <label title="Word positions are estimated from each line’s start and end times."><input type="checkbox" checked={words} onChange={e=>setWords(e.target.checked)}/> Words (estimated)</label>
         <label><input type="checkbox" checked={times} onChange={e=>setTimes(e.target.checked)}/> Times</label>

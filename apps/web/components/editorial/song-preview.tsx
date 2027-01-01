@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { api } from '@/lib/api'
 import { useCuePlay } from './music-strip'
-import { loadMusic, matchCheck, type LoadedMusic, type CuePlay } from '@/lib/music-solo'
+import { loadMusic, musicKey, watchPeaks, matchCheck, type LoadedMusic, type CuePlay } from '@/lib/music-solo'
 import type { MusicSlot } from './music-files'
 
 // The file has its own timeline. Never seek the picture or use the cue's
@@ -138,10 +138,8 @@ export function SongStrip({song, close, compare, cueId}: {
     let active = true
     // Playback streams immediately. Waveform decoding can finish later or
     // fail independently on a file the native player can still play.
-    void loadMusic(JSON.stringify([asset,source,slot,song.file,song.revision]), status).then(decoded => {
-      if (!active) return
-      setMusic(decoded)
-      const {peaks} = decoded
+    const key = musicKey(asset, source, slot, song.file, song.revision)
+    const draw = (peaks: Float32Array) => {
       const bars = []
       for (let i=0; i<800; i++) {
         let peak = 0
@@ -150,8 +148,14 @@ export function SongStrip({song, close, compare, cueId}: {
         bars.push('M'+i+' '+(24-h)+'v'+(2*h))
       }
       setWave(bars.join(''))
+    }
+    const unsubscribe = watchPeaks(key, draw)
+    void loadMusic(key, status).then(decoded => {
+      if (!active) return
+      setMusic(decoded)
+      draw(decoded.peaks)
     }).catch(() => { if (active) setWave('') })
-    return () => { active = false }
+    return () => { active = false; unsubscribe() }
   }, [asset,source,slot,status,song])
   return <div className="space-y-1 text-xs">
     <div className="flex flex-wrap items-center gap-3">

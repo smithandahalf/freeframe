@@ -42,6 +42,7 @@ type Props = {
   busy:boolean
   correct:(index:number)=>void
   candidates:Candidate[]
+  references?:{kind:'face'|'voice';name:string}[]
   projectNames:string[]
   scriptNames?:string[]
   link:(item:Candidate|Candidate[],name:string)=>void
@@ -58,7 +59,7 @@ function SampleDetails({label,children}:{label:string;children:React.ReactNode})
 }
 function label(p:Profile) { return p.name || 'Unassigned' }
 
-export function CharacterDirectory({musicReview,reviewKey,excludedCount,excluded,photos,choosePhoto,reviewDecision,choices,dismiss,ignored=[],restore,startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,scriptNames,link,save,audition,correct}:Props) {
+export function CharacterDirectory({musicReview,reviewKey,excludedCount,excluded,photos,choosePhoto,reviewDecision,choices,dismiss,ignored=[],restore,startFaces=false,tc,segments,scenes,lab,active,busy,canSave,candidates,projectNames,references,scriptNames,link,save,audition,correct}:Props) {
   const allProfiles = React.useMemo(()=>directory(segments,scenes,lab?.index.appearances??[],{
     ...Object.fromEntries(candidates.filter(c=>!c.voice&&c.automatic).map(c=>[c.id,c.name])),...lab?.labels},[...projectNames,...scriptNames??[],...candidates.map(c=>c.name||c.suggestion)]),[segments,scenes,lab,projectNames,scriptNames,candidates])
   const profiles=React.useMemo(()=>{
@@ -170,7 +171,29 @@ export function CharacterDirectory({musicReview,reviewKey,excludedCount,excluded
   },[candidates,selected,showContext])
   const query = filter.trim().toLowerCase()
   const rows = selected?.[tab].filter(r=>(r.text+' '+r.evidence).toLowerCase().includes(query))??[]
-  const roster = (includeScript?profiles:castOnly).filter(p=>label(p).toLowerCase().includes(query))
+  const [scope,setScope]=React.useState('all')
+  const library=React.useMemo(()=>new Set(projectNames),[projectNames])
+  const coverage=React.useMemo(()=>{
+    const counts=new Map<string,{face:number;voice:number}>()
+    for(const ref of references??[]){
+      const entry=counts.get(ref.name)??{face:0,voice:0}
+      entry[ref.kind]++
+      counts.set(ref.name,entry)
+    }
+    return counts
+  },[references])
+  const workload=React.useMemo(()=>new Map([...byName].map(([name,list])=>[name,list.filter(c=>!c.linked&&!c.carried&&(c.voice||!c.automatic))])),[byName])
+  const roster = (includeScript?profiles:castOnly).filter(p=>{
+    if(!label(p).toLowerCase().includes(query))return false
+    const waiting=workload.get(p.name)??[]
+    if(references&&scope==='noVoice')return !!p.name&&!!p.dialogue.length&&!coverage.get(p.name)?.voice
+    if(references&&scope==='noFace')return !!p.name&&!!p.picture.length&&!coverage.get(p.name)?.face
+    if(scope==='library')return library.has(p.name)
+    if(scope==='local')return !!p.name&&!library.has(p.name)
+    if(scope==='faces'||scope==='voices')return waiting.some(c=>!!c.voice===(scope==='voices'))
+    return scope==='all'||waiting.length>0
+  })
+  if(scope==='pending')roster.sort((a,b)=>(workload.get(b.name)?.length??0)-(workload.get(a.name)?.length??0))
   const count = selected ? rows.length : roster.length
   const start = Math.min(page,Math.max(0,Math.ceil(count/pageSize)-1))*pageSize
   function reset() { search('');setPage(0);edit(null);findMore(false) }
@@ -277,6 +300,13 @@ export function CharacterDirectory({musicReview,reviewKey,excludedCount,excluded
         {(!lab||unknown)&&<strong className="text-sm text-text-primary">{unknown?(includeLinked?'Saved samples':'Unidentified'):'Cast'}</strong>}
         {!!tools?.suggestions?.size&&tools.confirmSuggestions&&<SuggestedMatches suggestions={tools.suggestions}
           key={JSON.stringify([tools.asset,tools.version])} confirm={tools.confirmSuggestions} tc={tc} audition={audition} busy={busy}/>}
+        {!unknown&&lab&&<select aria-label="Cast review filter" className={nav+' bg-bg-secondary'} value={scope} onChange={e=>{setScope(e.target.value);setPage(0)}}>
+          <option value="all">All cast</option><option value="pending">Most to check first</option>
+          <option value="faces">Faces to check</option><option value="voices">Voices to check</option>
+          {references&&<><option value="noVoice">Dialogue without voice reference</option>
+            <option value="noFace">On screen without face reference</option></>}
+          <option value="library">In project library</option><option value="local">No project reference</option>
+        </select>}
         {!unknown&&profiles.length>castOnly.length&&<button className={nav} aria-pressed={includeScript}
           title="Show unverified names from Script Map and Continuity, including possible scene headings"
           onClick={()=>{setIncludeScript(!includeScript);setPage(0)}}>
@@ -351,11 +381,12 @@ export function CharacterDirectory({musicReview,reviewKey,excludedCount,excluded
       </>}
       {!selected&&!unknown&&roster.slice(start,start+pageSize).map(p=>{
         const items=p.name?byName.get(p.name)??[]:[]
-        const pending=items.filter(c=>!c.linked&&!c.carried&&(c.voice||!c.automatic)).length
+        const refs=coverage.get(p.name)
+        const pending=workload.get(p.name)?.length??0
         return <button key={p.name} onClick={()=>show(p)}
         className={'flex w-full items-center gap-2 rounded px-2 py-3 text-left hover:bg-bg-hover '+(p===here?'bg-accent-muted':'')}>
         <Portrait photo={portrait(p.name,items)}/>
-        <span className="min-w-0 flex-1 truncate text-sm font-medium"  style={{color:p.name?speakerColor(p.name):undefined}}>{label(p)}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium"  style={{color:p.name?speakerColor(p.name):undefined}}>{label(p)}{library.has(p.name)&&<small className="block text-text-secondary">Project library{refs?' · '+refs.face+' face · '+refs.voice+' voice':references?' · No active references':''}</small>}</span>
         <span className="text-right">{p.dialogue.length} lines{p.picture.length?' · '+p.picture.length+' on screen':''}{p.scenes.length?' · '+p.scenes.length+' scenes':''}
           {!!items.length&&<span className="block text-accent">Voices {items.filter(c=>c.voice).length} · Faces {items.filter(c=>!c.voice).length} · {pending?pending+' to check':items.some(c=>c.automatic)?'Includes automatic':'Linked'}</span>}</span>
         <span aria-hidden>›</span>

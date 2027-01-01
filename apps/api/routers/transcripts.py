@@ -4,6 +4,7 @@ Reading goes through the same gate as the asset itself; asking for a new
 transcription is an editor's, like the other actions that start work.
 """
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -519,8 +520,12 @@ def script_actions(asset_id: uuid.UUID, version_id: uuid.UUID, db: Session = Dep
             "placements": (transcript.memory or {}).get("script_positions", {})}
 
 
+BlockId = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
 class ActionPosition(BaseModel):
-    block: str = Field(pattern=r"^[0-9a-f]{64}$")
+    block: BlockId
+    companions: list[BlockId] = Field(default_factory=list, max_length=4999)
     scene: str = Field(min_length=1, max_length=200)
     line: int | None = Field(default=None, ge=0)
     after: bool = False
@@ -539,19 +544,22 @@ def move_script_action(asset_id: uuid.UUID, version_id: uuid.UUID, body: ActionP
         raise HTTPException(409, "Transcript changed. Refresh before moving an action.")
     memory = dict(transcript.memory or {})
     positions = dict(memory.get("script_positions") or {})
-    key = body.scene + "/" + body.block
+    keys = {body.scene + "/" + block for block in [body.block, *body.companions]}
     if body.line is None:
-        positions.pop(key, None)
+        for key in keys:
+            positions.pop(key, None)
     else:
-        if body.line >= len(transcript.segments or []) or (key not in positions and len(positions) >= 5000):
+        if body.line >= len(transcript.segments or []) or len(positions.keys() | keys) > 5000:
             raise HTTPException(422, "Invalid action placement.")
         start = transcript.segments[body.line]["start"]
         if sum(line["start"] == start for line in transcript.segments) != 1:
             raise HTTPException(409, "These lines start together. Choose a different line.")
-        positions[key] = {"start": start, "after": body.after}
+        position = {"start": start, "after": body.after}
         anchor = tm.line_anchor(transcript.segments[body.line])
         if anchor:
-            positions[key]["anchor"] = anchor
+            position["anchor"] = anchor
+        for key in keys:
+            positions[key] = position
     transcript.memory = {**memory, "script_positions": positions}
     db.commit()
     db.refresh(transcript)

@@ -33,3 +33,18 @@ export function titleBounds(look: Look, box: CardBox, width: number, height: num
   }
   return margin < -1e-9 ? 'Outside frame' : margin < 0.1 - 1e-9 ? 'Outside 10% guide' : 'Inside 10% guide'
 }
+
+export type LookScope = 'credit' | 'group' | 'all' | 'crawl'
+
+export function applyTitleLook(doc: TitlesDoc, look: string, scope: LookScope, sectionId?: string, itemId?: string): TitlesDoc {
+  if (!doc.looks.some(l => l.id === look)) return doc
+  if (scope === 'crawl') return { ...doc, crawl: { ...doc.crawl, look } }
+  return { ...doc, sections: doc.sections.map(section => {
+    if (section.kind === 'end_crawl' || (scope !== 'all' && section.id !== sectionId)) return section
+    if (scope === 'credit') {
+      return { ...section, items: section.items.map(item => item.id === itemId ? { ...item, look } : item) }
+    }
+    // Let every card inherit the new group default, including previously styled cards.
+    return { ...section, look, items: section.items.map(item => item.look ? { ...item, look: null } : item) }
+  }) }
+}

@@ -803,7 +803,7 @@ export function ContinuitySheet({
             </tbody>
           </table>
           <BackToPlayhead finder={{
-              count: rows.length,
+              data: rows, count: rows.length,
               fields: i => { const r = rows[i]; return [r.number,r.location,r.int_ext,r.dn,r.characters,r.description,r.notes] },
               target: i => `#crow-${CSS.escape(rows[i].id)}`,
             }} listRef={sceneListRef} selector={liveScene ? `#crow-${liveScene}` : null} />

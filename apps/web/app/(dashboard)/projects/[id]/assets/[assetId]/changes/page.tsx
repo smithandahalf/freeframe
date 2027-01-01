@@ -276,7 +276,7 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                 </Chip>
               )}
               <RowFinder list={layoutList} source={{
-                count: shown.length,
+                data: shown, count: shown.length,
                 fields:i=>{const c=shown[i];return [DIFF_KIND[c.kind].label,eventName(c.old),eventName(c.new),c.old?.tape,c.new?.tape,c.vfx,c.music]},
                 target:i=>`[data-change-row="${numberOf(shown[i])}"]`,
               }}/>

@@ -15,7 +15,7 @@ import {
   HEAR_LABEL,
   PEAKS_PER_SEC,
   levelAt,
-  loadMusic,
+  loadMusic, musicKey, watchPeaks,
   matchCheck,
   useCueAudio,
   type Clock,
@@ -38,10 +38,13 @@ export function useCuePlay(assetId: string, cueId: string | null) {
 /** The music file for a cue, loaded and decoded, with what went wrong. */
 function useMusic(assetId: string, play: CuePlay | undefined, slot: Slot | null) {
   const [state, setState] = React.useState<{ key: string; music: LoadedMusic | null; error: string | null } | null>(null)
-  const key = play && slot ? `${assetId}|${play.source_name}|${slot}` : null
+  const file = slot && play?.files[slot]
+  const key = play && slot && file ? musicKey(assetId, play.source_name, slot, file.name, file.at) : null
+  const [preview, setPreview] = React.useState<{key: string; peaks: Float32Array} | null>(null)
   React.useEffect(() => {
     if (!key || !play || !slot) return
     let gone = false
+    const unsubscribe = watchPeaks(key, peaks => setPreview({ key, peaks }))
     void (async () => {
       try {
         const q = new URLSearchParams({ source_name: play.source_name, slot })
@@ -55,10 +58,13 @@ function useMusic(assetId: string, play: CuePlay | undefined, slot: Slot | null)
       }
     })()
     return () => {
+      unsubscribe()
       gone = true
     }
   }, [assetId, key, play, slot])
-  return state && state.key === key ? state : { key, music: null, error: null }
+  const result = state?.key === key ? state : null
+  const wave = result ? result.music : preview?.key === key ? preview : null
+  return { music: result?.music ?? null, error: result?.error, wave }
 }
 
 export function MusicStrip({
@@ -104,7 +110,7 @@ export function MusicStrip({
   const slots: Slot[] = play ? (['temp', 'master'] as Slot[]).filter((s) => play.files?.[s]) : []
   // Temp unless there's only a master (fork): masters come late.
   const slot: Slot | null = picked && slots.includes(picked) ? picked : slots[0] ?? null
-  const { music, error } = useMusic(assetId, play, slot)
+  const { music, error, wave } = useMusic(assetId, play, slot)
   const ready = !!(music && play?.placed)
   React.useEffect(() => {
     onReady?.(ready)
@@ -145,7 +151,7 @@ export function MusicStrip({
   return (
     <div className={cn('space-y-1', className)}>
       <div className="relative h-12 cursor-pointer touch-none overflow-hidden bg-white/[0.04]" {...(scrub ?? own)} title="Click to go there, drag to scrub">
-        <MusicWave play={play} music={music} secOf={secOf} view={view} hear={hear} />
+        <MusicWave play={play} music={wave} secOf={secOf} view={view} hear={hear} />
         <div ref={head} className="pointer-events-none absolute inset-y-0 w-px bg-white" />
         {noFile && (
           <p className="absolute inset-0 flex items-center justify-center px-3 text-center text-[11px] text-text-tertiary">
@@ -251,7 +257,7 @@ type WaveProps = {
 
 function MusicWave({ play, music, secOf, view, hear, compact }: WaveProps & {
   play?: CuePlay
-  music: LoadedMusic | null
+  music: Pick<LoadedMusic, 'peaks'> | null
   hear: Hear
   compact?: boolean
 }) {
@@ -348,12 +354,12 @@ export function CueWaveform({ assetId, cueId, secOf, view }: WaveProps & {assetI
   }, [cueId])
   const { data: play, error: lookupError } = useCuePlay(assetId, settled ? cueId : null)
   const slot = play?.files?.temp ? 'temp' : play?.files?.master ? 'master' : null
-  const { music, error } = useMusic(assetId, play, play?.placed ? slot : null)
-  if (!play?.placed || !music) {
+  const { wave, error } = useMusic(assetId, play, play?.placed ? slot : null)
+  if (!play?.placed || !wave) {
     const unavailable = lookupError || error || (play && (!play.placed || !slot))
     return <span className="flex h-full items-center justify-center text-[11px] text-text-tertiary">
       {unavailable ? 'No linked waveform' : 'Loading waveform…'}
     </span>
   }
-  return <MusicWave play={play} music={music} secOf={secOf} view={view} hear="music" compact />
+  return <MusicWave play={play} music={wave} secOf={secOf} view={view} hear="music" compact />
 }

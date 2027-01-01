@@ -8,6 +8,7 @@
  * AAF used.
  */
 import * as React from 'react'
+import { musicBytes } from './music-wave'
 
 export type PlayPiece = {
   in: number
@@ -33,7 +34,7 @@ export type CuePlay = {
   placed: boolean
   /** What the AAF says about the music: length in seconds, start timecode. */
   source: { length: number | null; tc: [number, number] | null }
-  files: { temp?: { name: string }; master?: { name: string } }
+  files: { temp?: { name: string; at?: string | null }; master?: { name: string; at?: string | null } }
 }
 
 /** What you hear: the cut's own sound, the music on its own as cut, or the
@@ -161,6 +162,21 @@ function peaksOf(buffer: AudioBuffer): Float32Array {
   return out
 }
 
+export function musicKey(asset: string, source: string, slot: string, file: string, revision?: string | null) {
+  return JSON.stringify([asset, source, slot, file, revision])
+}
+
+const previews = new Map<string, Set<(peaks: Float32Array) => void>>()
+export function watchPeaks(key: string, listener: (peaks: Float32Array) => void) {
+  const listeners = previews.get(key) ?? new Set()
+  previews.set(key, listeners)
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) previews.delete(key)
+  }
+}
+
 const loaded = new Map<string, Promise<LoadedMusic>>()
 
 /** The file, decoded once per key (a source's temp or master). */
@@ -170,9 +186,11 @@ export function loadMusic(key: string, url: string): Promise<LoadedMusic> {
     p = (async () => {
       const res = await fetch(url)
       if (!res.ok) throw new Error(`Couldn't fetch the file (${res.status})`)
-      const ab = await res.arrayBuffer()
+      const ab = await musicBytes(res, PEAKS_PER_SEC, peaks => {
+        if (loaded.get(key) === p) previews.get(key)?.forEach(listener => listener(peaks))
+      })
       const bwfStart = bwfStartOf(ab)
-      const buffer = await audioContext().decodeAudioData(ab.slice(0))
+      const buffer = await audioContext().decodeAudioData(ab)
       return { buffer, peaks: peaksOf(buffer), bwfStart }
     })()
     // Tracker selections also use this cache. Bound retained decoded audio.

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Filter project search by tool or result type. Star tools in the command palette, open screenplay and cast directly, and switch to compact tabs. Edit, reorder and filter private session items with undo.
+
+- Preview title cards over any ready project cut or stack version and try another picture without replacing a saved pin. Apply a shuffled look to one credit, a whole group, all cards or the end crawl.
+
+- Project search now opens tools and a private session list. Pin a picture position for SFX and music, queue cut changes, and export spotting and turnover reports.
+- Search tracker history and undo eligible shared VFX and music fields with conflict checks. Filter cast by outstanding suggestions and missing references.
+- Review screenplay page spans and scene breakdowns. Edit credits beside the title preview, reorder names and snap or nudge the design on frame.
+- The Mac connection screen distinguishes name lookup problems and lets you pause or resume retries.
+
 - Find tracker rows by text or list position without moving playback. Search screenplay scenes by character, dialogue or synopsis and combine words across Script Map, Character Lab review and Music Library fields.
 - SFX shows removable filter chips and the combined duration of picked sounds. Changing searches clears old picks so hidden files stay out of bulk actions.
 
@@ -60,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Tracker searches reuse results when only the playhead changes. Dialogue and comment search links keep the matching version.
+
 - Review unidentified voice clips against AAF music edits without uploading songs. Listen, exclude selected clips together and undo the batch.
 - In Music, switch between uploaded Temp and Master files at the same elapsed time. Play from cue uses the source offset when the AAF and file agree.
 - Character Lab remembers your review position in this window, shows progress and lets you skip a sample or undo its exclusion.
@@ -71,6 +82,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
 
 ### Fixed
+
+- Keep edited cue, Temp and Master waveforms visible while scrolling the cue sheet. Start drawing common PCM WAVs during download and reuse decoded audio for the same file revision.
+
+- Transcript’s Screenplay view groups script action at the front of each scene, skips omitted scenes and common PDF revision marks, and shows action handles only while arranging. Existing placements stay attached to their lines.
 
 - Update Now follows the configured server branch. NAS Workspace updates can keep an existing Studio queue and check service health before reporting success.
 

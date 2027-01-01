@@ -1,5 +1,9 @@
 'use client'
 
+import { changesForReview, downloadSheet } from '@/lib/workspace-tools'
+import { useRouteProjectId } from '@/lib/shared-uploads'
+import { SessionList } from '@/components/editorial/session-list'
+
 /**
  * Cut history for the VFX and music trackers (fork): pick an older cut to
  * look at, see what changed since the cut before, and a badge on each row.
@@ -400,7 +404,12 @@ export function ChangesSummary({
   onFilter: (f: ChangeFilter) => void
 }) {
   const { keep, replace } = useKeepReview()
+  const project=useRouteProjectId()
+  const review=React.useMemo(()=>changes?changesForReview(changes):[],[changes])
+  const [scope,setScope]=React.useState('changes')
+  const [limit,setLimit]=React.useState(30)
   if (!changes) return null
+  const visible=review.filter(r=>scope==='all'||(scope==='check'?r.pairing==='Check':r.status!=='same'||r.pairing==='Check'))
   const counts: Partial<Record<ChangeKind, number>> = { new: 0, longer: 0, shorter: 0, 're-edited': 0 }
   let unsure = 0
   for (const v of Object.values(changes.items)) {
@@ -413,6 +422,26 @@ export function ChangesSummary({
   return (
     <div className="mt-4 rounded-xl border border-border bg-bg-secondary/40 px-4 py-3 print:hidden">
       <div className="flex flex-wrap items-center gap-1.5 text-sm">
+        <details className="w-full text-xs">
+          <summary className="cursor-pointer py-1 font-medium text-accent">Review carry-forward and export {noun[1]} · {unsure} to check</summary>
+          <div className="flex flex-wrap items-center gap-2 py-2">
+            <select aria-label="Turnover scope" className="rounded bg-bg-secondary p-1" value={scope} onChange={e=>{setScope(e.target.value);setLimit(30)}}>
+              <option value="changes">Changes and uncertain</option><option value="check">Needs checking</option><option value="all">All available</option>
+            </select>
+            <button type="button" disabled={!visible.length} onClick={()=>downloadSheet(noun[1]+'-turnover',[
+              ['Comparison',noun[0],'Previous frame','Current frame','Previous cue','Delta frames','Change','Pairing','FPS','Snapshot'],
+              ...visible.map(r=>[l.title,r.name,r.previous,r.at,r.cue,r.delta,r.status,r.pairing,fps,changes.cut??''])
+            ])}>Export {visible.length} TSV</button>
+            {project&&visible.length>0&&<SessionList label="Queue review" project={project} items={visible.map(r=>({
+              title:r.name,source:noun[0],detail: [l.title,r.status,r.pairing,(r.previous??'—')+' → '+(r.at??'—')+' frames'].join(' · ')
+            }))}/>}
+          </div>
+          <p className="text-text-secondary">Previous → current record frame. Review only. Pairings stay unchanged.</p>
+          <div className="max-h-56 overflow-auto">{visible.slice(0,limit).map((r,i)=><div key={i} className="flex justify-between gap-2 border-b border-border py-1">
+            <span className="min-w-0 break-words">{r.name} · {r.status} {r.delta>0?'+':''}{r.delta}f</span>
+            <span className="shrink-0 tabular-nums">{r.previous??'—'} → {r.at??'—'} · {r.pairing}</span>
+          </div>)}{limit<visible.length&&<button type="button" onClick={()=>setLimit(limit+30)}>Show more</button>}</div>
+        </details>
         <span className="mr-1 text-text-secondary">
           Since <span className="text-text-primary">{l.title}</span> <span className="text-text-tertiary">({l.detail})</span>:
         </span>
