@@ -17,8 +17,11 @@ export function videoPoster(
   version: { id: string; is_current?: boolean | null } | null | undefined,
   assetThumbnailUrl: string | null | undefined,
   afterChange: PosterAfterChange | null,
+  // The asset response supplies the owner and URL together. The player
+  // can retain an earlier version object while the version list refreshes.
+  ownerId?: string | null,
 ): string | undefined {
-  if (!version?.is_current) return undefined
+  if (!version || (ownerId === undefined ? !version.is_current : ownerId !== version.id)) return undefined
   if (afterChange && afterChange.versionId === version.id) return afterChange.url ?? undefined
   return assetThumbnailUrl ?? undefined
 }

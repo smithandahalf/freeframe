@@ -669,7 +669,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
             restorePlace={!searchParams.get('t') && !searchParams.get('commentId')}
             comments={comments}
             className="flex-1 min-h-0"
-            poster={videoPoster(currentVersion, asset.thumbnail_url, posterAfterChange)}
+            poster={videoPoster(currentVersion, asset.thumbnail_url, posterAfterChange, asset.latest_version?.id ?? null)}
             transportExtra={
               // A chosen thumbnail (#703), in the transport bar beside the
               // playhead "Use current frame" reads. Editors and owners, the
