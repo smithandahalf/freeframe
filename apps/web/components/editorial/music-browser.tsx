@@ -1,5 +1,6 @@
 'use client'
 
+import { matchWords } from '@/lib/tool-search'
 import * as React from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -75,8 +76,8 @@ export function MusicBrowser({project,asset,shared=false}:{project?:string;asset
     if(f.startsWith('project:'))return r.projects.includes(f.slice(8))
     return true
   }
-  const rows=entries.filter(r=>includes(r,filter)&&[r.title,r.source_name,r.composer,r.publisher,r.pro,r.files?.temp?.name,r.files?.master?.name]
-    .join(' ').toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>filter==='Recently Added'?
+  const matches=matchWords(query)
+  const rows=entries.filter(r=>includes(r,filter)&&matches([r.title,r.source_name,r.composer,r.publisher,r.pro,r.files?.temp?.name,r.files?.master?.name,...r.collections])).sort((a,b)=>filter==='Recently Added'?
       b.uploaded.localeCompare(a.uploaded):a.title.localeCompare(b.title))
   const available=rows.filter(r=>!shared||!r.uses)
   const picked=available.filter(r=>selected.includes(r.id)).map(r=>r.id)
@@ -137,6 +138,7 @@ export function MusicBrowser({project,asset,shared=false}:{project?:string;asset
     <header className="my-3 flex flex-wrap items-center gap-2">
       <h1 className="mr-auto text-lg font-semibold text-text-primary">{shared?current?.name+' · Project Music':'My Music Library'}</h1>
       <input className={field} type="search" aria-label="Find music" placeholder="Find music" value={query} onChange={e=>{search(e.target.value);select([])}}/>
+      {query&&<button className={button} onClick={()=>{search('');select([])}}>{rows.length} found · Clear search</button>}
       {edit&&(!project||shared)&&<button className={button} onClick={()=>drop(true)}><Music className="mr-1 inline size-4"/>Add music files</button>}
       {!project&&<button className={button} onClick={async()=>{
         const title=window.prompt('Title of the music')?.trim()

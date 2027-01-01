@@ -27,3 +27,27 @@ Browsing shared samples uses the existing project permissions and requires no St
 Choose **Sort by time** to review a scene in sequence. **Reference + confirmed dialogue** narrows suggestions to samples where a project or similar sample match agrees with a confirmed speaker at that time. This is supporting evidence only. **Conflicting assignments** isolates samples that require an individual decision.
 
 **Play clips on page** stops if playback is interrupted. Only finished clips and loaded face previews qualify for bulk selection. Check the selected names and click **Confirm selected** before switching pages or filters. Playing clips alone saves nothing.
+
+## Placing script action
+
+Open **Transcript → Screenplay** and turn on **Script action**. The reader shows the linked script’s action under each matched scene heading. Written screenplays provide typed action paragraphs. PDF paragraph detection depends on line spacing and character cues in the extracted text. Scenes without a reliable script link stay blank. Edit the description of what actually appears on screen in **Continuity**.
+
+Drag an action to the upper or lower half of a dialogue line. You can also click the paragraph, search the cut by speaker or dialogue, then choose **Before** or **After**. The curved arrow returns a moved paragraph to its heading. These placements are shared for this cut. They leave dialogue timing, script text and Continuity summaries intact. If a paragraph changes or its target line disappears, check its placement again. Moving a scene heading still changes the shared scene boundary.
+
+## Designing a title card
+
+In **Titles and credits**, select a card. The preview shows how many cards use the current look and whether it also styles the end crawl. Choose **Style separately** before changing a shared design to give one card its own copy. **Shuffle** adds a new look to the palette. **Link this card** links the selected card to the look in the preview. **Show assigned look** leaves that preview without deleting the look.
+
+Choose **Adjust on frame** to move, scale or rotate the title. Use the nine positions for a starting point, then enter exact values beside the sliders. **Safe guides** shows a 10% inset and centre lines. The warning uses the rotated text bounds. Check shadows and individual glyphs visually. Guides stay out of PNG exports.
+
+## Finding a row without changing playback
+
+Choose **Find** in VFX, Music, ADR, Continuity, Cut List, Opticals or Picture Changes. Search across fields in any order, or enter **#232** for the 232nd row in the current filtered list. Press **Enter** for the next match, **Shift+Enter** for the previous one and **Escape** to close. The list scrolls to the row and highlights it briefly. Playback, selection and filters stay as they were.
+
+In Screenplay Writer, open **Scenes** and search for a scene number, heading, synopsis, character or dialogue. Words can come from different lines in the same scene. Press Enter to open the first result. The sidebar highlights the scene containing the current line. Script Map searches its scene IDs, headings, script names, cast, evidence and mapping notes within the selected filter.
+
+## Finding music and effects
+
+Music Library search can combine the title, composer, publisher, collection and file names. In SFX, remove individual filter chips or choose **Clear search and filters**. Typing a new query leaves **More like this**. Changing the search or filters clears the group selection. When every selected file has a known length, the total appears beside the count.
+
+**Transcribe again** keeps action placements for the same cut. A placement follows a line whose words still match at the same start time, or a unique match if the time shifted. Ambiguous or missing dialogue returns the action to the heading for review. Starting fresh deliberately clears placements. A new cut starts with its own placements. Switching from Script Map to a newly created Continuity sheet can change the scene IDs, so review placement after the switch.

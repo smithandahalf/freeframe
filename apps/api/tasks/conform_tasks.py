@@ -600,6 +600,7 @@ def continuity_sheet(asset_id: str, mode: str = "propose", ids: list | None = No
             sheet = save(rows, shots=[{"a": round(s["a"], 3), "b": round(s["b"], 3), "clip": s.get("clip") or ""} for s in shots],
                          shots_from=source, cast=cast, version_id=str(newest.id),
                          proposed_at=datetime.now(timezone.utc).isoformat(),
+                         action_script_ids=[sc["id"] for sc in scripts],
                          script_scenes=cs.script_scenes(placed))
             ids, force = None, False
         elif mode == "script":

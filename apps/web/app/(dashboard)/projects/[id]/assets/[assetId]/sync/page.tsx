@@ -479,7 +479,11 @@ function CutListView({ projectId, assetId }: { projectId: string; assetId: strin
                 Show more ({(cuts.length - shown).toLocaleString()} left)
               </button>
             )}
-            <BackToPlayhead
+            <BackToPlayhead finder={{
+              count: cuts.length, load:i=>{if(i>=shown)setShown(Math.ceil((i+1)/PAGE)*PAGE)},
+              fields: i => { const r = cuts[i]; return [names[i],timecode(r,fps),reelTimecode(r,imp)] },
+              target: i => `[data-cut-row="${i}"]`,
+            }}
               listRef={listRef}
               selector={current !== null ? `[data-cut-row="${current}"]` : null}
               onReturn={() => {

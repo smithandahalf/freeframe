@@ -21,13 +21,14 @@ function open(target:Correction){
 }
 beforeEach(()=>{vi.resetAllMocks();put.mockImplementation(async(_,body)=>({...sheet,...body}))})
 
-it('clears only a description and marks the empty value as an editor choice',async()=>{
+it('preserves the separate continuity description on heading edits',async()=>{
   get.mockResolvedValue(sheet)
   open(scene)
-  fireEvent.click(screen.getByText('Clear description'))
+  expect(screen.queryByLabelText('Description')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Location'),{target:{value:'RIVER'}})
   fireEvent.click(screen.getByText('Save scene'))
   await waitFor(()=>expect(put).toHaveBeenCalledWith('/assets/film/continuity/sheet',{
-    rows:[earlier,{...row,description:'',by:{description:'you'}}]}))
+    rows:[earlier,{...row,location:'RIVER',by:{description:'claude',location:'you'}}]}))
   expect(patch).not.toHaveBeenCalled()
 })
 
@@ -67,7 +68,8 @@ it('updates a manual speaker and words together',async()=>{
 it('refuses a stale sheet and does not overwrite another editor',async()=>{
   get.mockResolvedValue({...sheet,rows:[row]})
   open(scene)
-  fireEvent.click(screen.getByText('Clear description'))
+  expect(screen.queryByLabelText('Description')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Location'),{target:{value:'RIVER'}})
   fireEvent.click(screen.getByText('Save scene'))
   expect(await screen.findByRole('alert')).toHaveTextContent('Continuity changed')
   expect(put).not.toHaveBeenCalled()

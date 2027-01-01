@@ -258,6 +258,10 @@ def _editable(db: Session, asset_id: uuid.UUID, version_id: uuid.UUID, user: Use
     asset, version = _asset_and_version(db, asset_id, version_id)
     require_project_role(db, asset.project_id, user, ProjectRole.editor)
     transcript = _ready_transcript(db, version)
+    # A concurrent placement also writes memory. Read it under the same lock.
+    db.refresh(transcript, with_for_update=True)
+    if transcript.status.value != "ready":
+        raise HTTPException(409, "Transcript changed. Refresh before editing.")
     segments = [dict(s) for s in (transcript.segments or [])]
     if expect_count is not None and expect_count != len(segments):
         raise HTTPException(
@@ -460,3 +464,95 @@ def speakers_batch(
             memory = tm.exclude_speaker(memory, n.strip(), on=False)
     transcript.memory = memory
     return _save(db, transcript, segments)
+
+
+@router.get("/assets/{asset_id}/versions/{version_id}/transcript/script-actions")
+def script_actions(asset_id: uuid.UUID, version_id: uuid.UUID, db: Session = Depends(get_db),
+                   current_user: User = Depends(get_current_user), mapped: bool = False):
+    from ..services.project_scripts import load_script
+    from ..services.script_actions import action_scenes
+
+    asset, version = _asset_and_version(db, asset_id, version_id)
+    require_asset_access(db, asset, current_user)
+    require_project_role(db, asset.project_id, current_user, ProjectRole.viewer)
+    transcript = _ready_transcript(db, version)
+    ids = transcript.script_asset_ids or ([transcript.script_asset_id] if transcript.script_asset_id else [])
+    legacy_names = {}
+    if mapped:
+        # The map can select different drafts, even on a transcript without scripts.
+        from ..services import script_map
+        ids = (script_map.read_state(version.id) or {}).get("script_ids") or []
+    else:
+        from ..models.continuity import ContinuityDoc
+        from ..services.continuity_sheet import SHEET_KEY
+
+        doc = db.get(ContinuityDoc, asset.id)
+        sheet = ((doc.edits or {}).get(SHEET_KEY) if doc else None) or {}
+        if sheet.get("version_id") == str(version.id):
+            # A scene key starts with an ordinal. Preserve the order at proposal
+            # time, even when the transcript is later linked to another draft.
+            if "action_script_ids" in sheet:
+                ids = sheet["action_script_ids"]
+            else:
+                for scene in sheet.get("script_scenes") or []:
+                    if scene.get("script"):
+                        legacy_names.setdefault(scene.get("script_index"), set()).add(scene["script"])
+    scenes = []
+    missing = 0
+
+    def pages(session, script):
+        require_asset_access(session, script, current_user)
+        return _script_pages(session, script)
+
+    for index, sid in enumerate(ids[:6]):
+        try:
+            elements = []
+            name, source = load_script(db, asset.project_id, uuid.UUID(str(sid)), pages, elements=elements)
+        except (HTTPException, ValueError):
+            missing += 1
+            continue
+        if index in legacy_names and legacy_names[index] != {name}:
+            missing += 1
+            continue
+        scenes.extend(action_scenes(source, name, index, str(sid), elements))
+    return {"scenes": scenes, "missing": missing,
+            "placements": (transcript.memory or {}).get("script_positions", {})}
+
+
+class ActionPosition(BaseModel):
+    block: str = Field(pattern=r"^[0-9a-f]{64}$")
+    scene: str = Field(min_length=1, max_length=200)
+    line: int | None = Field(default=None, ge=0)
+    after: bool = False
+    revision: str = Field(max_length=64)
+
+
+@router.patch("/assets/{asset_id}/versions/{version_id}/transcript/script-actions")
+def move_script_action(asset_id: uuid.UUID, version_id: uuid.UUID, body: ActionPosition,
+                       db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    asset, version = _asset_and_version(db, asset_id, version_id)
+    require_asset_access(db, asset, current_user)
+    require_project_role(db, asset.project_id, current_user, ProjectRole.editor)
+    transcript = db.query(Transcript).filter(Transcript.version_id == version.id).with_for_update().first()
+    if (not transcript or transcript.status.value != "ready" or not transcript.updated_at
+            or transcript.updated_at.isoformat() != body.revision):
+        raise HTTPException(409, "Transcript changed. Refresh before moving an action.")
+    memory = dict(transcript.memory or {})
+    positions = dict(memory.get("script_positions") or {})
+    key = body.scene + "/" + body.block
+    if body.line is None:
+        positions.pop(key, None)
+    else:
+        if body.line >= len(transcript.segments or []) or (key not in positions and len(positions) >= 5000):
+            raise HTTPException(422, "Invalid action placement.")
+        start = transcript.segments[body.line]["start"]
+        if sum(line["start"] == start for line in transcript.segments) != 1:
+            raise HTTPException(409, "These lines start together. Choose a different line.")
+        positions[key] = {"start": start, "after": body.after}
+        anchor = tm.line_anchor(transcript.segments[body.line])
+        if anchor:
+            positions[key]["anchor"] = anchor
+    transcript.memory = {**memory, "script_positions": positions}
+    db.commit()
+    db.refresh(transcript)
+    return {"placements": positions, "updated_at": transcript.updated_at.isoformat()}

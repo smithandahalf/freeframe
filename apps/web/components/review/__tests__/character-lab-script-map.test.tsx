@@ -105,3 +105,18 @@ it('narrows the scene menu by character without editing the scene sheet',async()
   expect(menu.querySelector('option[value="b"]')).toBeNull()
   expect(post).not.toHaveBeenCalled()
 })
+
+it('reads action from the mapped draft when the transcript has no linked script', async () => {
+  get.mockImplementation(async (path: string) => {
+    if (path.endsWith('/continuity/sheet')) return {version_id:'cut',rows:[]}
+    if (path.endsWith('/script-map')) return {status:'ready',script_ids:['draft'],scenes:[
+      {id:'A1',script_index:0,n:1,status:'in_cut',heading:'INT. ROOM',start:1,end:5},
+    ]}
+    if (path.endsWith('/script-actions?mapped=true')) return {placements:{},scenes:[
+      {script:'draft',n:1,key:'A',heading:'INT. ROOM',blocks:[{id:'b',text:'A lamp falls.'}]},
+    ]}
+  })
+  openScreenplay()
+  expect(await screen.findByText('A lamp falls.')).toBeInTheDocument()
+  expect(get).toHaveBeenCalledWith('/assets/film/versions/cut/transcript/script-actions?mapped=true')
+})

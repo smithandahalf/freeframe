@@ -68,13 +68,14 @@ def _likely_name(line: str) -> bool:
     return True
 
 
-def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dict]:
+def breakdown(pages: list[str], script_name: str, script_index: int, *, collect_actions=False) -> list[dict]:
     """The scenes of one script, in order."""
     scenes: list[dict] = []
     cur: dict | None = None
     seq = 0
     for page_no, page in enumerate(pages, start=1):
         character = None
+        paragraph = None
         for raw in (page or "").splitlines():
             line = raw.strip()
             bare = line
@@ -94,6 +95,9 @@ def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dic
                     "heading": _norm(bare), "page": page_no, "lines": 0,
                     "characters": [], "action": "", "blocks": [], "text": [],
                 }
+                if collect_actions:
+                    cur["paragraphs"] = []
+                    paragraph = None
                 scenes.append(cur)
                 character = None
                 continue
@@ -101,11 +105,13 @@ def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dic
                 continue
             cur["lines"] += 1
             if not line:
+                paragraph = None
                 character = None
                 continue
             cur["text"].append(line)
             mc = _NAME_COLON.match(raw)
             if mc:
+                paragraph = None
                 name = _display(mc.group(1))
                 if name not in cur["characters"]:
                     cur["characters"].append(name)
@@ -115,6 +121,7 @@ def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dic
             if _is_cue(line) and _likely_name(line):
                 # Listed once it has dialogue (below): a line in capitals
                 # in the action ("A CRACK OF THUNDER.") isn't a character.
+                paragraph = None
                 character = _display(line)
                 cur["blocks"].append({"character": character, "text": ""})
                 continue
@@ -123,8 +130,14 @@ def breakdown(pages: list[str], script_name: str, script_index: int) -> list[dic
                     continue
                 b = cur["blocks"][-1]
                 b["text"] = (b["text"] + " " + line).strip()
-            elif not cur["action"]:
-                cur["action"] = line
+            else:
+                if not cur["action"]:
+                    cur["action"] = line
+                if collect_actions and not re.fullmatch(r"(?:\d+\.?|CUT TO:|FADE (?:IN|OUT)[:.]?)", line):
+                    if paragraph is None:
+                        paragraph = []
+                        cur["paragraphs"].append(paragraph)
+                    paragraph.append(line)
     out = []
     for s in scenes:
         s["blocks"] = [b for b in s["blocks"] if b["text"]]

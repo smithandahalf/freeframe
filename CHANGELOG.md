@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Find tracker rows by text or list position without moving playback. Search screenplay scenes by character, dialogue or synopsis and combine words across Script Map, Character Lab review and Music Library fields.
+- SFX shows removable filter chips and the combined duration of picked sounds. Changing searches clears old picks so hidden files stay out of bulk actions.
+
+- Transcript’s Screenplay view shows linked script action separately from Continuity summaries. Drag a paragraph to dialogue, search for a line to place it, or return it to the heading.
+- Title Designer shows how many cards share a look, offers a separate style for one card, and adds numeric controls, nine placement presets and optional safety guides. Shuffle creates a new look.
+
 - When Workspace runs at the main address and the separate preview is offline, old preview project links reopen at the main address with their selected cut and tool.
 
 - Drag a Screenplay heading above or below dialogue and confirm its new time. Continuity and Character Lab use the corrected scene break. Script Map shows the Continuity range alongside a matching estimate when the times differ.
@@ -46,11 +52,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Workspace preview: Character Lab saves reports and group names per cut on this device. Studio scans can run in the background, show measured stage progress and resume after reloading Review.
 - Workspace preview: Character Lab groups manual scans, imports and reference matching under Advanced. Dialogue supports editing before analysis.
 - Workspace preview: Character Lab remembers a paired Mac Studio across reloads and uses the default signed media endpoint for Studio downloads even when Review uses a private NAS address.
-- Workspace preview: Screenplay editors can fix dialogue and speakers, correct or clear scene descriptions, and move or remove a Continuity break without deleting dialogue.
+- Workspace preview: Screenplay editors can fix dialogue and speakers and move or remove a Continuity break without deleting dialogue.
 - Workspace preview: Smart Cleanup opens over the transcript and confirms saves on one line. Editorial tools return directly to Review within the preview.
 - Workspace preview: Character Lab can send the current uploaded cut to a paired Mac Studio for anonymous grouping. Manual scans remain available under Groups.
 - Workspace preview: Script Map, Continuity, Screenplay and Character Lab share scene-number suggestions from matching AAF picture clips and dialogue timing. Expand an AAF label to inspect its evidence. Only an editor can save a number in Continuity.
-- Workspace preview: Screenplay highlights the current speaker and estimates each word’s position from line timing. The timer follows the dialogue line or, between lines, the current scene. Active scene descriptions appear in bold.
+- Workspace preview: Screenplay highlights the current speaker and estimates each word’s position from line timing. The timer follows the dialogue line or, between lines, the current scene. Script action under the active heading appears in bold.
 
 ### Changed
 

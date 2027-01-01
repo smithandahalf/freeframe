@@ -17,6 +17,7 @@ import { AlertTriangle, ArrowRight, Download, Share2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { downloadAuthed } from '@/lib/tracker-export'
 import { cutLabel, type CutInfo } from '@/lib/edit-history'
+import { RowFinder } from '@/components/editorial/row-finder'
 import { DIFF_KIND, diffCsv, eventName, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
 import { MenuAction, ToolbarMenu } from '@/components/editorial/tracker-toolbar'
 import { ResizableTh, useTableColumns, useColumnOrder } from '@/lib/table-columns'
@@ -274,6 +275,11 @@ export default function ChangesPage({ params }: { params: Promise<{ id: string; 
                   {musicTouched.size} music cue{musicTouched.size === 1 ? '' : 's'} touched
                 </Chip>
               )}
+              <RowFinder list={layoutList} source={{
+                count: shown.length,
+                fields:i=>{const c=shown[i];return [DIFF_KIND[c.kind].label,eventName(c.old),eventName(c.new),c.old?.tape,c.new?.tape,c.vfx,c.music]},
+                target:i=>`[data-change-row="${numberOf(shown[i])}"]`,
+              }}/>
               <span className="text-xs text-text-tertiary">· {data.counts.unchanged ?? 0} events the same</span>
             <div className="ff-context ml-auto flex items-center gap-3 truncate px-2 text-xs text-text-secondary">
                 {playingAt && changes[playingAt - 1] && <>

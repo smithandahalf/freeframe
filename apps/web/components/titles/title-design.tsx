@@ -12,6 +12,7 @@ import { Check, ImageDown, Loader2, Move } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { DEFAULT_LOOK, FONTS, canvasBlob, downloadBlob, drawCard, fontsReady, safeName, type CardBox, type Look, type TitleItem } from '@/lib/titles'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { titleBounds } from '@/lib/title-layout'
 import { cn } from '@/lib/utils'
 
 /** A frame of the cut behind a card. */
@@ -55,6 +56,7 @@ export function CardPreview({
   onLook?: (patch: Partial<Look>) => void
 }) {
   const ref = React.useRef<HTMLCanvasElement>(null)
+  const [guides, setGuides] = React.useState(false)
   const [handles, setHandles] = React.useState(false)
   const [box, setBox] = React.useState<CardBox | null>(null)
   // The picture comes straight from the review stream (fast to seek), not a
@@ -122,10 +124,10 @@ export function CardPreview({
     if (!c) return
     const raf = requestAnimationFrame(() => {
       const b = drawCard(c.getContext('2d')!, c.width, c.height, look, item)
-      if (handles) setBox(b)
+      if (handles || guides) setBox(b)
     })
     return () => cancelAnimationFrame(raf)
-  }, [look, item, fontTick, handles])
+  }, [look, item, fontTick, handles, guides])
   return (
     <div className="group relative aspect-video w-full bg-black">
       {src && (
@@ -144,6 +146,15 @@ export function CardPreview({
         <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">{stillError}</span>
       )}
       <canvas ref={ref} width={1280} height={720} className="absolute inset-0 h-full w-full" />
+      {guides && <div aria-hidden className="pointer-events-none absolute inset-[10%] border border-dashed border-white/60">
+        <div className="absolute inset-y-0 left-1/2 border-l border-white/25" />
+        <div className="absolute inset-x-0 top-1/2 border-t border-white/25" />
+      </div>}
+      <button type="button" aria-pressed={guides} aria-label="Title safe guides" onClick={() => setGuides(v => !v)}
+        title="Show a 10% inset and centre guides on the preview only"
+        className="absolute bottom-2 left-2 z-10 rounded bg-black/75 px-2 py-1 text-[11px] text-white hover:bg-black">
+        {guides && box ? titleBounds(look, box, 1280, 720) : 'Safe guides'}
+      </button>
       {onLook && (
         <>
           <button
@@ -153,7 +164,7 @@ export function CardPreview({
             title="Move, size and turn the title by hand on the frame"
             className={cn(
               'absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium shadow',
-              handles ? 'bg-accent text-text-inverse' : 'bg-black/60 text-white/80 opacity-0 hover:bg-black/75 group-hover:opacity-100',
+              handles ? 'bg-accent text-text-inverse' : 'bg-black/70 text-white hover:bg-black',
             )}
           >
             <Move className="h-3 w-3" /> {handles ? 'Done' : 'Adjust on frame'}
@@ -320,7 +331,7 @@ function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook:
         />
       </div>
       {!!look.rotate && (
-        <span className="absolute bottom-2 left-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] text-white/80">{look.rotate}°</span>
+        <span className="absolute bottom-2 left-1/2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] text-white/80">{look.rotate}°</span>
       )}
     </div>
   )
@@ -408,11 +419,11 @@ export function LookEditor({
 }) {
   const row = 'flex items-center gap-2 text-xs text-text-secondary'
   const sel = 'min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-1.5 py-1 text-xs text-text-primary'
-  const num = (v: string, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number(v) || lo))
+
   return (
     <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
       <div className={row}>
-        <input value={look.name} onChange={(e) => onChange({ name: e.target.value })} className={cn(sel, 'font-medium')} />
+        <input aria-label="Look name" value={look.name} onChange={(e) => onChange({ name: e.target.value })} className={cn(sel, 'font-medium')} />
         <button
           type="button"
           onClick={onUseForCrawl}
@@ -425,30 +436,34 @@ export function LookEditor({
       </div>
       <p className="pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">Names</p>
       <div className={row}>
-        <select value={look.font} onChange={(e) => onChange({ font: e.target.value })} className={sel} style={{ fontFamily: `"${look.font}"` }}>
+        <select aria-label="Name font" value={look.font} onChange={(e) => onChange({ font: e.target.value })} className={sel} style={{ fontFamily: `"${look.font}"` }}>
           {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
-        <select value={look.weight} onChange={(e) => onChange({ weight: Number(e.target.value) })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
+        <select aria-label="Name weight" value={look.weight} onChange={(e) => onChange({ weight: Number(e.target.value) })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
           {[300, 400, 500, 600, 700, 800].map((w) => <option key={w} value={w}>{w}</option>)}
         </select>
-        <input type="color" value={look.color} onChange={(e) => onChange({ color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
+        <input aria-label="Name colour" type="color" value={look.color} onChange={(e) => onChange({ color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
       </div>
       <div className={row}>
-        Size <input type="range" min={16} max={240} value={look.size} onChange={(e) => onChange({ size: num(e.target.value, 16, 240) })} className="flex-1 accent-[var(--accent)]" />
-        Spacing <input type="range" min={-5} max={40} value={Math.round(look.tracking * 100)} onChange={(e) => onChange({ tracking: Number(e.target.value) / 100 })} className="flex-1 accent-[var(--accent)]" />
+        <Measure name="Name size" value={look.size} min={16} max={240} unit="px" set={size => onChange({size})} />
+      </div>
+      <div className={row}>
+        <Measure name="Spacing" value={Math.round(look.tracking * 100)} min={-5} max={40} unit="%" set={v => onChange({tracking:v/100})} />
         <label className="flex items-center gap-1"><input type="checkbox" checked={look.upper} onChange={(e) => onChange({ upper: e.target.checked })} className="accent-[var(--accent)]" /> CAPS</label>
       </div>
       <p className="pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">Role</p>
       <div className={row}>
-        <select value={look.role_font} onChange={(e) => onChange({ role_font: e.target.value })} className={sel} style={{ fontFamily: `"${look.role_font}"` }}>
+        <select aria-label="Role font" value={look.role_font} onChange={(e) => onChange({ role_font: e.target.value })} className={sel} style={{ fontFamily: `"${look.role_font}"` }}>
           {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
-        <input type="color" value={look.role_color} onChange={(e) => onChange({ role_color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
+        <input aria-label="Role colour" type="color" value={look.role_color} onChange={(e) => onChange({ role_color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
         <label className="flex items-center gap-1"><input type="checkbox" checked={look.role_upper} onChange={(e) => onChange({ role_upper: e.target.checked })} className="accent-[var(--accent)]" /> CAPS</label>
       </div>
       <div className={row}>
-        Size <input type="range" min={10} max={100} value={look.role_size} onChange={(e) => onChange({ role_size: num(e.target.value, 10, 100) })} className="flex-1 accent-[var(--accent)]" />
-        <select value={look.stack} onChange={(e) => onChange({ stack: e.target.value as Look['stack'] })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
+        <Measure name="Role size" value={look.role_size} min={10} max={100} unit="px" set={role_size => onChange({role_size})} />
+      </div>
+      <div className={row}>
+        <select aria-label="Role layout" value={look.stack} onChange={(e) => onChange({ stack: e.target.value as Look['stack'] })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
           <option value="role_above">Role above names</option>
           <option value="inline">Role and name on one line</option>
         </select>
@@ -463,28 +478,47 @@ export function LookEditor({
         <label className="ml-auto flex items-center gap-1"><input type="checkbox" checked={look.shadow} onChange={(e) => onChange({ shadow: e.target.checked })} className="accent-[var(--accent)]" /> Shadow</label>
       </div>
       <div className={row}>
-        Across <input type="range" min={0} max={100} value={look.x} onChange={(e) => onChange({ x: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
-        Down <input type="range" min={0} max={100} value={look.y} onChange={(e) => onChange({ y: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
+        <div role="group" aria-label="Position on frame" className="grid shrink-0 grid-cols-3 gap-1 rounded-md bg-bg-primary p-1.5">
+          {[18,50,82].map((y,j) => (['left','center','right'] as const).map((align,i) => {
+            const x = [10,50,90][i]
+            const label = ['Upper','Middle','Lower'][j] + ' ' + align
+            return <button key={label} type="button" aria-label={label} title={label}
+              aria-pressed={look.x===x && look.y===y && look.align===align}
+              onClick={() => onChange({x,y,align})}
+              className="h-5 w-6 rounded-sm bg-bg-tertiary hover:bg-bg-hover aria-pressed:bg-accent">·</button>
+          }))}
+        </div>
+        <div className="min-w-0 flex-1 space-y-1">
+          <Measure name="X" value={look.x} min={0} max={100} unit="%" set={x => onChange({x})} />
+          <Measure name="Y" value={look.y} min={0} max={100} unit="%" set={y => onChange({y})} />
+        </div>
       </div>
       <div className={row}>
-        Turn <input type="range" min={-180} max={180} step={0.5} value={look.rotate ?? 0} onChange={(e) => onChange({ rotate: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
-        <button type="button" onClick={() => onChange({ rotate: 0 })} title="Level" className="w-12 rounded bg-bg-tertiary px-1 py-0.5 text-right font-mono hover:bg-bg-hover">
-          {(look.rotate ?? 0).toFixed(1)}°
-        </button>
-      </div>
-      <div className="flex flex-wrap gap-1.5 pt-1">
-        {[
-          ['Centre', 50, 50, 'center'],
-          ['Lower left', 8, 80, 'left'],
-          ['Lower right', 92, 80, 'right'],
-          ['Upper left', 8, 18, 'left'],
-          ['Lower centre', 50, 82, 'center'],
-        ].map(([l, x, y, a]) => (
-          <button key={l as string} type="button" onClick={() => onChange({ x: x as number, y: y as number, align: a as Look['align'] })} className="rounded-full bg-bg-tertiary px-2.5 py-1 text-[11px] text-text-secondary hover:bg-bg-hover">
-            {l}
-          </button>
-        ))}
+        <Measure name="Turn" value={look.rotate ?? 0} min={-180} max={180} step={0.5} unit="°" set={rotate => onChange({rotate})} />
+        <button type="button" onClick={() => onChange({rotate:0})} className="text-accent">Level</button>
       </div>
     </div>
   )
+}
+
+function Measure({name,value,min,max,unit,step=1,set}:{
+  name:string; value:number; min:number; max:number; unit:string; step?:number; set:(v:number)=>void
+}) {
+  const [draft,setDraft] = React.useState<string | null>(null)
+  return <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-text-secondary">
+    <span>{name}</span>
+    <input aria-label={name} type="range" min={min} max={max} step={step} value={value}
+      onChange={e=>set(e.target.valueAsNumber)} className="min-w-0 flex-1 accent-[var(--accent)]" />
+    <input type="number" aria-label={name+' value'} min={min} max={max} step={step}
+      className="w-16 rounded border border-border bg-bg-tertiary px-1 py-1 text-right tabular-nums text-text-primary"
+      value={draft ?? Number(value.toFixed(2))} onChange={e=>setDraft(e.target.value)}
+      onBlur={()=>{
+        if(draft && Number.isFinite(Number(draft))) set(Math.max(min,Math.min(max,Math.round(Number(draft)/step)*step)))
+        setDraft(null)
+      }} onKeyDown={e=>{
+        if(e.key==='Enter') e.currentTarget.blur()
+        if(e.key==='Escape'){e.stopPropagation();setDraft(null)}
+      }}/>
+    <span className="w-4">{unit}</span>
+  </div>
 }

@@ -35,3 +35,13 @@ it('protects cues and shows project fields',async()=>{
   expect(screen.getByText('Usage fee')).toBeVisible()
   expect(screen.getByText('Clearance')).toBeVisible()
 })
+
+it('combines words from separate music fields and clears the search',async()=>{
+  vi.mocked(api.post).mockResolvedValue(data)
+  render(<SWRConfig value={{provider:()=>new Map()}}><MusicBrowser/></SWRConfig>)
+  await screen.findByLabelText('Select Night')
+  fireEvent.change(screen.getByLabelText('Find music'),{target:{value:'FILE night'}})
+  expect(screen.queryByLabelText('Select Day')).toBeNull()
+  fireEvent.click(screen.getByText('1 found · Clear search'))
+  expect(screen.getByLabelText('Select Day')).toBeVisible()
+})

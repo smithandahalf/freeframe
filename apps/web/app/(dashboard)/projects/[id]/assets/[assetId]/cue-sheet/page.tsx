@@ -782,7 +782,11 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
               </TrackerRows>
             </tbody>
             </table>
-            <BackToPlayhead listRef={playListRef} selector={playSelector} />
+            <BackToPlayhead finder={{
+              count: cues.length,
+              fields: i => { const r = cues[i]; return [r.cue_number,timecode(r.record_in,fps),timecode(r.record_out,fps),r.title,r.source_name,r.composer,r.publisher,r.scene,r.scene_hint,r.notes] },
+              target: i => `[data-cue-row="${i}"]`,
+            }} listRef={playListRef} selector={playSelector} />
           </div>
         )}
         {imp && canEdit && (hiddenCues.length > 0 || hiddenMusic.length > 0) && (

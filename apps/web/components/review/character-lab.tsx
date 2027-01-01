@@ -1,5 +1,7 @@
 'use client'
 
+import { matchWords } from '@/lib/tool-search'
+
 import { SavedCutCheck } from './saved-cut-check'
 import { workspaceEnabled } from '@/lib/workspace-mode'
 import type { Assignment } from '@/lib/workspace-speakers'
@@ -35,6 +37,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { menuContentClass, menuItemClass } from '@/components/shared/item-menu'
 import { ChevronDown, GripVertical, Pencil } from 'lucide-react'
 import { ScreenplayEdit, correctScene, type Correction } from './screenplay-edit'
+import { useScriptActions } from './script-actions'
 import { LiveWords, ReadingTimer } from './live-screenplay'
 import { StudioReview } from './studio-review'
 import useSWR from 'swr'
@@ -336,15 +339,15 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     return changeMatch(name?'Linked '+description+' to '+name:'Unlinked '+description,
       Object.fromEntries(items.map(c=>[c.id,name])),refs)
   }
-  const query=filter.trim().toLowerCase()
-  const matches=mode!=='Groups'?[]:groups.filter(([id])=>[groupTitle(id),lab?.labels[id],guesses[id]].some(s=>s?.toLowerCase().includes(query)))
+  const query=matchWords(filter)
+  const matches=mode!=='Groups'?[]:groups.filter(([id])=>query([groupTitle(id),lab?.labels[id],guesses[id]]))
   const turns=groups.find(([id])=>id===group)?.[1]??[]
   const proposals=React.useMemo(()=>{
     if(mode!=='Dialogue'&&mode!=='Review')return []
     const proposals=lab?voiceProposals(lab,candidates,segments):[]
     return segments.map((s,i)=>({s,i,...(proposals[i]??{name:'',why:'',review:false,evidence:[],confidence:''})}))
   },[mode,segments,lab,candidates])
-  const results=proposals.filter(p=>mode!=='Review'||(!confirmed(p.s)&&(p.review||p.name&&p.name!==p.s.speaker))).filter(p=>[p.name,p.why,p.confidence,...p.evidence,p.s.text,p.s.speaker].some(s=>s?.toLowerCase().includes(query)))
+  const results=proposals.filter(p=>mode!=='Review'||(!confirmed(p.s)&&(p.review||p.name&&p.name!==p.s.speaker))).filter(p=>query([p.name,p.why,p.confidence,...p.evidence,p.s.text,p.s.speaker]))
   const lines=React.useMemo(()=>{
     if(mode!=='Screenplay')return []
     const text=segments.map((s,i)=>({start:s.start,i,scene:null as SheetRow|null}))
@@ -352,6 +355,8 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     // gets its own negative index so following one never mounts every scene.
     return [...text,...scenes.map((scene,index)=>({start:scene.start,i:-1-index,scene}))].sort((a,b)=>a.start-b.start || (a.scene && b.scene ? 0 : a.i-b.i))
   },[segments,scenes,mode])
+  const scriptActions=useScriptActions(mode==='Screenplay'&&actions&&!inline?.visible&&!archiveOnly&&!!scenes.length,
+    asset,version,revision,scenes,segments,hasSheet?undefined:map)
   const lineFilter = inline?.visible
   const readingRows = React.useMemo(() => lineFilter
     ? lines.filter(row => !row.scene && lineFilter.has(row.i))
@@ -410,7 +415,7 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
   const [dropLine,setDropLine]=React.useState<{i:number;after:boolean}|null>(null)
   const endMove=()=>{setMoving(null);setDropLine(null);manual.current=Date.now()+5000}
   const placeHeading=(e:React.DragEvent<HTMLDivElement>,i:number,drop=false)=>{
-    if(!moving)return
+    if(!moving&&!scriptActions.drag)return
     e.preventDefault()
     e.stopPropagation()
     const rect=e.currentTarget.getBoundingClientRect()
@@ -424,6 +429,12 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     }
     endMove()
     setError('');setMessage('')
+    if(scriptActions.drag){
+      if (segments[i-1]?.start===line.start || next?.start===line.start)
+        return setError('These lines start together. Choose a different line.')
+      return scriptActions.drop(i,after)
+    }
+    if(!moving)return
     if(moving.sheet!==sheet || moving.revision!==revision || moving.sheet.version_id!==version)
       return setError('The cut changed. Please drag the heading again.')
     if((after && at<=line.start)||(!after && segments[i-1]?.start===at))
@@ -435,14 +446,14 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
     }catch(err){setError(err instanceof Error?err.message:'Choose a different scene break.')}
   }
   React.useEffect(()=>{
-    if(moving||inline?.visible||mode!=='Screenplay'||(reading<0&&followScene<0)||Date.now()<manual.current)return
+    if(moving||scriptActions.drag||inline?.visible||mode!=='Screenplay'||(reading<0&&followScene<0)||Date.now()<manual.current)return
     const list=script.current
     const row=followScene >= 0
       ? list?.querySelector<HTMLElement>('[data-active-scene]')
       : list?.querySelector<HTMLElement>('[data-reading="'+reading+'"]')?.parentElement
     if(list&&row && (row.offsetTop < list.scrollTop+24 || row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight-36))
       list.scrollTop=Math.max(0,row.offsetTop-list.clientHeight*.4)
-  },[reading,followScene,mode,lines,actions,times,inline?.visible,moving])
+  },[reading,followScene,mode,lines,actions,times,inline?.visible,moving,scriptActions.drag])
   const [remember,setRemember]=React.useState(true)
   const libraryCode=React.useRef<HTMLInputElement>(null)
   async function pairLibrary(){
@@ -1022,7 +1033,8 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
       busy={busy} correct={editLine} save={save} canSave={canSave} audition={audition}
       candidates={candidates} projectNames={projectNames} scriptNames={scriptNames} link={link} />}{undoBar}</>:mode==='Screenplay'?<>
       <div className="flex flex-wrap items-center gap-3">
-        <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Scene descriptions</label>
+        <label><input type="checkbox" checked={actions} onChange={e=>setActions(e.target.checked)}/> Script action</label>
+        {scriptActions.status&&<span role="status" className="text-xs text-text-secondary">{scriptActions.status}</span>}
         <label title="Word positions are estimated from each line’s start and end times."><input type="checkbox" checked={words} onChange={e=>setWords(e.target.checked)}/> Words (estimated)</label>
         <label><input type="checkbox" checked={times} onChange={e=>setTimes(e.target.checked)}/> Times</label>
         <label><input type="checkbox" checked={paper} onChange={e=>setPaper(e.target.checked)}/> Paper</label>
@@ -1079,10 +1091,12 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
               {hasSheet&&<GripVertical aria-hidden className="mr-1 inline opacity-60" size={15}/>}
               {[r.number,r.int_ext,r.location,r.dn].filter(Boolean).join('  ')||'Scene'}</button>
             <SceneEvidence match={evidenceByScene.get(r.id)} />
-            {actions&&r.description&&<p className={r===currentScene?'mt-2 font-bold':'mt-2'}>{r.description}</p>}
-          </section>:<div key={i} className="relative"
+            {scriptActions.render('scene-'+r.id,r===currentScene)}
+          </section>:<React.Fragment key={i}>
+            {scriptActions.render('before-'+i)}
+            <div className="relative"
             onDragOver={e=>placeHeading(e,i)} onDrop={e=>placeHeading(e,i,true)}>
-            {moving&&dropLine?.i===i&&
+            {(moving||scriptActions.drag)&&dropLine?.i===i&&
               <div aria-hidden className={'pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-teal-400 '+(dropLine.after?'bottom-0':'top-0')}/>}
             <button type="button" aria-label={'Edit line '+(i+1)} title="Edit speaker and dialogue"
               className="absolute right-1 top-1 rounded p-1 opacity-60 hover:bg-accent/10 hover:opacity-100"
@@ -1095,7 +1109,8 @@ export function CharacterLab({inline,onRead,archiveOnly=false,initialView="Chara
             {times&&<span className="block text-[11px] opacity-60">{tc(start)}</span>}
             {!inline&&<span style={speakerStyle(segments[i].speaker,paper,segments[i].speaker_confidence)} className={'block text-center uppercase '+(active===i?'font-bold':'')}>{segments[i].speaker||'Unknown'}</span>}
             {inline?.visible?inline.highlight(segments[i].text):active===i&&words?<LiveWords line={segments[i]} />:segments[i].text}
-          </button></div>}
+          </button></div>
+          {scriptActions.render('after-'+i)}</React.Fragment>}
           </TranscriptRows>
         </article>
       </div>

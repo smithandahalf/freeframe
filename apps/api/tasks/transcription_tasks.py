@@ -321,12 +321,13 @@ def _carry_over(db, transcript: Transcript, segments: list) -> list:
         if memory.get("fresh"):
             transcript.memory = {}
             return segments
+        positions = memory.get("script_positions") or {}
         own = transcript.script_asset_ids
         script_ids = list(own) if isinstance(own, list) else []
         # Its own session: the job's session is left exactly as it was.
         side = SessionLocal()
         try:
-            if not (memory.get("carry") or memory.get("removed") or memory.get("excluded")):
+            if not (positions or memory.get("carry") or memory.get("removed") or memory.get("excluded")):
                 version = side.query(AssetVersion).filter(AssetVersion.id == transcript.version_id).first()
                 if version is not None:
                     prev = (
@@ -350,6 +351,8 @@ def _carry_over(db, transcript: Transcript, segments: list) -> list:
         if script_ids:
             transcript.script_asset_ids = [str(x) for x in script_ids]
         kept = {k: v for k, v in memory.items() if k in ("removed", "excluded")}
+        if positions:
+            kept["script_positions"] = tm.remap_positions(positions, out)
         transcript.memory = {**tm.remember(kept, out), "carried": counts if any(counts.values()) else None}
         return out
     except Exception:  # noqa: BLE001 - a plain transcript is better than none

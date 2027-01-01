@@ -133,3 +133,15 @@ it('links to the adjusted Continuity start without rewriting the script estimate
   expect(screen.getByTitle('Play this scene')).toHaveAttribute('href',expect.stringContaining('&t=0'))
   expect(api.post).not.toHaveBeenCalled()
 })
+
+it('finds cast and heading together without remapping the script',async()=>{
+  state.now={...made,status:'ready',scenes:[{...pickup,characters:['Leo']},{...pickup,id:'B9',heading:'INT. SHOP',characters:['Mia']}]}
+  await open()
+  const field=await screen.findByLabelText('Search mapped scenes')
+  fireEvent.change(field,{target:{value:'leo park'}})
+  expect(screen.getByText('EXT. PARK')).toBeVisible()
+  expect(screen.queryByText('INT. SHOP')).toBeNull()
+  fireEvent.click(screen.getByText('1 found · Clear'))
+  expect(screen.getByText('INT. SHOP')).toBeVisible()
+  expect(api.post).not.toHaveBeenCalled()
+})

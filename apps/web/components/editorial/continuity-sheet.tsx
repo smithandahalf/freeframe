@@ -802,7 +802,11 @@ export function ContinuitySheet({
               </TrackerRows>
             </tbody>
           </table>
-          <BackToPlayhead listRef={sceneListRef} selector={liveScene ? `#crow-${liveScene}` : null} />
+          <BackToPlayhead finder={{
+              count: rows.length,
+              fields: i => { const r = rows[i]; return [r.number,r.location,r.int_ext,r.dn,r.characters,r.description,r.notes] },
+              target: i => `#crow-${CSS.escape(rows[i].id)}`,
+            }} listRef={sceneListRef} selector={liveScene ? `#crow-${liveScene}` : null} />
         </div>
       )}
       {sheet.has.scripts && (

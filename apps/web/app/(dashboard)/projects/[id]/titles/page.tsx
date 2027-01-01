@@ -35,6 +35,7 @@ import { cn } from '@/lib/utils'
 import { PresenceBar } from '@/components/shared/presence-bar'
 import { CopyToProject } from '@/components/shared/copy-to-project'
 import { useCollab } from '@/lib/collab'
+import { cardCount, separateLook } from '@/lib/title-layout'
 import { CardPreview, IconBtn, LookEditor, type Still } from '@/components/titles/title-design'
 
 type Member = { user_id: string; role: string }
@@ -206,13 +207,15 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const item = sec?.items.find((i) => i.id === selected?.item)
   const firstCard = shown?.sections.find((s) => s.kind !== 'end_crawl' && s.items.length)
   const previewSection = sec ?? firstCard
-  const previewItem = item ?? firstCard?.items[0]
+  const previewItem = item ?? previewSection?.items[0]
   const editingLook = shown ? shown.looks.find((l) => l.id === lookId) ?? lookFor(shown, previewSection, previewItem) : null
   // The card's own look, and the one the preview shows (fork): a look picked
   // in Looks (or just made from a reference) is tried on the card, so its
   // edits show, until it's used for the section or another card is picked.
   const cardLook = shown ? lookFor(shown, previewSection, previewItem) : null
   const previewLook = editingLook ?? cardLook
+  const usage = shown && editingLook ? cardCount(shown, editingLook.id) : 0
+  const includesCrawl = !!shown && crawlLook(shown).id === editingLook?.id
   const trying = !!(editingLook && cardLook && editingLook.id !== cardLook.id && shown?.looks.some((l) => l.id === editingLook.id))
   const selectedKey = selected ? `${selected.section}|${selected.item}` : ''
   const [seenSelected, setSeenSelected] = React.useState(selectedKey)
@@ -287,7 +290,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const setLook = (id: string, patch: Partial<Look>) =>
     change((d) => ({ ...d, looks: d.looks.map((l) => (l.id === id ? { ...l, ...patch } : l)) }))
   const addLooks = (looks: Look[]) => {
-    change((d) => ({ ...d, looks: [...d.looks, ...looks] }))
+    change((d) => ({ ...d, looks: [...(d.looks.length ? d.looks : [DEFAULT_LOOK]), ...looks] }))
     if (looks[0]) setLookId(looks[0].id)
   }
   /** A look gone; the sections and cards that used it go back to the default. */
@@ -696,6 +699,22 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                 own (fork), however long the credits on the left. */}
             <div className="space-y-4 print:hidden lg:sticky lg:top-4 lg:flex lg:max-h-[calc(100dvh-6rem)] lg:flex-col lg:self-start">
               <div className={cn(panel, 'shrink-0 overflow-hidden')}>
+                {previewLook && <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-text-primary">{previewItem?.names.join(' · ') || previewItem?.role || 'Sample card'}</p>
+                    <p className="truncate text-text-secondary">{previewLook.name} · {usage} {usage === 1 ? 'card' : 'cards'}{includesCrawl && ' + end crawl'}</p>
+                  </div>
+                  {canEdit && previewItem && previewSection && previewSection.kind !== 'end_crawl' &&
+                    (trying || usage > 1 || includesCrawl || !previewItem.look) &&
+                    <button type="button" title="Duplicate this style and link the copy only to this card"
+                      className="rounded-md border border-border px-2 py-1.5 text-accent hover:bg-bg-hover"
+                      onClick={() => {
+                        const id = newId()
+                        lastChange.current = -Infinity
+                        change(d => separateLook(d, previewSection.id, previewItem.id, previewLook, id))
+                        setLookId(null)
+                      }}>Style separately</button>}
+                </div>}
                 <ReferenceCompare reference={previewLook?.reference ?? null}>
                   <CardPreview
                     look={previewLook ?? lookFor(shown, previewSection, previewItem)}
@@ -756,15 +775,8 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                   {canEdit && (
                     <button
                       type="button"
-                      onClick={() => {
-                        const l = randomLook()
-                        if (editingLook && shown.looks.some((x) => x.id === editingLook.id)) {
-                          const { id: _id, ...rest } = l
-                          void _id
-                          setLook(editingLook.id, { ...rest, name: editingLook.name })
-                        } else addLooks([l])
-                      }}
-                      title="Shuffle the selected look (or make a random one). Undo goes back."
+                      onClick={() => addLooks([randomLook()])}
+                      title="Save a new random look and preview it on this card"
                       className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
                     >
                       <Shuffle className="h-3 w-3" /> Shuffle
@@ -814,8 +826,9 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                       <button
                         type="button"
                         onClick={() => setLookId(l.id)}
-                        style={{ fontFamily: `"${l.font}"` }}
-                        className={cn('rounded-full px-3 py-1 text-xs', editingLook?.id === l.id ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
+                        aria-pressed={editingLook?.id === l.id}
+                        style={{ fontFamily: l.font, fontWeight: l.weight }}
+                        className={cn('inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs', editingLook?.id === l.id ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
                       >
                         {l.name}
                       </button>
@@ -848,7 +861,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                   if (res?.looks.length) addLooks(res.looks)
                 }} />}
                 {canEdit && editingLook && shown.looks.some((l) => l.id === editingLook.id) && (
-                  <LookEditor
+                  <LookEditor key={editingLook.id}
                     look={editingLook}
                     onChange={(p) => setLook(editingLook.id, p)}
                     onUseForCrawl={() => change((d) => ({ ...d, crawl: { ...d.crawl, look: editingLook.id } }))}

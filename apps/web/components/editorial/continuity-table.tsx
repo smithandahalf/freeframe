@@ -494,7 +494,11 @@ export function ContinuityTable({
                 })}
               </tbody>
             </table>
-            <BackToPlayhead listRef={playListRef} selector={playSelector} />
+            <BackToPlayhead finder={{
+              count: shown.length,
+              fields: i => { const r = shown[i]; return [r.row.number,r.row.heading,r.row.edit.notes] },
+              target: i => `[data-collab-row="${CSS.escape(shown[i].row.key)}"]`,
+            }} listRef={playListRef} selector={playSelector} />
           </div>
     </>
   )

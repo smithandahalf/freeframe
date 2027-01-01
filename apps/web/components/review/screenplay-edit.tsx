@@ -15,7 +15,7 @@ export type Correction =
 
 const field='mt-1 block w-full rounded border border-border bg-bg-primary p-2 text-sm text-text-primary'
 const action='rounded border border-border px-2 py-1 hover:bg-bg-hover'
-const fields=['number','int_ext','location','dn','description'] as const
+const fields=['number','int_ext','location','dn'] as const
 
 export function correctScene(rows:SheetRow[], draft:SheetRow, remove:boolean) {
   const sorted=[...rows].sort((a,b)=>a.start-b.start)
@@ -97,7 +97,7 @@ export function ScreenplayEdit({names,target,asset,version,segments,tc,close}:{
   return <ConfirmDialog open onOpenChange={open=>{if(!open)close()}} onConfirm={save} error={error}
     title={move?'Move scene heading?':remove?'Remove scene break?':scene?'Edit scene':'Edit line'}
     description={move?'Updates the scene boundary in Continuity and the tools that use it. Dialogue timing stays the same.':remove?'This deletes the scene row, including its notes and links, from Continuity. An adjoining previous scene will extend through this one. Dialogue and the source script stay intact.':
-      scene?'Changes are shared with Continuity for this cut.':'Changes are shared with the transcript for this cut.'}
+      scene?'Heading and timing are shared with Continuity. Action comes from the linked script.':'Changes are shared with the transcript for this cut.'}
     variant={remove?'danger':'default'} confirmLabel={move?'Move scene':remove?'Remove scene break':scene?'Save scene':'Save line'}>
     <div className="max-h-[50dvh] space-y-3 overflow-y-auto text-xs text-text-secondary">
       {move && target.kind==='scene'?<>
@@ -108,7 +108,7 @@ export function ScreenplayEdit({names,target,asset,version,segments,tc,close}:{
         <label className="block">Speaker<input list="screenplay-speakers" className={field} value={speaker} maxLength={80} placeholder="Unknown" onChange={e=>setSpeaker(e.target.value)} /></label>
         <datalist id="screenplay-speakers">{names?.map(n=><option key={n} value={n}/>)}</datalist>
         <label className="block">Dialogue<textarea className={field} rows={5} maxLength={2000} value={text} onChange={e=>setText(e.target.value)} /></label>
-      </>:remove?<p>{[scene.number,scene.location,scene.description,scene.notes].filter(Boolean).join(' · ')}</p>:<>
+      </>:remove?<p>{[scene.number,scene.location,scene.notes].filter(Boolean).join(' · ')}</p>:<>
         <div className="grid grid-cols-3 gap-2">
           <label>Number<input className={field} maxLength={120} value={scene.number} onChange={e=>setScene({...scene,number:e.target.value})}/></label>
           <label>INT / EXT<select className={field} value={scene.int_ext} onChange={e=>setScene({...scene,int_ext:e.target.value})}>
@@ -116,8 +116,6 @@ export function ScreenplayEdit({names,target,asset,version,segments,tc,close}:{
           <label>Day / night<input className={field} maxLength={120} value={scene.dn} onChange={e=>setScene({...scene,dn:e.target.value})}/></label>
         </div>
         <label className="block">Location<input className={field} maxLength={120} value={scene.location} onChange={e=>setScene({...scene,location:e.target.value})}/></label>
-        <label className="block">Description<textarea className={field} rows={4} maxLength={4000} value={scene.description} onChange={e=>setScene({...scene,description:e.target.value})}/></label>
-        <button type="button" className={action} onClick={()=>setScene({...scene,description:''})}>Clear description</button>
         <p>Scene starts at {tc(scene.start)}</p>
         <div className="flex flex-wrap gap-2">
           {previous&&<button type="button" className={action} onClick={()=>setScene({...scene,start:previous.start})}>Before previous line</button>}

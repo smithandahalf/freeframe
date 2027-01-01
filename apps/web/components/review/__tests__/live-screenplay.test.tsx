@@ -3,9 +3,10 @@ import { SWRConfig } from 'swr'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useReviewStore } from '@/stores/review-store'
 import { speakerColor } from '@/lib/transcripts'
+import { api } from '@/lib/api'
 import { CharacterLab } from '../character-lab'
 
-vi.mock('@/lib/api', () => ({ api: { get: vi.fn() } }))
+vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), patch: vi.fn() } }))
 vi.mock('@/lib/vfx', () => ({ usePictureRate: () => 24, useSourceBase: () => null }))
 vi.mock('@/lib/character-session', () => ({ useLab: () => null }))
 vi.mock('../studio-review', () => ({ StudioReview: () => null }))
@@ -17,15 +18,19 @@ function move(time: number) {
 
 function open(inline=false) {
   const sheet = { version_id: 'cut', rows: [
-    { id: 'a', number: '12', start: 1, end: 6, location: 'PLATFORM', description: 'The train arrives.' },
-    { id: 'b', number: '15', start: 6, end: 9, location: 'TRACKS', description: 'A light fades.' },
+    { id: 'a', number: '12', start: 1, end: 6, location: 'PLATFORM', script_key:'A', description:'Continuity summary' },
+    { id: 'b', number: '15', start: 6, end: 9, location: 'TRACKS', script_key:'B', description:'AI notes' },
   ] }
   const segments = [
     { start: 2, end: 4, text: 'Stand  back!', speaker: 'Conductor' },
     { start: 10, end: 12, text: 'All clear.', speaker: 'Porter' },
   ]
   return render(<SWRConfig value={{ provider: () => new Map(), revalidateOnMount: false,
-    fallback: { '/assets/film/continuity/sheet': sheet } }}>
+    fallback: { '/assets/film/continuity/sheet': sheet,
+      '/assets/film/versions/cut/transcript/script-actions': { placements:{}, scenes:[
+        {key:'A',blocks:[{id:'a'.repeat(64),text:'The train arrives.'}]},
+        {key:'B',blocks:[{id:'b'.repeat(64),text:'A light fades.'}]},
+      ]} } }}>
     <CharacterLab inline={inline?{change:vi.fn(),highlight:text=>text}:undefined} initialView="Screenplay" project="project" asset="film" version="cut"
       revision="1" segments={segments} close={vi.fn()} approve={vi.fn()} audition={vi.fn()} canSave={false} />
   </SWRConfig>)
@@ -98,7 +103,8 @@ it('keeps the exact distant scene and speaker editable without mounting an entir
         version="cut" revision="1" segments={segments} close={vi.fn()} approve={vi.fn()} audition={vi.fn()} canSave={false}/>
     </SWRConfig>)
     move(2701)
-    expect(container.querySelector('[data-active-scene]')).toHaveTextContent('Action 900')
+    expect(container.querySelector('[data-active-scene]')).toHaveTextContent('Place 900')
+    expect(container.querySelector('[data-active-scene]')).not.toHaveTextContent('Action 900')
     expect(container.querySelector('[data-reading="900"]')).toHaveAttribute('aria-current','time')
     expect(container.querySelectorAll('[data-reading]').length).toBeLessThan(64)
     const speaker=screen.getByLabelText('Speaker of line 901')
@@ -108,4 +114,29 @@ it('keeps the exact distant scene and speaker editable without mounting an entir
     move(4)
     expect(container.querySelector('[data-reading="1"]')).toHaveAttribute('aria-current','time')
   }finally{vi.unstubAllGlobals()}
+})
+
+it('moves only script action and keeps the AI summary out of the reader', async () => {
+  const {container} = open()
+  expect(screen.queryByText('Continuity summary')).toBeNull()
+  const block='a'.repeat(64)
+  vi.mocked(api.patch).mockResolvedValueOnce({placements:{['a/'+block]:{start:2,after:true}},updated_at:'2'})
+  fireEvent.dragStart(screen.getByText('The train arrives.'), {dataTransfer:{setData:vi.fn()}})
+  const line=container.querySelector('[data-reading="0"]')!
+  fireEvent(line, Object.assign(new Event('drop',{bubbles:true}),{clientY:10}))
+  expect(await screen.findByTitle('Return action to scene heading')).toBeInTheDocument()
+  expect(api.patch).toHaveBeenCalledWith('/assets/film/versions/cut/transcript/script-actions',
+    {block,scene:'a',line:0,after:true,revision:'1'})
+  expect(line.compareDocumentPosition(screen.getByText('The train arrives.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+it('can place action by searching other scenes without dragging', async () => {
+  open()
+  vi.mocked(api.patch).mockResolvedValueOnce({placements:{},updated_at:'2'})
+  fireEvent.click(screen.getByText('The train arrives.'))
+  fireEvent.change(screen.getByLabelText('Find dialogue for action'),{target:{value:'Porter'}})
+  fireEvent.click(screen.getByText('Before'))
+  expect(await screen.findByText('Action moved in this cut only.')).toBeInTheDocument()
+  expect(api.patch).toHaveBeenLastCalledWith('/assets/film/versions/cut/transcript/script-actions',
+    {block:'a'.repeat(64),scene:'a',line:1,after:false,revision:'1'})
 })

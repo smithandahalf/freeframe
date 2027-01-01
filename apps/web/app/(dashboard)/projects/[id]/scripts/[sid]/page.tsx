@@ -13,6 +13,7 @@
  * page breaks and scene numbers as they'll print; export to PDF (print),
  * Fountain and Final Draft; import Fountain or Final Draft.
  */
+import { sceneMatches } from '@/lib/tool-search'
 import * as React from 'react'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
@@ -573,6 +574,8 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
   const [sidesOpen, setSidesOpen] = React.useState(false)
   const [sides, setSides] = React.useState<Set<string> | null>(null)
   const [highlight, setHighlight] = React.useState('')
+  const [sceneQuery,setSceneQuery] = React.useState('')
+  const matchingScenes = React.useMemo(()=>sceneQuery.trim() ? sceneMatches(els,scenes,sceneQuery) : null,[els,scenes,sceneQuery])
   const [panelTab, setPanelTab] = React.useState<'scenes' | 'notes'>('scenes')
   const [noteFor, setNoteFor] = React.useState<string | null>(null)
   const lineNotes = React.useCallback((id: string) => {
@@ -996,24 +999,37 @@ export default function ScreenplayPage({ params }: { params: Promise<{ id: strin
                 )}
               </div>
             )}
-            {panelTab === 'scenes' && els.map((e, i) =>
-              e.type === 'scene' ? (
-                <button
-                  key={e.id}
-                  type="button"
-                  onClick={() => {
-                    focusReq.current = { id: e.id, pos: 0 }
-                    setActive(e.id)
-                    refs.current.get(e.id)?.scrollIntoView({ block: 'center' })
-                  }}
-                  className={cn('flex w-full items-baseline gap-2 px-4 py-1.5 text-left text-xs hover:bg-white/5', active === e.id && 'bg-white/5')}
-                >
-                  <span className="w-6 shrink-0 text-right font-mono text-text-tertiary">{scenes.get(i)}</span>
-                  <span className="min-w-0 flex-1 truncate text-text-primary">{shown(e) || 'Untitled scene'}</span>
+            {panelTab === 'scenes' && <>
+              <div className="sticky top-0 z-10 space-y-2 bg-bg-primary px-3 py-2">
+                <input type="search" aria-label="Find scenes" placeholder="Scene, character or dialogue" value={sceneQuery}
+                  className="w-full rounded-md border border-border bg-bg-secondary px-2 py-1.5 text-xs text-text-primary"
+                  onChange={e=>setSceneQuery(e.target.value)} onKeyDown={e=>{
+                    if(e.key==='Escape'){e.stopPropagation();setSceneQuery('')}
+                    if(e.key==='Enter'){
+                      e.preventDefault()
+                      const first=(matchingScenes??scenes).keys().next().value
+                      if(first!==undefined)goTo(els[first].id)
+                    }
+                  }}/>
+                <div className="flex justify-between text-xs text-text-secondary">
+                  <span>{matchingScenes ? matchingScenes.size+' of ' : ''}{scenes.size} scenes</span>
+                  {sceneQuery && <button type="button" className="text-accent" onClick={()=>setSceneQuery('')}>Clear</button>}
+                </div>
+              </div>
+              {els.map((e,i)=>e.type==='scene' && (!matchingScenes||matchingScenes.has(i)) ? (
+                <button key={e.id} type="button" onClick={()=>goTo(e.id)}
+                  aria-current={currentScene===i?'location':undefined}
+                  className={cn('flex w-full items-baseline gap-2 border-l-2 px-3 py-2 text-left text-xs hover:bg-white/5',
+                    currentScene===i?'border-accent bg-accent-muted':'border-transparent')}>
+                  <span className="min-w-6 shrink-0 text-right font-mono text-text-secondary">{scenes.get(i)}</span>
+                  <span className="min-w-0 flex-1 text-text-primary">
+                    <span className="line-clamp-2">{shown(e)||'Untitled scene'}</span>
+                    {e.synopsis && <span className="mt-1 line-clamp-2 text-text-secondary">{e.synopsis}</span>}
+                  </span>
                   <span className="shrink-0 font-mono text-[10px] text-text-tertiary">p{pageOf[i]}</span>
                 </button>
-              ) : null,
-            )}
+              ) : null)}
+            </>}
           </nav>
         )}
         <div className={cn('min-h-0 flex-1 overflow-y-auto px-2 py-6 sm:px-6', dark ? 'bg-[#0e0e10]' : 'bg-[#2a2a2e]')}>

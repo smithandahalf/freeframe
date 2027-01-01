@@ -900,7 +900,11 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
                 </TrackerRows>
               </tbody>
             </table>
-            <BackToPlayhead listRef={playListRef} selector={playSelector} />
+            <BackToPlayhead finder={{
+              count: shots.length,
+              fields: i => { const r = shots[i]; return [r.shot_id,timecode(r.record_in,fps),timecode(r.record_out,fps),r.description,r.status,r.vendor,r.notes,r.reel,Object.values(r.extra??{})] },
+              target: i => `[data-shot-row="${i}"]`,
+            }} listRef={playListRef} selector={playSelector} />
           </div>
         )}
       </div>

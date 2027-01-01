@@ -1,5 +1,7 @@
 'use client'
 
+import { matchWords } from '@/lib/tool-search'
+
 /**
  * Script map (fork): where every scene of the chosen scripts plays in this
  * cut, read by Claude from the scripts and the cut's transcript. Built for a
@@ -47,6 +49,7 @@ export function ScriptMapView({ projectId, assetId, versionId, scriptIds, close 
     refreshInterval: (latest) => (latest?.status === 'running' ? 3000 : 0),
   })
   const [error, setError] = React.useState<string | null>(null)
+  const [search,setSearch] = useToolValue(key && key+'/search','')
   const [filter, setFilter] = useToolValue<'all' | 'cut' | 'missing'>(key,'all')
   const viewerHref = `/projects/${projectId}/assets/${assetId}`
 
@@ -103,7 +106,9 @@ export function ScriptMapView({ projectId, assetId, versionId, scriptIds, close 
     .filter((s) => (s.status === 'in_cut' || s.status === 'partial') && s.start !== null)
     .sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
   const missing = scenes.filter((s) => !(s.status === 'in_cut' || s.status === 'partial') || s.start === null)
-  const rows = filter === 'cut' ? inCut : filter === 'missing' ? missing : [...inCut, ...missing]
+  const filtered = filter === 'cut' ? inCut : filter === 'missing' ? missing : [...inCut, ...missing]
+  const matches = matchWords(search)
+  const rows = search.trim() ? filtered.filter(s=>matches([s.id,s.heading,s.script,s.characters?.join(' '),s.note,identities.get(s.id)?.number])) : filtered
   const scripts = data?.scripts ?? []
   const current = useReviewStore(state => close ? inCut.find(scene =>
     scene.start != null && scene.end != null && scene.start <= state.playheadTime && state.playheadTime < scene.end
@@ -185,12 +190,17 @@ export function ScriptMapView({ projectId, assetId, versionId, scriptIds, close 
                 <button
                   key={v}
                   type="button"
+                  aria-pressed={filter===v}
                   onClick={() => setFilter(v)}
                   className={cn('rounded-full px-3 py-1 text-xs', filter === v ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
                 >
                   {l}
                 </button>
               ))}
+              <input type="search" value={search} aria-label="Search mapped scenes" placeholder="Scene, cast or script"
+                onChange={e=>setSearch(e.target.value)}
+                className="min-w-0 flex-1 rounded-md border border-border bg-bg-secondary px-2 py-1 text-xs text-text-primary"/>
+              {search && <button type="button" className="text-xs text-accent" onClick={()=>setSearch('')}>{rows.length} found · Clear</button>}
             </div>
             {hasShots && <p className="mt-2 text-xs text-text-secondary">
               {hints ? `AAF suggests numbers for ${hints} placed scene${hints === 1 ? '' : 's'}.` : 'No additional AAF scene numbers found.'}

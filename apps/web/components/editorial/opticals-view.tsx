@@ -547,7 +547,11 @@ export function OpticalsView({ projectId, assetId }: { projectId: string; assetI
                       </button>
                     </div>
                   ))}
-                  <BackToPlayhead listRef={listRef} selector={live.length ? `[data-optical-row="${live[0]}"]` : null} />
+                  <BackToPlayhead finder={{
+              count: rows.length,
+              fields: i => { const r = rows[i]; return [r.track,r.clip,r.kind,opticalName(r),timecode(r.in,fps)] },
+              target: i => `[data-optical-row="${i}"]`,
+            }} listRef={listRef} selector={live.length ? `[data-optical-row="${live[0]}"]` : null} />
                 </div>
               )}
             </div>

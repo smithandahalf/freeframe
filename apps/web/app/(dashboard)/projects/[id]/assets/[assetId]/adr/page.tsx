@@ -491,7 +491,11 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
               </TrackerRows>
             </tbody>
           </table>
-          <BackToPlayhead listRef={lineList} selector={liveLines ? '[data-adr-row="' + CSS.escape(liveLines.split(' ')[0]) + '"]' : null} />
+          <BackToPlayhead finder={{
+              count: lines.length,
+              fields: i => { const r = lines[i]; return [r.character,r.actor,r.line,r.scene,r.notes] },
+              target: i => `[data-adr-row="${CSS.escape(lines[i].id)}"]`,
+            }} listRef={lineList} selector={liveLines ? '[data-adr-row="' + CSS.escape(liveLines.split(' ')[0]) + '"]' : null} />
         </div>
       </div>
 
