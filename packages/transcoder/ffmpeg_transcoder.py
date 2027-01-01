@@ -608,20 +608,6 @@ _THUMB_GEOMETRY = (
 )
 
 
-def _poster_seek_args(duration: float | None) -> list[str]:
-    """Input seek for the poster frame.
-
-    Films and cuts open on black (a fade, slate or leader), and the
-    ``thumbnail`` filter only looks at the first ~100 frames after the seek
-    point, so a poster taken from 0 is a black card. Seek to 10% of the way
-    in, at most two minutes, and only when the clip is long enough that the
-    jump can't run off the end.
-    """
-    if not duration or duration < 4:
-        return []
-    return ["-ss", f"{min(duration * 0.1, 120.0):.3f}"]
-
-
 def _thumbnail_filter(is_hdr: bool, dv_software: bool, pick: bool = True) -> str:
     """The -vf for the poster frame: pick, tone-map, de-squeeze, fit.
 
@@ -3072,12 +3058,17 @@ class FFmpegTranscoder(BaseTranscoder):
             thumb_path = work_dir / "thumb_0001.jpg"
             thumb_vf = _thumbnail_filter(is_hdr, dv_software)
             thumb_cmd = [
-                "ffmpeg", "-y", *upload_input_args(), *_poster_seek_args(meta.duration_seconds if meta else None),
+                "ffmpeg", "-y", *upload_input_args(),
                 "-i", input_url,
                 "-vf", thumb_vf, "-q:v", "2", "-frames:v", "1",
                 str(work_dir / "thumb_%04d.jpg"),
             ]
-            self._run(thumb_cmd, label="ffmpeg")
+            # Imported here: thumbnail.py builds on this module.
+            from .thumbnail import automatic_thumbnail
+            if not automatic_thumbnail(input_url, thumb_path, meta.duration_seconds or 0, thumb_vf):
+                # The start: too short to have a middle, blank all through, or not
+                # to be read from anywhere else.
+                self._run(thumb_cmd, label="ffmpeg")
             thumbnail_key = f"{job.output_s3_prefix}/thumbnail.jpg"
             uploaded_thumb = False
             if thumb_path.exists():

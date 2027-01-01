@@ -17,6 +17,7 @@ from ..models.asset import AssetVersion, MediaFile, ProcessingStatus, AssetType
 from ..models.asset import Asset
 from ..services.s3_service import get_s3_client
 from ..services import worker_fallback
+from ..services import transcode_heartbeat
 from ..services.versions import newer_version_ready
 from ..config import settings
 
@@ -35,6 +36,7 @@ def _run_async(coro):
 def process_asset(self, asset_id: str, version_id: str):
     """Main processing task dispatched after upload completes."""
     db = SessionLocal()
+    heartbeat = None
     try:
         version = db.query(AssetVersion).filter(AssetVersion.id == uuid.UUID(version_id)).first()
         if not version:
@@ -72,6 +74,14 @@ def process_asset(self, asset_id: str, version_id: str):
                 "asset_id": asset_id,
                 "version_id": version_id,
             })
+            return
+
+        # One run per version. A message can arrive twice (the broker hands out
+        # an unacknowledged one again), and the sweep that replaces a run whose
+        # heartbeat stopped can only be nearly sure that it is gone.
+        heartbeat = transcode_heartbeat.start(version.id)
+        if heartbeat is None:
+            log.info("version %s is already being processed; leaving it to that run", version.id)
             return
 
         # Reset to processing status before each attempt, and mark when the
@@ -147,6 +157,11 @@ def process_asset(self, asset_id: str, version_id: str):
                     try:
                         from packages.transcoder.redact import redact_presigned_urls
 
+                        # Release ownership before publishing. The NAS can pick up
+                        # the fallback before this task reaches its finally block.
+                        if heartbeat is not None:
+                            heartbeat.stop()
+                            heartbeat = None
                         worker_fallback.fall_back(
                             asset_id, version_id,
                             f"Mac Studio couldn't process it: {redact_presigned_urls(str(exc))[:150]}",
@@ -172,7 +187,18 @@ def process_asset(self, asset_id: str, version_id: str):
                 _record_failure()
                 raise
 
+    except SystemExit:
+        # SIGTERM to this process (systemd stopping a native install, a cold
+        # shutdown) unwinds the task like any exception, but nothing will run it
+        # again. Leave the heartbeat to go stale, so the sweep does.
+        if heartbeat is not None:
+            heartbeat.abandon()
+            heartbeat = None
+        raise
+
     finally:
+        if heartbeat is not None:
+            heartbeat.stop()
         db.close()
 
 

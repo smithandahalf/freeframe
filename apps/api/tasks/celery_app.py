@@ -94,6 +94,7 @@ celery_app.conf.update(
         "cleanup_soft_deleted": {"queue": "maintenance"},
         "requeue_stuck_processing": {"queue": "maintenance"},
         "fallback_unclaimed_transcodes": {"queue": "maintenance"},
+        "recover_dead_transcodes": {"queue": "maintenance"},
         "sweep_orphan_s3": {"queue": "maintenance"},
         # A listing per unmeasured version: long, I/O heavy, latency-insensitive.
         "backfill_media_derived_size": {"queue": "maintenance"},
@@ -170,6 +171,12 @@ celery_app.conf.beat_schedule = {
     "requeue-stuck-processing": {
         "task": "requeue_stuck_processing",
         "schedule": crontab(minute="30"),  # every hour, offset from the reaper
+    },
+    "recover-dead-transcodes": {
+        "task": "recover_dead_transcodes",
+        "schedule": crontab(minute="*/2"),
+        # Behind a long housekeeping job the runs would queue up; one is enough.
+        "options": {"expires": 110},
     },
     "cleanup-soft-deleted": {
         "task": "cleanup_soft_deleted",

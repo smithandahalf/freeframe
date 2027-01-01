@@ -171,6 +171,9 @@ test('dragging a screenplay heading previews the break and saves the adjacent Co
   const heading=page.getByRole('button',{name:/2 INT GATE DAY/})
   const line=page.locator('[data-reading="1"]')
   for(const after of [false,true]){
+    // Saving adds a status line. Keep both ends visible before mouse-down
+    // so Playwright doesn't scroll the heading out from under the pointer.
+    await line.evaluate(el => el.scrollIntoView({block: 'center', behavior: 'instant'}))
     const size=await line.boundingBox()
     await heading.dragTo(line,{targetPosition:{x:30,y:after?(size?.height??30)-3:2}})
     const dialog=page.getByRole('dialog',{name:'Move scene heading?'})

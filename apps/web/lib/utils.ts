@@ -77,6 +77,20 @@ export function formatSourceTimecode(seconds: number, base: TimecodeBase | null 
 }
 
 /**
+ * Frame rate of a version, taken from the first of its files that records one.
+ * Undefined when no file has a usable fps, so callers keep the 24 fps default.
+ * Values above 240 are ignored: a clip with irregular frame times can be stored
+ * with its time base (1000, 90000) instead of a frame rate.
+ */
+export function versionFps(
+  version: { files?: { fps: number | null }[] } | null | undefined,
+): number | undefined {
+  return version?.files?.find(
+    (f) => typeof f.fps === 'number' && Number.isFinite(f.fps) && f.fps > 0 && f.fps <= 240,
+  )?.fps ?? undefined
+}
+
+/**
  * Format seconds as frame count at given fps
  * e.g. 83.5 at 24fps → "2004"
  */

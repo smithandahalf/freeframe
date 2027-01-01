@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { api } from '@/lib/api'
 import { shareRequest } from '@/lib/share-request'
-import { formatFrames, formatSourceTimecode, formatTime, parseTimecode, type TimecodeBase } from '@/lib/utils'
+import { versionFps, formatFrames, formatSourceTimecode, formatTime, parseTimecode, type TimecodeBase } from '@/lib/utils'
 import { useReviewStore } from '@/stores/review-store'
 import { FALLBACK_FPS } from '@/lib/frame-rate'
 import type { SourceBase } from '@/lib/record-clock'
@@ -39,7 +39,7 @@ export function useSourceTimecode(
     ask
       .then((res) => {
         if (!live || !res) return
-        const fps = res.fps && res.fps > 0 ? res.fps : null
+        const fps = res.fps && res.fps > 0 && res.fps <= 240 ? res.fps : null
         if (!fps) return
         const parsed = res.start_tc ? parseTimecode(res.start_tc, fps) : null
         setTcBase({ fps, startFrames: parsed?.frames ?? 0, dropFrame: parsed?.dropFrame ?? false, hasStart: !!parsed, sync: res.sync_offset ?? 0 })
@@ -56,7 +56,7 @@ export function useSourceTimecode(
 export function useDisplayTime(): (seconds: number) => string {
   const timeFormat = useReviewStore((s) => s.timeFormat)
   const tcBase = useReviewStore((s) => s.tcBase)
-  const fileFps = useReviewStore((s) => s.currentVersion?.files?.[0]?.fps ?? null)
+  const fileFps = useReviewStore((s) => versionFps(s.currentVersion) ?? null)
   return React.useCallback(
     (seconds: number) => {
       const base: TimecodeBase | null =
@@ -81,7 +81,7 @@ export function useDisplayTime(): (seconds: number) => string {
  *  answer; 24 only while neither has said. */
 export function useMediaFps(): number {
   const tcFps = useReviewStore((s) => s.tcBase?.fps)
-  const fileFps = useReviewStore((s) => s.currentVersion?.files?.[0]?.fps ?? null)
+  const fileFps = useReviewStore((s) => versionFps(s.currentVersion) ?? null)
   return (fileFps && fileFps > 0 ? fileFps : null) ?? (tcFps && tcFps > 0 ? tcFps : null) ?? FALLBACK_FPS
 }
 

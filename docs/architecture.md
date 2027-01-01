@@ -132,10 +132,17 @@ Reviewer approves / rejects ──▶ SSE: approval_updated
      the GPU can't decode (ProRes, 4:2:2, 10-bit H.264) is decoded on the CPU and uploaded,
      so the scale and encode stay on the GPU. HDR and
      Dolby Vision sources are tone-mapped to Rec.709, with the CRF adjusted either way.
-5. One thumbnail generated (`-vf thumbnail`, a single representative frame), scaled to square
+5. One thumbnail generated from the middle of the video (`-vf thumbnail`, a single
+   representative frame), or from elsewhere when the middle is black or white, scaled to square
    pixels so anamorphic sources aren't squeezed, and fit within 1280x1280 keeping its shape
 6. All outputs uploaded to S3 under `processed/{project_id}/{asset_id}/{version_id}/`
 7. `AssetVersion.processing_status` set to `ready`, `transcode_complete` published
+
+During an encode, a worker renews a per-version heartbeat. The maintenance
+worker checks for a missing heartbeat every two minutes and confirms it on a
+second pass. A tracked Studio job recovered on the NAS gets a new task ID
+for cancellation. Recovery shares the retry limit with the hourly sweep.
+Setting `STUCK_PROCESSING_TIMEOUT_HOURS=0` disables both sweeps.
 
 No waveform is produced for video; waveforms are an audio-pipeline output only.
 

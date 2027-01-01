@@ -40,6 +40,8 @@ interface ShareValidateResponse {
   requires_auth?: boolean
   share_session?: string | null
   expired?: boolean
+  /** Set by fetchShareInfo, never by the API: the link could not be checked. */
+  unavailable?: boolean
   created_by_name?: string | null
   viewer_name?: string | null
   viewer_email?: string | null
@@ -56,6 +58,11 @@ interface ShareValidateResponse {
 // ─── Utility ──────────────────────────────────────────────────────────────────
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+
+/** The API was busy (rate limit) or failing: it says nothing about the link. */
+function isTemporaryFailure(status: number): boolean {
+  return status === 429 || status >= 500
+}
 
 async function fetchShareInfo(
   token: string,
@@ -97,7 +104,7 @@ async function fetchShareInfo(
         return { requires_password: true, error: 'Incorrect password' }
       }
       if (resp.status === 410) return { expired: true }
-      return {}
+      return isTemporaryFailure(resp.status) ? { unavailable: true } : {}
     }
     return resp.json()
   }
@@ -111,7 +118,7 @@ async function fetchShareInfo(
   const response = await fetch(`${API_URL}/share/${token}${qs}`, { headers })
   if (!response.ok) {
     if (response.status === 410) return { expired: true }
-    return {}
+    return isTemporaryFailure(response.status) ? { unavailable: true } : {}
   }
   return response.json()
 }
@@ -215,6 +222,7 @@ export default function SharePage({
     | { stage: 'password_required'; error?: string; loading?: boolean }
     | { stage: 'expired' }
     | { stage: 'invalid' }
+    | { stage: 'unavailable' }
     | { stage: 'auth_required'; title?: string }
     | {
         stage: 'ready'
@@ -270,6 +278,10 @@ export default function SharePage({
       }
       if (data.expired) {
         setState({ stage: 'expired' })
+        return
+      }
+      if (data.unavailable) {
+        setState({ stage: 'unavailable' })
         return
       }
       if (!data.permission) {
@@ -331,7 +343,8 @@ export default function SharePage({
         branding: data.branding ?? null,
       })
     } catch {
-      setState({ stage: 'invalid' })
+      // The request itself failed, so the link was never checked.
+      setState({ stage: 'unavailable' })
     }
   }
 
@@ -364,6 +377,10 @@ export default function SharePage({
 
   if (state.stage === 'invalid') {
     return <ShareErrorState />
+  }
+
+  if (state.stage === 'unavailable') {
+    return <ShareErrorState unavailable />
   }
 
   if (state.stage === 'auth_required') {

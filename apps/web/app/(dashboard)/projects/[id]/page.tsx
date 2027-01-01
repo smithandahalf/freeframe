@@ -124,19 +124,6 @@ export default function ProjectDetailPage() {
   const [selectedShareLink, setSelectedShareLink] = React.useState<
     string | null
   >(null);
-  // Follow the address: the header's path (Projects > FDD > test) links to
-  // ?folder=… or to the project itself, which changes the address but not
-  // this page, so the folder shown has to follow it here. (Opening a folder
-  // in the page writes the address too; that comes back here unchanged.)
-  const folderInAddress = searchParams.get("folder") || null;
-  const [addressFolder, setAddressFolder] = React.useState(folderInAddress);
-  if (folderInAddress !== addressFolder) {
-    setAddressFolder(folderInAddress);
-    setCurrentFolderId(folderInAddress);
-    setShowTrash(false);
-    setShowShareLinks(false);
-    setSelectedShareLink(null);
-  }
   const [folderDialogOpen, setFolderDialogOpen] = React.useState(false);
   const [folderDialogParentId, setFolderDialogParentId] = React.useState<
     string | null
@@ -560,12 +547,19 @@ export default function ProjectDetailPage() {
     [queueDrop, currentFolderId],
   );
 
-  const handleSelectFolder = React.useCallback(
+  const showFolder = React.useCallback((folderId: string | null) => {
+    setCurrentFolderId(folderId);
+    setShowTrash(false);
+    setShowShareLinks(false);
+    setSelectedShareLink(null);
+  }, []);
+
+  // The folder in the address as this page last wrote or followed it.
+  const urlFolderId = searchParams.get("folder") || null;
+  const knownUrlFolder = React.useRef(urlFolderId);
+  const writeUrlFolder = React.useCallback(
     (folderId: string | null) => {
-      setCurrentFolderId(folderId);
-      setShowTrash(false);
-      setShowShareLinks(false);
-      setSelectedShareLink(null);
+      knownUrlFolder.current = folderId;
       const url = folderId
         ? `/projects/${projectId}?folder=${folderId}`
         : `/projects/${projectId}`;
@@ -573,6 +567,29 @@ export default function ProjectDetailPage() {
     },
     [projectId],
   );
+
+  const handleSelectFolder = React.useCallback(
+    (folderId: string | null) => {
+      showFolder(folderId);
+      writeUrlFolder(folderId);
+    },
+    [showFolder, writeUrlFolder],
+  );
+
+  // Trash and the share links show no folder, so the address must not name
+  // one: a link to that folder would otherwise change nothing and not open it.
+  const leaveFolder = React.useCallback(() => {
+    setCurrentFolderId(null);
+    writeUrlFolder(null);
+  }, [writeUrlFolder]);
+
+  // Follow a folder change made elsewhere (the breadcrumb, search), but not
+  // the page's own: leaving a folder for Trash must not close Trash again.
+  React.useEffect(() => {
+    if (urlFolderId === knownUrlFolder.current) return;
+    knownUrlFolder.current = urlFolderId;
+    showFolder(urlFolderId);
+  }, [urlFolderId, showFolder]);
 
   return (
     // No refusal handler here: it lives on the dashboard shell, which wraps
@@ -631,7 +648,7 @@ export default function ProjectDetailPage() {
             onSelectFolder={handleSelectFolder}
             onShowTrash={() => {
               setShowTrash(true);
-              setCurrentFolderId(null);
+              leaveFolder();
               setShowShareLinks(false);
               setSelectedShareLink(null);
             }}
@@ -755,7 +772,7 @@ export default function ProjectDetailPage() {
                   setShowShareLinks(true);
                   setSelectedShareLink(null);
                   setShowTrash(false);
-                  setCurrentFolderId(null);
+                  leaveFolder();
                 }}
                 className={cn(
                   "w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors",
@@ -788,7 +805,7 @@ export default function ProjectDetailPage() {
                     setShowShareLinks(true);
                     setSelectedShareLink(link.token);
                     setShowTrash(false);
-                    setCurrentFolderId(null);
+                    leaveFolder();
                   }}
                 >
                   {/* A picture of what's shared, as Frame.io's sidebar has;
@@ -1582,6 +1599,7 @@ export default function ProjectDetailPage() {
           setShowShareLinks(true);
           setSelectedShareLink(token);
           setShowTrash(false);
+          leaveFolder();
         }}
       />
 

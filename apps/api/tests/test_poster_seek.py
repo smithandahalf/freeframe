@@ -1,21 +1,24 @@
-"""The poster frame is taken 10% in, not from frame 0.
+"""Seek toward the middle even for long films. A failed seek must allow the start."""
+from unittest.mock import patch
 
-Films open on black (fade, slate, leader), and the thumbnail filter only
-considers the frames right after the seek point, so a poster from 0 was a
-black card in the grid.
-"""
-from packages.transcoder.ffmpeg_transcoder import _poster_seek_args
+import pytest
 
-
-def test_seeks_ten_percent_in():
-    assert _poster_seek_args(100.0) == ["-ss", "10.000"]
+from packages.transcoder.thumbnail import automatic_thumbnail, ThumbnailError
 
 
-def test_long_films_cap_at_two_minutes():
-    assert _poster_seek_args(5960.0) == ["-ss", "120.000"]
+@pytest.mark.parametrize("duration", [3, 100, 5960])
+def test_seeks_midpoint_first_and_allows_start_on_failure(tmp_path, duration):
+    out = tmp_path / "poster.jpg"
+    with patch("packages.transcoder.thumbnail._run", side_effect=ThumbnailError("no frame")) as run:
+        assert not automatic_thumbnail("input", out, duration, "thumbnail,scale=128:128")
+    first = run.call_args_list[0].args[0]
+    assert first[first.index("-ss") + 1] == f"{duration / 2:.3f}"
+    assert run.call_count > 1
+    assert not out.exists()
 
 
-def test_short_or_unknown_clips_start_at_zero():
-    assert _poster_seek_args(None) == []
-    assert _poster_seek_args(0) == []
-    assert _poster_seek_args(3.0) == []
+@pytest.mark.parametrize("duration", [None, 0, -1])
+def test_unknown_duration_falls_back_without_seeking(tmp_path, duration):
+    with patch("packages.transcoder.thumbnail._run") as run:
+        assert not automatic_thumbnail("input", tmp_path / "poster.jpg", duration, "thumbnail")
+    run.assert_not_called()
