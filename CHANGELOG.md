@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Review filtered VFX, music, ADR, continuity and credit lists in Turnover. Check open items, locate source rows, collect tasks across tools and export selected entries with timecodes.
+
 - Filter project search by tool or result type. Star tools in the command palette, open screenplay and cast directly, and switch to compact tabs. Edit, reorder and filter private session items with undo.
 
 - Preview title cards over any ready project cut or stack version and try another picture without replacing a saved pin. Apply a shuffled look to one credit, a whole group, all cards or the end crawl.

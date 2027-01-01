@@ -1,5 +1,6 @@
 'use client'
 
+import { Turnover } from '@/components/editorial/turnover'
 import { timecode } from '@/lib/cue-sheet'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { TrackerPicture } from '@/components/editorial/workspace-player'
@@ -234,6 +235,27 @@ export default function ContinuityPage({ params }: { params: Promise<{ id: strin
             <div className="flex-1" />
             <PresenceBar people={people} />
             <div className="ff-tool-actions ml-auto">
+              {doc && !!doc.rows.length && <Turnover project={projectId} area="Continuity" column="Story day"
+                cut={[shownName || asset?.name || assetId, doc.version_number ? "v" + doc.version_number : ""].filter(Boolean).join(" · ")}
+                build={() => {
+                  const { shown, statusOf } = continuityTotals(doc, hideOmitted, rate)
+                  const stamp = (t: number | null) => t === null ? '' : timecode((doc.import?.start_frame ?? 0) + Math.round(t * rate), rate)
+                  return shown.map(o => {
+                    const r = o.row
+                    const status = statusOf(o)
+                    const flags = ['new','reshoot','moved','unplaced'].includes(status) ? ['Check '+status+' scene'] : []
+                    if (r.start !== null && !r.edit.story_day?.trim()) flags.push('Missing story day')
+                    return {
+                      id: r.key, title: [r.edit.number ?? r.number, r.edit.heading ?? r.heading].filter(Boolean).join(' · ') || 'Untitled scene',
+                      group: r.edit.story_day || 'Unassigned', status: status.replaceAll('_',' '), flags,
+                      start: stamp(r.start), end: stamp(r.end), detail: r.edit.notes || '',
+                      locate: doc.version_id && r.start !== null ? () => {
+                        monitor.current?.video()?.pause()
+                        monitor.current?.seek(Number(r.start) + 0.5 / rate)
+                      } : undefined,
+                    }
+                  })
+                }}/>}
               <InfoTip label="About this tool">The cut, scene by scene, from the AAF and the script: Claude proposes the rows, you adjust them. Click a scene to play it; Shift- or ⌘-click to pick several, right-click to combine or split. Changes are marked against the cut before.</InfoTip>
               <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
                 {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_continuity" extra={{ allow_cut: true }} />}

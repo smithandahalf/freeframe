@@ -41,3 +41,23 @@ The server checks the project role, locks the target and verifies the current va
 ## Mac reconnect
 
 A hostname lookup failure shows network guidance. Pause retries to inspect the address, or resume to restart the 15-second countdown. An online event triggers an immediate retry unless paused. Change server pauses the countdown. This feature needs a new Mac app build.
+
+## Prepare a turnover checklist
+
+Open **Turnover** in VFX, Music, ADR, Continuity or Titles & credits. The panel starts with the rows in the current tool list. Clear filters in that tool first if you want the whole list. The Cut List's AAF and EDL exports remain under Share & export.
+
+| Tool | Group by | What to check |
+| --- | --- | --- |
+| VFX | Vendor | Pending approvals, requested changes and missing vendors on open shots |
+| Music | Composer | License status and missing attached masters. Older cuts omit the master check when attachment data is unavailable. |
+| ADR | Actor | Lines awaiting recording, recorded lines awaiting review, missing actors and placement warnings |
+| Continuity | Story day | New, moved, unplaced or reshot scenes and timed scenes without a story day |
+| Credits | Section | Empty cards, blank name fields and repeated credit text in a section |
+
+These prompts use existing fields. They cannot verify rights or delivery. A repeated credit can be intentional. **Locate** returns to the corresponding item or picture when available. It does not change the record.
+
+Choose **To check** or a specific reason. Search across notes, timecodes and names. Select individual rows across pages or select all matches. Changing a filter clears the selection. Without a selection the actions cover every matching row.
+
+- **Copy counts** puts the tool, source and counts on the clipboard. A single item can have several flags.
+- **Export TSV** downloads a spreadsheet with details including notes. Check the contents before sharing.
+- **Session list** opens a private checklist. Press **Add** to include the batch. Repeat in another tool in this project and tab to combine batches. Export the session before reloading or signing out.

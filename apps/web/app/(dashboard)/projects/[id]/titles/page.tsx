@@ -8,6 +8,8 @@
  * (.zip) and the end crawl as one tall PNG. Saved versions keep the list as
  * it was for a cut. AI tidies pasted credits, suggests looks and proofreads.
  */
+import { Turnover } from '@/components/editorial/turnover'
+import { flagRepeats } from '@/lib/turnover'
 import * as React from 'react'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
@@ -519,6 +521,18 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary print:text-black">Titles &amp; credits</h1>
+        {shown && !!totalCredits && <Turnover project={projectId} area="Credits" column="Section"
+          cut={(project?.name || projectId) + (versionId ? ' · '+versionId : ' · Current')}
+          build={() => flagRepeats(shown.sections.flatMap(section => section.items.map(it => {
+            const names = it.names.map(name => name.trim()).filter(Boolean)
+            const title = [it.role.trim(), ...names].filter(Boolean).join(' · ')
+            return {
+              id: it.id, title: title || 'Empty credit', group: section.name || 'Untitled section',
+              status: it.look ? 'Custom look' : 'Section look', detail: it.note || '',
+              flags: !title ? ['Empty credit'] : names.length < it.names.length ? ['Blank name field'] : [],
+              locate: () => setSelected({section: section.id, item: it.id}),
+            }
+          })))}/>}
         <p className="mt-0.5 text-sm text-text-tertiary print:hidden">
           {totalCredits} credit{totalCredits === 1 ? '' : 's'} in {shown?.sections.length ?? 0} section{shown?.sections.length === 1 ? '' : 's'}
         </p>

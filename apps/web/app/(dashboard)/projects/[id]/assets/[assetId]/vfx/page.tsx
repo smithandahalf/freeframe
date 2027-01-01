@@ -1,5 +1,7 @@
 'use client'
 
+import { Turnover } from '@/components/editorial/turnover'
+import { flagsForVfx } from '@/lib/turnover'
 import { adjacentRow } from '@/lib/tracker-navigation'
 import { useToolKeys } from '@/hooks/use-tool-keys'
 import { Expand } from 'lucide-react'
@@ -659,6 +661,14 @@ export default function VfxPage({ params }: { params: Promise<{ id: string; asse
             </ToolbarMenu>
           )}
           <div className="ff-tool-actions ml-auto">
+            {!!shots.length && <Turnover project={projectId} area="VFX" column="Vendor"
+              cut={[(cutId && list?.cut?.version_name) || asset?.name || assetId, imp?.version_number ? "v" + imp?.version_number : ""].filter(Boolean).join(" · ")}
+              build={() => shots.map(r => ({
+                id: r.key, title: r.shot_id, group: r.vendor || 'Unassigned', status: r.status || 'Not started',
+                start: timecode(r.record_in, fps), end: timecode(r.record_out, fps),
+                detail: [r.description, r.notes].filter(Boolean).join(' · '),
+                flags: flagsForVfx(r.status, r.vendor), locate: () => selectShot(r, true),
+              }))}/>}
             <InfoTip label="About this tool">Every VFX ID (SubCap) on the tracks you pick, where it&apos;s cut in, with its handles. Details belong to the shot ID: every place it&apos;s cut in shows them, and so will the next cut&apos;s import. Hidden shots stay out of the viewer&apos;s VFX tab and the CSV.
               <OpeningTimes {...startup} />
             </InfoTip>

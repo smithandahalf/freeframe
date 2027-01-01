@@ -5,6 +5,8 @@
  * the bar), add it, then fill in who says it and why. Rows pick, highlight
  * and preview like the other trackers (click, ↑/↓, Space).
  */
+import { Turnover } from '@/components/editorial/turnover'
+import { flagsForAdr } from '@/lib/turnover'
 import { TrackerRows } from '@/components/editorial/tracker-rows'
 import { BackToPlayhead } from '@/components/editorial/back-to-playhead'
 import { entryTime, nearestSpan, useEntryCenter } from '@/hooks/use-entry-center'
@@ -244,6 +246,14 @@ export default function AdrPage({ params }: { params: Promise<{ id: string; asse
           <span className="truncate text-sm text-text-tertiary">{lines.length} line{lines.length === 1 ? '' : 's'}</span>
           <span className="flex-1" />
           <div className="ff-tool-actions ml-auto">
+            {!!lines.length && <Turnover project={projectId} area="ADR" column="Actor"
+              cut={[(cutId && list?.cut?.version_name) || asset?.name || assetId, (cutId ? list?.cut : currentCut)?.version_number ? "v" + (cutId ? list?.cut : currentCut)?.version_number : ""].filter(Boolean).join(" · ")}
+              build={() => lines.map(r => ({
+                id: r.id, title: [r.number, r.character, r.line].filter(Boolean).join(' · ') || 'Untitled line',
+                group: r.actor || 'Unassigned', status: STATUS_LABEL[r.status]?.label || r.status,
+                start: tc(r.t_in), end: tc(r.t_out), detail: [r.scene, r.reason, r.notes, r.check].filter(Boolean).join(' · '),
+                flags: flagsForAdr(r.status, r.actor, r.check), locate: () => pick(r.id),
+              }))}/>}
             <InfoTip label="About this tool">Mark In and Out on the cut (I / O, or drag on the bar with Shift) and add a line for each piece of dialogue to replace. Lines follow the picture when the cut changes. Enter adds the marked line.</InfoTip>
             <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
               {canEdit && <ShareAsLink projectId={projectId} assetId={assetId} cutName={asset?.name} tab="include_adr" extra={{ allow_cut: true }} />}

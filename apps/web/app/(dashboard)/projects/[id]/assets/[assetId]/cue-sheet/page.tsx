@@ -1,5 +1,7 @@
 'use client'
 
+import { Turnover } from '@/components/editorial/turnover'
+import { flagsForMusic } from '@/lib/turnover'
 import { workspaceEnabled } from '@/lib/workspace-mode'
 import { adjacentRow } from '@/lib/tracker-navigation'
 import { useToolKeys } from '@/hooks/use-tool-keys'
@@ -475,6 +477,16 @@ export default function CueSheetPage({ params }: { params: Promise<{ id: string;
             </ToolbarMenu>
           )}
           <div className="ff-tool-actions ml-auto">
+            {!!cues.length && <Turnover project={projectId} area="Music" column="Composer"
+              cut={[(cutId && sheet?.cut?.version_name) || asset?.name || assetId, imp?.version_number ? "v" + imp?.version_number : ""].filter(Boolean).join(" · ")}
+              build={() => cues.map((r, i) => ({
+                id: r.id, title: [r.cue_number, r.title || r.source_name].filter(Boolean).join(' · ') || 'Untitled cue',
+                group: r.composer || 'Unassigned', status: r.license_status || 'Rights unknown',
+                start: timecode(r.record_in, fps), end: timecode(r.record_out, fps),
+                detail: [r.publisher, r.files?.temp?.name, r.files?.master?.name, r.notes].filter(Boolean).join(' · '),
+                flags: flagsForMusic(r.license_status, cutId ? undefined : !!r.files?.master),
+                locate: imp ? () => pickCue(i) : undefined,
+              }))}/>}
             <InfoTip label="About this tool">Every piece of music on the tracks you pick, as a cue under the picture, split at reel breaks. Title, composer, publisher, PRO and licence apply to every use of that music in this project. Usage and notes are for the one cue. Fades come from the AAF&apos;s dissolves.</InfoTip>
             {imp && (
               <ToolbarMenu label="Share & export" icon={<Share2 className="h-3.5 w-3.5" />}>
