@@ -12,6 +12,7 @@
  * player, along the later one's to move that one, in the space between to
  * move both. Each player's place is drawn on its lane.
  */
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
 import * as React from 'react'
 import type { CutDiff, DiffChange, DiffKind } from '@/lib/cut-diff'
 import { cn } from '@/lib/utils'
@@ -53,7 +54,14 @@ const secs = (s: number) => (s >= 90 ? `±${(s / 60).toFixed(1)} min` : `±${Mat
 
 type Lane = { lo: number; hi: number }
 
+export type MapWindows = { old: Lane; new: Lane }
+
+type Marked = { old: [number, number] | null; new: [number, number] | null }
+export type BarMarker = (side: 'old' | 'new', start: number, end: number, phase: 'move' | 'end' | 'cancel') => void
+
 type MapProps = {
+  barMarker?: React.RefObject<BarMarker | null>
+  onWindows?: (windows: MapWindows | null) => void
   data: CutDiff
   shown: DiffChange[]
   picked: DiffChange | null
@@ -124,9 +132,11 @@ function ChangeMapBody({
   onScrub,
   onScrubEnd,
   onMark,
+  barMarker,
   onUnmark,
   onPickShot,
   shotPicked,
+  onWindows,
   zoomTick = 0,
   gang: gangProp,
   onGang,
@@ -134,7 +144,7 @@ function ChangeMapBody({
   // Zoom (fork): a step of HALVES, around (first that applies) where you
   // pointed (⌘-scroll, pinch, the strip), the stretch you marked, the picked
   // change, or where the players are.
-  const [level, setLevel] = React.useState(0)
+  const [level, setLevel] = useWorkspacePref<number>('changes:zoom', 0, HALVES.length - 1)
   const [custom, setCustom] = React.useState<{ old: number | null; new: number } | null>(null)
   const pinch = React.useRef<{ pts: Map<number, { x: number; y: number }>; d0: number | null }>({ pts: new Map(), d0: null })
   const wheelAcc = React.useRef(0)
@@ -155,11 +165,19 @@ function ChangeMapBody({
   const gang = gangProp ?? gangOwn
   const setGang = (f: (g: boolean) => boolean) => (onGang ? onGang(f(gang)) : setGangOwn(f))
   const [markMode, setMarkMode] = React.useState(false)
-  const [marked, setMarked] = React.useState<{ old: [number, number] | null; new: [number, number] | null } | null>(null)
+  const [committed, setMarked] = React.useState<Marked | null>(null)
+  const [draft, setDraft] = React.useState<Marked | null>(null)
+  const marked = draft ?? committed
+  // Keep exact bounds, including asymmetric windows clipped by the cut ends.
+  const [pinned, pin] = React.useState<(MapWindows & { level: number }) | null>(null)
+  if (pinned && level !== pinned.level) pin(null)
+  const suppressPick = React.useRef(false)
   // A change picked in the list: zoom in on it (adjusting state while
   // rendering, when the signal changes, rather than in an effect).
   const [seenTick, setSeenTick] = React.useState(zoomTick)
   if (zoomTick !== seenTick) {
+    pin(null)
+    setDraft(null)
     setSeenTick(zoomTick)
     setCustom(null)
     setMarked(null)
@@ -199,11 +217,11 @@ function ChangeMapBody({
     if (custom) {
       cNew = custom.new
       cOld = custom.old ?? (ganged ? newToOld(sync, cNew) ?? cNew : map.old.span[0] + ((cNew - map.new.span[0]) / Math.max(1, map.new.span[1] - map.new.span[0])) * (map.old.span[1] - map.old.span[0]))
-    } else if (marked && (marked.new || marked.old)) {
-      cNew = marked.new ? mid(marked.new) : ganged ? oldToNew(sync, mid(marked.old!)) ?? map.new.span[0] : map.new.span[0]
-      cOld = marked.old ? mid(marked.old) : ganged ? newToOld(sync, cNew) ?? map.old.span[0] : map.old.span[0]
-      fitNew = marked.new ? (marked.new[1] - marked.new[0]) * 0.6 : 0
-      fitOld = marked.old ? (marked.old[1] - marked.old[0]) * 0.6 : 0
+    } else if (committed && (committed.new || committed.old)) {
+      cNew = committed.new ? mid(committed.new) : ganged ? oldToNew(sync, mid(committed.old!)) ?? map.new.span[0] : map.new.span[0]
+      cOld = committed.old ? mid(committed.old) : ganged ? newToOld(sync, cNew) ?? map.old.span[0] : map.old.span[0]
+      fitNew = committed.new ? (committed.new[1] - committed.new[0]) * 0.6 : 0
+      fitOld = committed.old ? (committed.old[1] - committed.old[0]) * 0.6 : 0
     } else if (picked) {
       cNew = mid(newAt(picked))
       cOld = mid(oldAt(picked))
@@ -219,6 +237,18 @@ function ChangeMapBody({
     laneOld = lane(cOld, Math.max(hOld, fitOld), map.old.span)
     laneNew = lane(cNew, Math.max(hNew, fitNew), map.new.span)
   }
+  if (pinned && level === pinned.level) {
+    laneOld = pinned.old
+    laneNew = pinned.new
+  }
+  // Both player bars use the map's actual record-frame windows, including
+  // different edit lengths, selected ranges, and off-centre zoom.
+  const linked = ganged && zoomed && !folded
+  const {lo: ol, hi: oh} = laneOld
+  const {lo: nl, hi: nh} = laneNew
+  React.useLayoutEffect(() => {
+    onWindows?.(linked ? { old: {lo: ol, hi: oh}, new: {lo: nl, hi: nh} } : null)
+  }, [onWindows, linked, ol, oh, nl, nh])
   const x = (f: number, l: Lane) => ((f - l.lo) / (l.hi - l.lo)) * W
   const inView = (r: number[], l: Lane) => r[1] >= l.lo && r[0] <= l.hi
 
@@ -266,14 +296,31 @@ function ChangeMapBody({
     setDragHead(ganged ? { old: f.by === 'old' ? f.old : null, new: f.by === 'old' ? null : f.new } : f)
     onScrub(f.old, f.new, f.by)
   }
-  const markTo = (e: React.PointerEvent, from: { old: number | null; new: number | null }) => {
-    const f = framesAt(e)
+  type Point = { old: number | null; new: number | null }
+  const markTo = (from: Point, to: Point, finish: boolean) => {
     const span = (a: number | null, b: number | null): [number, number] | null =>
       a === null || b === null ? null : [Math.min(a, b), Math.max(a, b) + 1]
-    const next = { old: span(from.old, f.old), new: span(from.new, f.new) }
+    const next = { old: span(from.old, to.old), new: span(from.new, to.new) }
+    if (zoomed && !pinned) pin({ old: laneOld, new: laneNew, level })
+    if (!finish) return setDraft(next)
+    setDraft(null)
+    if (!next.old && !next.new) return
     setMarked(next)
     setCustom(null)
-    return next
+    onMark?.(next.old, next.new)
+  }
+  React.useImperativeHandle(barMarker ?? null, (): BarMarker => (side, start, end, phase) => {
+    if (phase === 'cancel') return setDraft(null)
+    const point = (frame: number) => side === 'old'
+      ? { old: frame, new: ganged ? oldToNew(sync, frame) : null }
+      : { old: ganged ? newToOld(sync, frame) : null, new: frame }
+    markTo(point(start), point(end), phase === 'end')
+  })
+  function clearRange() {
+    setDraft(null)
+    setMarked(null)
+    setMarkMode(false)
+    onUnmark?.()
   }
   // Zoom in or out at a point on the map (fork): ⌘-scroll, a pinch.
   const zoomAt = (clientX: number, dir: 1 | -1) => {
@@ -282,6 +329,7 @@ function ChangeMapBody({
     const fx = Math.max(0, Math.min(1, (clientX - r.left) / r.width))
     const n = Math.round(laneNew.lo + fx * (laneNew.hi - laneNew.lo))
     const o = ganged ? newToOld(sync, n) : Math.round(laneOld.lo + fx * (laneOld.hi - laneOld.lo))
+    pin(null)
     setCustom({ new: n, old: o })
     setLevel((l) => (dir > 0 ? (l < 0.001 ? 2 : Math.min(HALVES.length - 1, Math.floor(l + 1e-6) + 1)) : Math.max(0, Math.ceil(l - 1e-6) - 1)))
   }
@@ -290,6 +338,7 @@ function ChangeMapBody({
     const r = e.currentTarget.getBoundingClientRect()
     const fx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
     const n = Math.round(map.new.span[0] + fx * (map.new.span[1] - map.new.span[0]))
+    pin(null)
     setCustom({ new: n, old: ganged ? newToOld(sync, n) : null })
   }
   React.useEffect(() => {
@@ -306,6 +355,7 @@ function ChangeMapBody({
         const perPx = (laneNew.hi - laneNew.lo) / r.width
         const c = (laneNew.lo + laneNew.hi) / 2 + side * perPx
         const n = Math.max(map.new.span[0], Math.min(map.new.span[1], Math.round(c)))
+        pin(null)
         setCustom({ new: n, old: ganged ? newToOld(sync, n) : null })
         return
       }
@@ -379,6 +429,8 @@ function ChangeMapBody({
             Gang
           </button>
         )}
+        {onMark && <button type="button" disabled={!committed} onClick={clearRange}
+          className="rounded-md border border-border px-2 py-0.5 hover:bg-bg-hover disabled:opacity-40">Clear range</button>}
         {onMark && (
           <button
             type="button"
@@ -414,24 +466,31 @@ function ChangeMapBody({
             +
           </button>
         </div>
-        <ZoomSlider value={level} max={HALVES.length - 1} onChange={setLevel} label="Zoom the change map" />
+        <ZoomSlider value={level} max={HALVES.length - 1} onChange={setLevel} label={ganged ? 'Zoom the change map and both players' : 'Zoom the change map'} />
       </div>
       <div
         ref={wrapRef}
         className={cn('flex gap-2', onScrub && 'touch-none select-none')}
         onPointerDown={(e) => {
+          suppressPick.current = false
           // Two fingers: a pinch, not a scrub.
           if (e.pointerType === 'touch') {
             pinch.current.pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
             if (pinch.current.pts.size === 2) {
               const [a, b] = [...pinch.current.pts.values()]
               pinch.current.d0 = Math.hypot(a.x - b.x, a.y - b.y)
+              setDraft(null)
               press.current = null
               setDragHead(null)
               return
             }
           }
           const marking = !!onMark && (markMode || e.shiftKey)
+          if (marking) {
+            e.preventDefault()
+            e.currentTarget.setPointerCapture(e.pointerId)
+            suppressPick.current = true
+          }
           press.current = { x: e.clientX, y: e.clientY, moved: false, marking, from: marking ? framesAt(e) : null }
         }}
         onPointerMove={(e) => {
@@ -453,7 +512,7 @@ function ChangeMapBody({
             p.moved = true
             e.currentTarget.setPointerCapture(e.pointerId)
           }
-          if (p.marking && p.from) markTo(e, p.from)
+          if (p.marking && p.from) markTo(p.from, framesAt(e), false)
           else scrubAt(e)
         }}
         onPointerUp={(e) => {
@@ -462,15 +521,16 @@ function ChangeMapBody({
           const p = press.current
           press.current = null
           if (p?.marking && p.moved && p.from) {
-            const m = markTo(e, p.from)
-            onMark?.(m.old, m.new)
-          } else if (p && !p.moved && !(e.target as Element).closest('[data-change]')) {
+            markTo(p.from, framesAt(e), true)
+          } else if (p && !p.marking && !p.moved && !(e.target as Element).closest('[data-change]')) {
             // A click off any change puts the players there too.
             scrubAt(e)
           }
           if (p && !p.marking) onScrubEnd?.()
           setDragHead(null)
         }}
+        onClickCapture={(e) => { if (suppressPick.current) e.stopPropagation() }}
+        onDoubleClickCapture={(e) => { if (suppressPick.current) e.stopPropagation() }}
         onDoubleClick={(e) => {
           // Off any change: the shot there, picked and played (fork).
           if (!onPickShot || (e.target as Element).closest('[data-change]')) return
@@ -479,8 +539,9 @@ function ChangeMapBody({
         onPointerCancel={(e) => {
           pinch.current.pts.delete(e.pointerId)
           if (pinch.current.pts.size < 2) pinch.current.d0 = null
+          if (press.current?.marking) setDraft(null)
+          else onScrubEnd?.()
           press.current = null
-          onScrubEnd?.()
           setDragHead(null)
         }}
       >
@@ -527,6 +588,7 @@ function ChangeMapBody({
                 }}
                 onDoubleClick={() => {
                   if (!onPickAt) return
+                  pin(null)
                   setCustom(null)
                   onPick(c)
                 }}

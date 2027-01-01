@@ -54,3 +54,18 @@ anyone building on them (the persistent player, #405).
 `lib/__tests__/twin-transport.test.ts` (simulated players) and
 `e2e/players/gang.spec.ts` (Chrome and WebKit), which reads the picture numbers
 off both screens at every refresh.
+
+### Checking Gang loops in Picture Changes
+
+Set In and Out around a removed shot, turn on Gang and Loop, and play from In. Both pictures should return to their matching first frames together. A brief pause on the pair can occur while the players seek. During a shot with no counterpart, the other side holds its last matching picture. Check that it resumes when matching footage returns.
+
+Repeat from midway through the range and with the other cut leading. Change In and check that neither side flashes the previous loop's starting picture.
+
+For a heavier decoder test, run `python3 e2e/players/fixtures/cuts/make.py "$OUT" --1080p` in a temporary fixture directory. This generates just the old and new 24 fps cuts with motion, picture codes and separate tones. Substitute those two directories for the 24 fps pair in the local test harness and run the Gang tests. Check the time spent on the first frame separately from the time a still remains after a trim. A held picture is excluded from the moving-frame agreement score. The sound switch test checks mute states. Listen separately for clicks.
+
+On engines that allow speed trimming, Gang compares a short moving average
+of each video's frame callbacks against its media clock. Only after five
+recent samples on both sides can this bias a silent follower at normal
+speed, by at most 0.55 frame. It drops out near edits and after stalls.
+The cut map, seek positions and loop marks keep using the original clocks.
+A callback is a timing hint. Verify with the visible numbered frames.

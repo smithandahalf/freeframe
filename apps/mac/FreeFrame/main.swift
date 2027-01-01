@@ -427,7 +427,11 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return }  // a download took over
         let addr = AppDelegate.server?.absoluteString ?? "(none set)"
         let esc = { (s: String) in s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
-        let tailscale = (AppDelegate.server?.host ?? "").hasSuffix(".ts.net")
+        let dns = ns.domain == NSURLErrorDomain && [NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed].contains(ns.code)
+        let advice = dns
+            ? "This Mac could not find the server name. Check your network and the spelling of the address."
+            : "If the server is updating, it’ll be back in a minute."
+        let tailscale = (AppDelegate.server?.host ?? "").lowercased().hasSuffix(".ts.net")
             ? "<li>This is a Tailscale address: check Tailscale is on and signed in on this Mac.</li>" : ""
         let html = """
         <!doctype html><meta name=color-scheme content="dark light"><style>
@@ -436,11 +440,35 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         button{font:13px -apple-system;padding:6px 14px;margin-right:8px;border-radius:6px;border:1px solid #444;background:#222;color:#eee}
         </style><div><h1>Can’t reach your Review server</h1>
         <p><code>\(esc(addr))</code><br><span style="color:#888">\(esc(ns.localizedDescription))</span></p>
-        <ul><li>If the server is updating, it’ll be back in a minute.</li>\(tailscale)
+        <ul><li>\(advice)</li>\(tailscale)
         <li>Check the address opens in Safari.</li></ul>
-        <button onclick="webkit.messageHandlers.freeframe.postMessage({kind:'retry'})">Try again</button>
-        <button onclick="webkit.messageHandlers.freeframe.postMessage({kind:'server'})">Change server…</button></div>
-        <script>setTimeout(()=>webkit.messageHandlers.freeframe.postMessage({kind:'retry'}),15000)</script>
+        <button id="retry">Try again</button>
+        <button id="server">Change server…</button>
+        <p><span id="status"></span> <button id="pause">Pause retries</button></p></div>
+        <script>
+        const statusText=document.getElementById('status'), pause=document.getElementById('pause')
+        let paused=false, sent=false, seconds=15
+        function render(){
+          statusText.textContent=paused?'Retries paused':'Retrying in '+seconds+' s'
+          pause.textContent=paused?'Resume retries':'Pause retries'
+        }
+        function send(kind){
+          if(sent)return
+          sent=true
+          clearInterval(timer)
+          webkit.messageHandlers.freeframe.postMessage({kind})
+        }
+        const timer=setInterval(()=>{if(!paused){if(--seconds<=0)send('retry');else render()}},1000)
+        window.addEventListener('online',()=>{if(!paused)send('retry')})
+        document.getElementById('retry').onclick=()=>send('retry')
+        document.getElementById('server').onclick=()=>{
+          paused=true
+          render()
+          webkit.messageHandlers.freeframe.postMessage({kind:'server'})
+        }
+        pause.onclick=()=>{paused=!paused;seconds=15;render()}
+        render()
+        </script>
         """
         web.loadHTMLString(html, baseURL: nil)
     }

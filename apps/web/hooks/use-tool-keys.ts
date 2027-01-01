@@ -39,6 +39,7 @@ export interface ToolKeys {
   next?: (run: boolean) => void
   open?: () => void
   escape?: () => void
+  edge?: (last: boolean) => void
   markIn?: () => void
   markOut?: () => void
   goIn?: () => void
@@ -65,7 +66,10 @@ export function useToolKeys(keys: ToolKeys) {
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = latest.current
-      if (k.enabled === false || e.metaKey || e.ctrlKey || e.altKey || typingIn(e.target)) return
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('dialog,[role="dialog"],[role="menu"],[role="listbox"],[role="slider"]'))) return
+      if (k.enabled === false || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      const zoom = e.target instanceof HTMLInputElement && e.target.hasAttribute('data-timeline-zoom')
+      if (typingIn(e.target) && !(zoom && [' ', 'i', 'o', '=', '+', '-', '_', '0'].includes(e.key.toLowerCase()))) return
       const vids = () => (k.videos?.() ?? []).filter((v): v is HTMLVideoElement => !!v)
       const run = (fn: (() => void) | undefined) => {
         if (!fn) return false
@@ -75,8 +79,17 @@ export function useToolKeys(keys: ToolKeys) {
       }
       const key = e.key
       const low = key.length === 1 ? key.toLowerCase() : key
+      if (k.edge && (low === 'i' || low === 'o')) {
+        e.preventDefault()
+        stopShuttle()
+        k.edge(low === 'o')
+        return
+      }
+      if (zoom && ![' ', '=', '+', '-', '_', '0'].includes(low)) return
       switch (low) {
         case ' ':
+          if (!k.toggle) return
+          if (e.repeat) { e.preventDefault(); return }
           // A button just clicked keeps focus: Space mustn't press it again.
           if ((e.target as HTMLElement | null)?.tagName === 'BUTTON') (e.target as HTMLElement).blur()
           stopShuttle()

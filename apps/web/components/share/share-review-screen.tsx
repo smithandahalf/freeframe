@@ -335,25 +335,25 @@ function ShareReviewInner({
   // nodes and cannot drift apart.
   const panelTabs = (
     <div className="px-4 pt-3 pb-2 shrink-0">
-      <div className="flex items-center bg-bg-tertiary rounded-lg p-0.5">
-        <button onClick={() => setActiveTab('comments')} className={`flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all ${activeTab === 'comments' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
+      <div className="flex items-center overflow-x-auto rounded-lg bg-bg-tertiary p-0.5">
+        <button onClick={() => setActiveTab('comments')} className={`flex-auto whitespace-nowrap px-1 py-1.5 text-[13px] font-medium rounded-md transition-colors ${activeTab === 'comments' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
           Comments
         </button>
-        <button onClick={() => setActiveTab('fields')} className={`flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all ${activeTab === 'fields' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
+        <button onClick={() => setActiveTab('fields')} className={`flex-auto whitespace-nowrap px-1 py-1.5 text-[13px] font-medium rounded-md transition-colors ${activeTab === 'fields' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
           Fields
         </button>
         {hasCues && (
-          <button onClick={() => setActiveTab('cues')} className={`flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all ${activeTab === 'cues' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
+          <button onClick={() => setActiveTab('cues')} className={`flex-auto whitespace-nowrap px-1 py-1.5 text-[13px] font-medium rounded-md transition-colors ${activeTab === 'cues' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
             Music
           </button>
         )}
         {hasTranscript && (
-          <button onClick={() => setActiveTab('transcript')} className={`flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all ${activeTab === 'transcript' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
+          <button onClick={() => setActiveTab('transcript')} className={`flex-auto whitespace-nowrap px-1 py-1.5 text-[13px] font-medium rounded-md transition-colors ${activeTab === 'transcript' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
             Transcript
           </button>
         )}
         {hasVfx && (
-          <button onClick={() => setActiveTab('vfx')} className={`flex-1 py-1.5 text-[13px] font-medium rounded-md transition-all ${activeTab === 'vfx' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
+          <button onClick={() => setActiveTab('vfx')} className={`flex-auto whitespace-nowrap px-1 py-1.5 text-[13px] font-medium rounded-md transition-colors ${activeTab === 'vfx' ? 'bg-bg-hover text-text-primary shadow-sm' : 'text-text-tertiary'}`}>
             VFX
           </button>
         )}

@@ -131,13 +131,12 @@ export function toolTarget(tool: ToolDef, ctx: ToolContext): ToolTarget {
   }
   if (tool.older === 'history') {
     const c = ctx.continuity
-    if (c === undefined) return { disabled: 'Checking for Continuity…' }
-    if (c.current === ctx.versionId) return { href: base + withParams(tool.path, { [FROM_REVIEW]: '1' }) }
-    const old = c.history.find((h) => h.version_number === ctx.versionNumber)
+    // A scene sheet can exist before the first script-order build.
+    const old = c?.current !== ctx.versionId && c?.history.find(h => h.version_number === ctx.versionNumber)
     if (old) return { href: base + withParams(tool.path, { history: old.id, [FROM_REVIEW]: '1' }) }
-    // Nothing built yet: the newest version is where it's built.
-    if (c.current === null && ctx.versionId === ctx.latestVersionId) return { href: base + withParams(tool.path, { [FROM_REVIEW]: '1' }) }
-    return { disabled: `No Continuity built for v${ctx.versionNumber}` }
+    return { href: base + withParams(tool.path, {
+      sheetVersion: ctx.versionId, number: String(ctx.versionNumber), [FROM_REVIEW]: '1',
+    }) }
   }
 
   if (ctx.cuts === undefined) return { disabled: 'Checking for an AAF…' }

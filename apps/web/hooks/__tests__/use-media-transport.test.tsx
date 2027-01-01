@@ -14,9 +14,11 @@ import { useMediaTransport, type MediaTransport } from '../use-media-transport'
 let transport: MediaTransport
 
 function Harness({ kind, toggleVideo }: { kind: 'video' | 'audio' | 'none'; toggleVideo?: () => void }) {
-  transport = useMediaTransport({ toggleVideo })
+  const instance = useMediaTransport({ toggleVideo })
+  const { mediaRootRef } = instance
+  React.useLayoutEffect(() => { transport = instance })
   return (
-    <div ref={transport.mediaRootRef} data-testid="root">
+    <div ref={mediaRootRef} data-testid="root">
       {kind === 'video' && <video data-testid="media" />}
       {kind === 'audio' && <audio data-testid="media" />}
     </div>

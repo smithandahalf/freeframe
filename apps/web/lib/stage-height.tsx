@@ -2,7 +2,7 @@
 
 /**
  * How tall a tool's picture is (fork): dragged by the handle under it to see
- * more of the list, double-click for its usual size. Remembered per tool in
+ * more of the list, Option-double-click for its usual size. Remembered per tool in
  * this browser.
  */
 import * as React from 'react'
@@ -72,7 +72,7 @@ export function StageGrip({
       role="separator"
       aria-orientation="horizontal"
       aria-label="Resize the picture"
-      title="Drag to make the picture smaller or bigger · double-click for its usual size"
+      data-list-grip="" title="Drag to resize · Double-click for List Focus · Option-double-click to reset"
       onPointerDown={(e) => {
         e.preventDefault()
         const el = e.currentTarget
@@ -80,14 +80,21 @@ export function StageGrip({
         const y0 = e.clientY
         const clamp = (y: number) => Math.max(100, Math.min(window.innerHeight * 0.85, h0 + y - y0))
         el.setPointerCapture(e.pointerId)
-        const move = (ev: PointerEvent) => onChange(clamp(ev.clientY), false)
+        let moved = false
+        const move = (ev: PointerEvent) => {
+          if (!moved && Math.abs(ev.clientY - y0) < 3) return
+          moved = true
+          onChange(clamp(ev.clientY), false)
+        }
         const up = (ev: PointerEvent) => {
-          onChange(clamp(ev.clientY), true)
+          if (moved) onChange(ev.type === 'pointercancel' ? h0 : clamp(ev.clientY), true)
           el.removeEventListener('pointermove', move)
           el.removeEventListener('pointerup', up)
+          el.removeEventListener('pointercancel', up)
         }
         el.addEventListener('pointermove', move)
         el.addEventListener('pointerup', up)
+        el.addEventListener('pointercancel', up)
       }}
       onDoubleClick={() => onChange(null, true)}
       className={cn('group flex h-3 cursor-row-resize touch-none select-none items-center justify-center print:hidden', className)}

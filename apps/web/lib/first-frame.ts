@@ -30,7 +30,7 @@ function has(buffered: TimeRanges, t: number): boolean {
  */
 export function firstFrame(
   video: HTMLVideoElement,
-  { target, f, reported, asked }: { target: number; f: number; reported: number | null; asked: number },
+  { target, f, reported, asked, retriedZero }: { target: number; f: number; reported: number | null; asked: number; retriedZero?: boolean },
 ): 'yes' | 'perhaps' | 'wrong' | 'no' {
   if (video.seeking || video.readyState < 2 || Math.abs(video.currentTime - target) > f / 2) return 'no'
   const holds = reported !== null && reported <= target + 0.001 && reported > target - 1.25 * f
@@ -38,7 +38,11 @@ export function firstFrame(
   // Safari's own player reports on another clock: only a match says anything.
   if (ownPlayer(video)) return 'perhaps'
   if (!has(video.buffered, target)) return 'no'
-  if (reported === null) return 'perhaps'
+  // On a reused WebKit hls.js monitor, even a new frame callback after a
+  // corrective seek can report zero for a visibly nonzero frame. Treat that
+  // repeat as missing evidence, never a positive match. The caller waits
+  // for the same stable refreshes as it does when no callback arrives.
+  if (reported === null || (reported === 0 && retriedZero && asked > 0)) return 'perhaps'
   if (asked > 0 && reported <= target && reported > target - 0.25) return 'yes'
   return 'wrong'
 }

@@ -8,6 +8,7 @@
  * to Review, which returns to this asset, version and panel, at wherever the
  * playhead is by then, paused.
  */
+import { carryPicture } from '@/components/editorial/picture-handoff'
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -24,7 +25,8 @@ import { returnContext } from '@/lib/review-tools'
 
 export interface ReviewTools {
   target: (id: ToolId) => ToolTarget
-  open: (id: ToolId) => void
+  open: (id: ToolId, row?: string) => void
+  prefetch?: (href: string) => void
 }
 
 const ReviewToolsContext = React.createContext<ReviewTools | null>(null)
@@ -36,7 +38,7 @@ export function useToolLists(projectId: string | undefined, assetId: string | un
   const { data: continuity } = useSWR<{ current: string | null; history: { id: string; version_number: number | null }[] }>(
     video && assetId ? `/assets/${assetId}/continuity/versions` : null,
     (k: string) => api.get(k),
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, dedupingInterval: 5000 },
   )
   return { cuts, continuity }
 }
@@ -65,22 +67,29 @@ export function useReviewToolsValue(ctx: ToolContext | null, panel: string): Rev
     [ctx],
   )
   const open = React.useCallback(
-    (id: ToolId) => {
+    (id: ToolId, row?: string) => {
       const c = ctx
       if (!c) return
       const t = target(id)
       if (!('href' in t)) return
       // The frame on screen, kept for the workspace (Universal Playhead).
+      if (c.assetType === 'video') carryPicture(id === 'cut-list' ? 'sync' : id, c.assetId)
       flushPlayhead(playheadKey(c.assetId, c.versionId))
       const back = reviewHref(c.projectId, c.assetId, c.versionId, panel)
       rememberReturn({ ...returnContext(c), href: back })
       // This entry becomes the way back (the router follows a native replace).
-      window.history.replaceState(window.history.state, '', back)
-      router.push(t.href)
+      window.history.replaceState(window.history.state, '', (process.env.NEXT_PUBLIC_BASE_PATH || '') + back)
+      if (row && (id === 'vfx' || id === 'cue-sheet' || id === 'adr' || id === 'opticals')) {
+        const [path, query] = t.href.split('?')
+        const params = new URLSearchParams(query)
+        params.set('focusRow', row)
+        params.set('focusVersion', c.versionId)
+        router.push(path + '?' + params.toString())
+      } else router.push(t.href)
     },
     [router, target, ctx, panel],
   )
-  return React.useMemo(() => (ctx ? { target, open } : null), [ctx, target, open])
+  return React.useMemo(() => (ctx ? { target, open, prefetch: (href: string) => router.prefetch(href) } : null), [ctx, target, open, router])
 }
 
 export function ReviewToolsProvider({ value, children }: { value: ReviewTools | null; children: React.ReactNode }) {
@@ -154,6 +163,7 @@ export function OpenWorkspaceButton({ tool }: { tool: ToolId }) {
   if (!tools) return null
   const target = tools.target(tool)
   const why = 'disabled' in target ? target.disabled : null
+  const warm = () => { if ('href' in target) tools.prefetch?.(target.href) }
   return (
     <button
       type="button"
@@ -161,6 +171,8 @@ export function OpenWorkspaceButton({ tool }: { tool: ToolId }) {
       aria-label="Open full workspace"
       title={why ? `Open full workspace: ${why}` : 'Open full workspace'}
       aria-disabled={why !== null}
+      onPointerEnter={warm}
+      onFocus={warm}
       onClick={() => {
         if (!why) tools.open(tool)
       }}

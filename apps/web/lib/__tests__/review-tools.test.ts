@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { returnContext, reviewHref, TOOLS, toolTarget, type ToolContext, type ToolId } from '../review-tools'
-import { backIsHistory } from '../review-return'
+import { backIsHistory, readReturn, rememberReturn, clearReturn } from '../review-return'
 import type { CutInfo } from '../edit-history'
 
 const cut = (id: string, version_id: string | null, current = false, asset_id = 'a1'): CutInfo => ({
@@ -39,9 +39,9 @@ describe('where Tools opens a workspace', () => {
     for (const id of ['cut-list', 'opticals', 'changes', 'cue-sheet', 'adr', 'vfx'] as const) {
       expect(t(id, v3)).toEqual({ disabled: 'No AAF imported for v3' })
     }
-    // Conform works on the newest version; Continuity has nothing built for v3.
+    // A scene sheet is available even before a script-order build.
     expect(t('conform', v3)).toEqual({ href: '/projects/p1/assets/a1/conform?review=1' })
-    expect(t('continuity', v3)).toEqual({ disabled: 'No Continuity built for v3' })
+    expect(t('continuity', v3)).toEqual({ href: '/projects/p1/assets/a1/continuity?sheetVersion=v3&number=3&review=1' })
     // The transcript belongs to the version itself.
     expect(t('transcript', v3)).toEqual({ href: '/projects/p1/assets/a1/transcript?version=v3&review=1' })
   })
@@ -61,12 +61,12 @@ describe('where Tools opens a workspace', () => {
     expect(t('conform', c)).toEqual({ disabled: 'Works on the newest version (v4) only' })
   })
 
-  it('Continuity: the current build, nothing built (offered on the newest only), loading', () => {
-    expect(t('continuity', ctx())).toEqual({ href: '/projects/p1/assets/a1/continuity?review=1' })
+  it('Continuity: pin the sheet to the viewed version before, during and after history loads', () => {
+    expect(t('continuity', ctx())).toEqual({ href: '/projects/p1/assets/a1/continuity?sheetVersion=v2&number=2&review=1' })
     expect(t('continuity', ctx({ versionId: 'v3', versionNumber: 3, continuity: { current: null, history: [] } }))).toEqual({
-      href: '/projects/p1/assets/a1/continuity?review=1',
+      href: '/projects/p1/assets/a1/continuity?sheetVersion=v3&number=3&review=1',
     })
-    expect(t('continuity', ctx({ continuity: undefined }))).toEqual({ disabled: 'Checking for Continuity…' })
+    expect(t('continuity', ctx({ continuity: undefined }))).toEqual({ href: '/projects/p1/assets/a1/continuity?sheetVersion=v2&number=2&review=1' })
   })
 
   it('no AAF at all, or still checking', () => {
@@ -109,4 +109,21 @@ describe('the way back to Review', () => {
     expect(backIsHistory(r, 9)).toBe(false) // pages pushed since: go to the address
     expect(backIsHistory(r, 1)).toBe(false) // a new tab
   })
+})
+
+it('isolates preview returns from production even when the history length matches', () => {
+  try {
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH','/workspace-preview')
+    const href=reviewHref('p1','a1','v1','transcript')
+    rememberReturn({...returnContext(ctx()),href})
+    const saved=readReturn('a1')!
+    expect(saved.href).toBe(href)
+    expect(backIsHistory(saved,saved.len+1)).toBe(false)
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH','')
+    expect(readReturn('a1')).toBeNull()
+  } finally {
+    vi.stubEnv('NEXT_PUBLIC_BASE_PATH','/workspace-preview')
+    clearReturn()
+    vi.unstubAllEnvs()
+  }
 })

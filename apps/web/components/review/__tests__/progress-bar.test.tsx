@@ -21,6 +21,26 @@ describe('ProgressBar scrubbing', () => {
     vi.restoreAllMocks()
   })
 
+  it('seeks once per click even when playback starts before release', () => {
+    const onSeek = vi.fn()
+    const videoRef = { current: document.createElement('video') }
+    const { getByTestId } = render(<ProgressBar currentTime={0} duration={100} onSeek={onSeek} videoRef={videoRef} />)
+    const track = getByTestId('progress-bar-track')
+    const click = () => {
+      fireEvent.pointerDown(track, { pointerId: 1, clientX: 20, isPrimary: true, button: 0 })
+      fireEvent.pointerUp(track, { pointerId: 1, clientX: 20 })
+    }
+    click()
+    click()
+    expect(onSeek).toHaveBeenCalledTimes(2)
+    fireEvent.pointerDown(track, { pointerId: 1, clientX: 20, isPrimary: true, button: 0 })
+    Object.defineProperty(videoRef.current, 'paused', { value: false })
+    fireEvent.pointerUp(track, { pointerId: 1, clientX: 20 })
+    expect(onSeek).toHaveBeenCalledTimes(3)
+    click()
+    expect(onSeek).toHaveBeenCalledTimes(4)
+  })
+
   it('seeks on pointerdown, tracks the drag on pointermove, and finalizes on pointerup', () => {
     const onSeek = vi.fn()
     const { getByTestId } = render(<ProgressBar currentTime={0} duration={100} onSeek={onSeek} />)

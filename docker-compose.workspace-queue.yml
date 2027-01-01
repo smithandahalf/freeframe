@@ -1,0 +1,6 @@
+# Keep paired Studio clients on the existing NAS spool. A missing volume must
+# stop the deployment instead of silently creating a new, empty queue.
+volumes:
+  official-studio:
+    name: freeframe-workspace-studio
+    external: true

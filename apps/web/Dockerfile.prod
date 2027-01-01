@@ -15,6 +15,10 @@ COPY . .
 ARG NEXT_PUBLIC_API_URL=/api
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 # Sub-path deployments: empty serves the app from the domain root.
+ARG NEXT_PUBLIC_WORKSPACE=0
+ARG NEXT_PUBLIC_SECURE_PLAYBACK=0
+ENV NEXT_PUBLIC_SECURE_PLAYBACK=$NEXT_PUBLIC_SECURE_PLAYBACK
+ENV NEXT_PUBLIC_WORKSPACE=$NEXT_PUBLIC_WORKSPACE
 ARG NEXT_PUBLIC_BASE_PATH=
 ENV NEXT_PUBLIC_BASE_PATH=$NEXT_PUBLIC_BASE_PATH
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -43,6 +47,8 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 # A plain COPY and a chmod, not COPY --chmod, so legacy (non-BuildKit) builds work.
 COPY docker-entrypoint.sh /usr/local/bin/ff-web-entrypoint
 RUN chmod 0755 /usr/local/bin/ff-web-entrypoint
+
+RUN mkdir -p /app/studio-spool && chown nextjs:nodejs /app/studio-spool && chmod 700 /app/studio-spool
 
 USER nextjs
 

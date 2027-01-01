@@ -61,6 +61,11 @@ beforeEach(() => {
 })
 
 describe('useVideoPlayer starting quality', () => {
+  it('disables automatic interstitial resume after a decoder reset', () => {
+    render(<Harness />)
+    expect(hls.instances[0].config).toHaveProperty('interstitialsController', undefined)
+  })
+
   it('starts Auto from the bandwidth measured last time', () => {
     saveBandwidth(15_000_000)
     render(<Harness />)

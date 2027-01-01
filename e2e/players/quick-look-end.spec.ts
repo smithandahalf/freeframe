@@ -43,7 +43,9 @@ test.beforeAll(async ({}, info) => {
     }
     const name = url.pathname.replace(/^\/harness\//, '')
     try {
-      const body = await readFile(path.join(root, name))
+      const body = await readFile(process.env.SHOT_B_FRAME_LADDER
+        ? path.join(process.env.SHOT_B_FRAME_LADDER, name.slice('ladder/'.length))
+        : path.join(root, name))
       asked.push(name.replace(/^ladder\/r\d+\//, ''))
       res.setHeader('Content-Type', name.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp4')
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '')
@@ -81,10 +83,12 @@ async function watch(page: Page, rest: number, cap = 20_000): Promise<{ seen: Sa
         const tick = () => {
           const now = performance.now()
           const v = document.querySelector<HTMLVideoElement>('[role="dialog"] video')
-          const cover = v?.nextElementSibling as HTMLElement | null
+          const tail = v?.nextElementSibling as HTMLElement | null
+          const held = tail instanceof HTMLCanvasElement && tail.hasAttribute('data-shot-tail') ? tail : null
+          const cover = (held ? held.nextElementSibling : tail) as HTMLElement | null
           let n = -1
           if (v && v.readyState >= 2 && Number(cover?.style.opacity || 0) < 0.5) {
-            g.drawImage(v, 0, 0, 384, 64)
+            g.drawImage(held ?? v, 0, 0, 384, 64)
             const px = g.getImageData(0, 24, 384, 1).data
             n = 0
             for (let b = 0; b < 12; b++) if (px[Math.floor((b + 0.5) * 32) * 4] > 128) n |= 1 << b
@@ -108,7 +112,7 @@ async function open(page: Page, key: Key, a: number, z: number, store: Record<st
     for (const [k, v] of Object.entries({ 'ff:vfx-preview-muted': '1', ...s })) localStorage.setItem(k, v)
   }, store)
   asked = []
-  await page.goto(`http://localhost:${port}/harness/playback?rate=${key}&look=${a}-${z}`)
+  await page.goto(`http://localhost:${port}${process.env.WORKSPACE_PREFIX ?? ''}/harness/playback?rate=${key}&look=${a}-${z}`)
 }
 
 const replay = async (page: Page) => {
@@ -134,7 +138,10 @@ for (const end of ['ride', 'early'] as const) {
       const rows: string[] = []
       const outside: string[] = []
       const slow: string[] = []
-      for (const [a, z] of [[r.seg, r.seg + 35], [2 * r.seg - 20, 2 * r.seg + 14]]) {
+      const shots = [[r.seg, r.seg + 35], [2 * r.seg - 20, 2 * r.seg + 14]]
+      // Start inside the second and third fragments, with AAC ahead of video.
+      if (process.env.SHOT_B_FRAME_LADDER && r.seg === 48) shots.push([72, 95], [120, 143])
+      for (const [a, z] of shots) {
         await open(page, key, a, z, end === 'early' ? { 'ff-end': 'early' } : {})
         for (let play = 0; play < 4; play++) {
           if (play) await replay(page)
@@ -145,7 +152,12 @@ for (const end of ['ride', 'early'] as const) {
           const bad = seen.filter((s) => s.n > 0 && (s.n < a || s.n > z)).map((s) => s.n)
           const row = `${a}-${z} play ${play + 1} [${engine}] ${h.map((x) => `${x.frame}:${x.ms}`).join(' ')} rest ${seen[seen.length - 1].n - z} worst refresh ${Math.round(worst)} ${note ? `${note.how} asked ${note.asked} took ${note.took}` : 'no note'}${bad.length ? ` OUTSIDE ${bad.join(',')}` : ''}`
           rows.push(row)
-          if (bad.length) outside.push(row)
+          // An in-range picture alone is insufficient. A replay may still
+          // show the parked last frame until its first seek is painted.
+          const first = seen.find(s => s.n > 0 && (!play || s.n !== z))?.n
+          if (bad.length || first !== a || seen[seen.length - 1].n !== z) {
+            outside.push(row + ' first ' + first + ' expected ' + a + ' through ' + z)
+          }
           // Held longer than two frames and a refresh, on a machine that was keeping up: a catch before the end.
           const before = h.find((x) => x.frame === -1)
           if (end === 'ride' && worst < 25 && f > 30 && before && before.ms > 2 * f + 17) slow.push(row)
@@ -179,3 +191,97 @@ for (const pref of ['best', '64', '32', 'auto'] as const) {
     if (pref !== 'auto') await expect(page.getByLabel('Quality')).toHaveValue(pref)
   })
 }
+
+test('the few frames between a shot and the next segment remain seekable', async ({ page }) => {
+  await page.goto(`http://localhost:${port}${process.env.WORKSPACE_PREFIX ?? ''}/harness/playback?rate=23976`)
+  await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= 2)
+  const picture = () => page.evaluate(() => {
+    const v = document.querySelector('video')!
+    if (v.seeking || !v.paused || v.readyState < 2) return -1
+    const c = document.createElement('canvas')
+    const ctx = c.getContext('2d')!
+    ctx.drawImage(v, 0, 0, 12, 1)
+    const px = ctx.getImageData(0, 0, 12, 1).data
+    let n = 0
+    for (let b = 0; b < 12; b++) if (px[b * 4] > 128) n |= 1 << b
+    return n
+  })
+  for (const gap of [1, 2, 3, 4]) {
+    const out = 48 * gap - gap
+    await page.evaluate(out => {
+      const fps = 24000 / 1001
+      const w = window as unknown as { __pb: { section(a: number, b: number, fps: number): void }[] }
+      w.__pb[0].section((out - 7) / fps, out / fps, fps)
+    }, out)
+    await expect.poll(picture, { timeout: 5000 }).toBe(out - 1)
+    for (let frame = out; frame <= out + gap; frame++) {
+      await page.evaluate(n => { document.querySelector('video')!.currentTime = (n + 0.5) * 1001 / 24000 }, frame)
+      await expect.poll(picture, { timeout: 3500 }).toBe(frame)
+    }
+  }
+})
+
+test('a Quick Look loop inside one segment keeps restarting at In', async ({ page }) => {
+  await open(page, '23976', 54, 76, { 'ff:vfx-preview-loop': '1' })
+  const { seen } = await watch(page, 1800, 6500)
+  const starts = seen.filter(s => s.n === 54)
+  expect(starts.length).toBeGreaterThanOrEqual(4)
+  expect(seen.some(s => s.n > 76 || (s.n > 0 && s.n < 54))).toBe(false)
+  for (let i = 1; i < starts.length; i++) expect(starts[i].at - starts[i - 1].at).toBeLessThan(2000)
+})
+
+test('Quick Look keeps the final picture while playing through the last frame near film end', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Exercises hls.js, not the native Quick Look transport')
+  await page.addInitScript(() => {
+    document.addEventListener('pause', event => {
+      const video = event.target
+      if (video instanceof HTMLVideoElement) video.dataset.pauseAt = String(video.currentTime)
+    }, true)
+  })
+  await open(page, '23976', 279, 285)
+  const { seen, engine } = await watch(page, 700)
+  expect(engine).toBe('hlsjs')
+  const frames = seen.map(s => s.n).filter(n => n > 0)
+  expect(frames[0]).toBe(279)
+  expect(Math.max(...frames)).toBe(285)
+  expect(frames.at(-1)).toBe(285)
+  const pause = await page.locator('[role="dialog"] video').getAttribute('data-pause-at')
+  expect(Number(pause)).toBeGreaterThanOrEqual(286 * 1001 / 24000 - 0.025)
+})
+
+test('a seven-frame loop reaching the physical film end restarts on its In', async ({ page }) => {
+  await open(page, '24', 281, 287, { 'ff:vfx-preview-loop': '1' })
+  const { seen } = await watch(page, 1800, 6500)
+  const frames = seen.map(s => s.n).filter(n => n > 0)
+  expect(frames[0]).toBe(281)
+  expect(Math.min(...frames)).toBe(281)
+  expect(Math.max(...frames)).toBe(287)
+  expect(frames.filter((n, i) => n === 281 && frames[i - 1] === 287).length).toBeGreaterThanOrEqual(2)
+})
+
+test('Quick Look retries a native opening stuck at metadata without exposing another frame', async ({ page, browserName }) => {
+  test.skip(browserName !== 'webkit', 'Native HLS only')
+  // The native decoder can report the requested time but stay in HAVE_METADATA
+  // with an unfinished seek. Only a fresh opening clears this simulated stall.
+  await page.addInitScript(() => {
+    const proto = HTMLMediaElement.prototype
+    let openings = 0
+    document.addEventListener('loadedmetadata', event => {
+      const v = event.target
+      if (!(v instanceof HTMLVideoElement) || !v.closest('[role="dialog"]')) return
+      v.dataset.openings = String(++openings)
+      for (const [key, stuck] of [['seeking', true], ['readyState', 1], ['buffered', { length: 0 }]] as const) {
+        const read = Object.getOwnPropertyDescriptor(proto, key)!.get!
+        Object.defineProperty(v, key, { configurable: true, get: () => openings === 1 ? stuck : read.call(v) })
+      }
+    }, true)
+  })
+  await open(page, '24', 281, 287)
+  const { seen } = await watch(page, 400, 9500)
+  const video = page.locator('[role="dialog"] video')
+  await expect(video).toHaveAttribute('data-openings', '2', {timeout: 1000})
+  const frames = seen.map(s => s.n).filter(n => n >= 0)
+  expect(frames[0]).toBe(281)
+  expect(frames.at(-1)).toBe(287)
+  expect(frames.every(n => n >= 281 && n <= 287)).toBe(true)
+})

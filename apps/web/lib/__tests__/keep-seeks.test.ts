@@ -96,6 +96,22 @@ describe('keepSeeks', () => {
     expect(Object.prototype.hasOwnProperty.call(v, 'currentTime')).toBe(false)
   })
 
+  it('reports paused targets including zero in Chrome shot players without retrying seeks', () => {
+    engine.webkit = false
+    const v = video()
+    const targets: number[] = []
+    v.addEventListener('ff-paused-seek', e => targets.push((e as CustomEvent<number>).detail))
+    const stop = keepSeeks(v, true)
+    v.currentTime = 12
+    land(v, 10)
+    state.ready = 0
+    v.currentTime = 0
+    expect(state.asks).toEqual([12, 0])
+    expect(targets).toEqual([12, 0])
+    stop()
+    expect(Object.hasOwn(v, 'currentTime')).toBe(false)
+  })
+
   it("isn't there in Chrome", () => {
     engine.webkit = false
     const v = video()

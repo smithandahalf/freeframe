@@ -1,5 +1,7 @@
 'use client'
 
+import useSWR from 'swr'
+import { api } from '@/lib/api'
 import * as React from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Columns2, FlipHorizontal2, MessageSquare, Volume2, VolumeX, X } from 'lucide-react'
@@ -23,6 +25,8 @@ import { CommentInput } from '@/components/review/comment-input'
 import type { AssetResponse, AssetVersion } from '@/types'
 
 interface CompareOverlayProps {
+  peerId?: string | null
+  chooseVideo?: () => void
   asset: AssetResponse
   versions: AssetVersion[]
   rightVersion: AssetVersion
@@ -34,6 +38,7 @@ interface CompareOverlayProps {
 }
 
 interface CompareCommentPanelProps {
+  exportAsset?: AssetResponse
   assetId: string
   versionId: string
   side: 'a' | 'b'
@@ -50,7 +55,7 @@ interface CompareCommentPanelProps {
 // the composer, but its rAF clock must not reconcile the whole comment tree.
 // Only pane configuration changes and actual comment updates enter.
 const CompareCommentPanel = React.memo(function CompareCommentPanel({
-  assetId, versionId, side, currentUserId, canModerate, offset,
+  exportAsset, assetId, versionId, side, currentUserId, canModerate, offset,
   seekTo, pause, showAnnotation,
 }: CompareCommentPanelProps) {
   const comments = useComments(assetId, versionId)
@@ -72,6 +77,7 @@ const CompareCommentPanel = React.memo(function CompareCommentPanel({
         if (shouldPause) pause()
       }}
       onShowAnnotation={(drawing) => showAnnotation(side, drawing)}
+      exportAsset={exportAsset}
       exportVersionId={versionId}
     />
   )
@@ -84,7 +90,30 @@ function mediaOf(v: AssetVersion | null | undefined): { fps?: number | null; dur
 }
 
 /** Fullscreen two-version compare. Chrome: select A, (image mode toggle), select B, close. */
-export function CompareOverlay({ asset, versions, rightVersion, onClose, canComment = true, canModerate = false }: CompareOverlayProps) {
+export function CompareOverlay(props: CompareOverlayProps) {
+  const id = props.peerId
+  const version = useSearchParams().get('compare')
+  const eligible = !!id && /^[a-zA-Z0-9_-]+$/.test(id) && props.asset.asset_type === 'video'
+  const file = useSWR<AssetResponse>(eligible ? '/assets/' + id : null, (k: string) => api.get<AssetResponse>(k))
+  const peer = file.data
+  const valid = peer && peer.id === id && peer.asset_type === 'video' && !peer.deleted_at &&
+    peer.project_id === props.asset.project_id
+  const list = useSWR<AssetVersion[]>(valid ? '/assets/' + id + '/versions' : null, (k: string) => api.get<AssetVersion[]>(k))
+  if (!id) return <Pair {...props} />
+  const options = list.data?.filter(v=>v.asset_id === id && !v.deleted_at && v.processing_status === 'ready')
+  if (valid && peer && options?.some(v=>v.id === version) && !file.error && !list.error) {
+    return <Pair key={id} {...props} peer={peer} options={options} />
+  }
+  const waiting = eligible && (file.isLoading || (valid && list.isLoading))
+  return <div className="fixed inset-0 z-50 flex items-center justify-center gap-4 bg-bg-primary text-sm">
+    {waiting ? 'Opening comparison…' : 'This video or version is unavailable.'}
+    {!waiting && <button className="text-accent" onClick={props.chooseVideo}>Choose video</button>}
+    <button onClick={props.onClose}>Close compare</button>
+  </div>
+}
+
+function Pair({ asset, versions, rightVersion, onClose, canComment = true, canModerate = false, chooseVideo, peer, options }: CompareOverlayProps & {peer?: AssetResponse; options?: AssetVersion[]}) {
+  const leftAsset = peer ?? asset
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -125,7 +154,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   // store's current version; ?right= names it so a reload restores it (#299).
   const compareParam = searchParams.get('compare')
   const leftFor = (r: AssetVersion) =>
-    ready.find((v) => v.id === compareParam) ??
+    (options ?? ready).find((v) => v.id === compareParam) ??
     [...ready].reverse().find((v) => v.version_number < r.version_number) ??
     ready.find((v) => v.id !== r.id) ?? null
   const left = leftFor(rightVersion)
@@ -189,7 +218,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   }, [rightParam, urlRight, right.id, writeParams, setCurrentVersion])
 
   // Streams
-  const { url: urlA, error: errA } = useStreamUrl(asset.id, left?.id ?? null)
+  const { url: urlA, error: errA } = useStreamUrl(leftAsset.id, left?.id ?? null)
   const { url: urlB, error: errB } = useStreamUrl(asset.id, right.id)
 
   // Timings — ONE source shared by the transport, scrubber, localTime and markers.
@@ -210,7 +239,11 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   // (its media clock owns T, so it never receives audible corrective seeks).
   const [audioSide, setAudioSide] = React.useState<'a' | 'b' | 'none'>('b')
 
-  const transport = useSyncedTransport({
+  const {
+    playerA: { videoRef: videoRefA }, playerB: { videoRef: videoRefB },
+    t: transportTime, total: transportDuration, isPlaying: transportPlaying,
+    seekTo: seekPair, pause: pausePair, toggle: togglePair, stepFrame: stepPair,
+  } = useSyncedTransport({
     urlA: isVideo ? urlA : null,
     urlB: isVideo ? urlB : null,
     timingA,
@@ -223,8 +256,6 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
 
   // Reactive element-duration fallback: re-render when metadata loads (a render-time
   // videoRef.current?.duration read would go stale while paused).
-  const videoRefA = transport.playerA.videoRef
-  const videoRefB = transport.playerB.videoRef
   React.useEffect(() => {
     if (!isVideo) return
     const sides: Array<['a' | 'b', HTMLVideoElement | null]> = [
@@ -250,7 +281,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   }, [isVideo, urlA, urlB, videoRefA, videoRefB])
 
   // Per-side comments
-  const sideA = useComments(asset.id, left?.id ?? null)
+  const sideA = useComments(leftAsset.id, left?.id ?? null)
   const sideB = useComments(asset.id, right.id)
   const [panelAOpen, setPanelAOpen] = React.useState(false)
   const [panelBOpen, setPanelBOpen] = React.useState(true)
@@ -284,11 +315,9 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   // Exit authoring when the surface it lived on goes away: playback starts (the
   // frame moves out from under a frame-anchored drawing), the active pane's panel
   // closes, or the image mode flips to wipe (no per-pane canvas there).
-  React.useEffect(() => {
-    if (!canAuthor) setDrawingSide(null)
-    else if (drawingSide === 'a' && !panelAOpen) setDrawingSide(null)
-    else if (drawingSide === 'b' && !panelBOpen) setDrawingSide(null)
-  }, [canAuthor, drawingSide, panelAOpen, panelBOpen])
+  if (drawingSide && (!canAuthor || !(drawingSide === 'a' ? panelAOpen : panelBOpen))) {
+    setDrawingSide(null)
+  }
 
   // Per-side annotation DISPLAY. Component-local so it dies with the overlay:
   // never written to the store, whose activeAnnotation the normal view's overlay
@@ -309,20 +338,21 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   )
   // Normal-player parity: starting playback clears the shown drawing — a
   // frame-anchored annotation must not sit over moving video. Every play
-  // trigger (scrubber button, space key) funnels through transport.isPlaying.
-  React.useEffect(() => {
-    if (!transport.isPlaying) return
+  // trigger (scrubber button, space key) funnels through transportPlaying.
+  const [wasPlaying, setWasPlaying] = React.useState(false)
+  if (wasPlaying !== transportPlaying) setWasPlaying(transportPlaying)
+  if (transportPlaying && !wasPlaying) {
     setAnnotationA(null)
     setAnnotationB(null)
     setLastAnnotationSide(null)
     setDrawingSide(null)
-  }, [transport.isPlaying])
+  }
   // Belt-and-braces: enforce exclusive audio directly on the elements every render.
   // React's muted prop updates are unreliable in some browsers (facebook/react#10389),
   // and HLS re-attachment must never resurrect audio on a muted side.
   React.useEffect(() => {
-    const a = transport.playerA.videoRef.current
-    const b = transport.playerB.videoRef.current
+    const a = videoRefA.current
+    const b = videoRefB.current
     if (a) a.muted = audioSide !== 'a'
     if (b) b.muted = audioSide !== 'b'
   })
@@ -351,15 +381,15 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
   // that pane (or clear it for drawing-less comments).
   const handleMarkerClick = React.useCallback(
     (side: 'a' | 'b', marker: ScrubberMarker) => {
-      transport.seekTo(marker.tc + (side === 'a' ? timingA.offset : timingB.offset))
-      transport.pause()
+      seekPair(marker.tc + (side === 'a' ? timingA.offset : timingB.offset))
+      pausePair()
       setFocusedCommentId(marker.id)
       if (side === 'a') setPanelAOpen(true)
       else setPanelBOpen(true)
       const comment = (side === 'a' ? sideA : sideB).comments.find((c) => c.id === marker.id)
       showAnnotationFor(side, comment?.annotation?.drawing_data ?? null)
     },
-    [transport, timingA.offset, timingB.offset, setFocusedCommentId, setPanelAOpen, setPanelBOpen, sideA, sideB, showAnnotationFor],
+    [seekPair, pausePair, timingA.offset, timingB.offset, setFocusedCommentId, setPanelAOpen, setPanelBOpen, sideA, sideB, showAnnotationFor],
   )
 
   // Version switch (either pane): offA/offB were calibrated for the OLD pair —
@@ -424,7 +454,7 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
       if (e.key === 'Escape') onClose()
-      if (e.key === ' ' && isVideo) { e.preventDefault(); transport.toggle() }
+      if (e.key === ' ' && isVideo) { e.preventDefault(); togglePair() }
       // Left/Right step both versions one frame. Not while a control that
       // uses the arrows itself has focus: the wipe divider (a slider), the
       // version pickers (listboxes), a menu, a dialog or a native select.
@@ -434,12 +464,12 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
           e.target.closest('[role="slider"], [role="listbox"], [role="menu"], [role="dialog"], select')
         ) return
         e.preventDefault()
-        transport.stepFrame(e.key === 'ArrowLeft' ? -1 : 1)
+        stepPair(e.key === 'ArrowLeft' ? -1 : 1)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, isVideo, transport])
+  }, [onClose, isVideo, togglePair, stepPair])
 
   if (!left) return null
 
@@ -450,10 +480,14 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
     <div className="fixed inset-0 z-50 flex flex-col bg-bg-primary">
       {/* Top bar — minimalist chrome only */}
       <div className="flex items-center gap-3 border-b border-border px-4 py-2">
-        <div className="shrink-0">
+        <div className="flex min-w-0 items-center gap-2">
+          {isVideo && chooseVideo && <button type="button" title="Compare another project video" onClick={chooseVideo}
+            className="max-w-[18vw] truncate rounded-md bg-bg-secondary px-2 py-1 text-xs text-text-secondary hover:text-text-primary">
+            {peer ? peer.name : 'Other video'} ▾
+          </button>}
           <CompareVersionSelect
             testId="compare-select-a"
-            versions={versions}
+            versions={options ?? versions}
             value={left.id}
             excludeId={right.id}
             accentClass="text-sky-400"
@@ -503,26 +537,27 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
           {panelAOpen && (
             <div className="flex h-full flex-col">
               <CompareCommentPanel
-                assetId={asset.id}
+                exportAsset={leftAsset}
+                assetId={leftAsset.id}
                 versionId={left.id}
                 side="a"
                 currentUserId={user?.id}
                 canModerate={canModerate}
                 offset={timingA.offset}
-                seekTo={transport.seekTo}
-                pause={transport.pause}
+                seekTo={seekPair}
+                pause={pausePair}
                 showAnnotation={showAnnotationFor}
               />
               {canComment && (
               <CommentInput
-                assetId={asset.id}
+                assetId={leftAsset.id}
                 projectId={asset.project_id}
                 assetType={asset.asset_type}
-                playheadTimeOverride={isVideo ? localTime(transport.t, timingA) : undefined}
+                playheadTimeOverride={isVideo ? localTime(transportTime, timingA) : undefined}
                 disableAnnotations={!canAuthor}
                 annotationActive={drawingSide === 'a'}
                 onToggleAnnotation={() => toggleDrawing('a')}
-                onPauseVideo={transport.pause}
+                onPauseVideo={pausePair}
                 onSubmit={async (
                   body: string,
                   // Pane-local already (via playheadTimeOverride); undefined when
@@ -591,13 +626,13 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
                   )}
                 >
                   {/* Exclusive unmute: audioSide names the (at most one) audible side. */}
-                  <video ref={transport.playerA.videoRef} className={videoClass} playsInline muted={audioSide !== 'a'} />
+                  <video ref={videoRefA} className={videoClass} playsInline muted={audioSide !== 'a'} />
                   {/* Drawings are AUTHORED inside VideoFrameConstraint on the
                       normal player (video-frame coordinates, letterbox bars
                       excluded) — render them in the same space. The constraint
                       aspect-fits itself to the rendered video box within
                       video.parentElement = this pane container (relative). */}
-                  <VideoFrameConstraint videoRef={transport.playerA.videoRef}>
+                  <VideoFrameConstraint videoRef={videoRefA}>
                     <AnnotationOverlay key={`a-${focusedCommentId ?? 'none'}`} annotation={annotationA} />
                     {drawingSide === 'a' && <AnnotationCanvas />}
                   </VideoFrameConstraint>
@@ -612,8 +647,8 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
                   )}
                   style={mode === 'wipe' ? { clipPath: `inset(0 0 0 ${videoSplit}%)` } : undefined}
                 >
-                  <video ref={transport.playerB.videoRef} className={videoClass} playsInline muted={audioSide !== 'b'} />
-                  <VideoFrameConstraint videoRef={transport.playerB.videoRef}>
+                  <video ref={videoRefB} className={videoClass} playsInline muted={audioSide !== 'b'} />
+                  <VideoFrameConstraint videoRef={videoRefB}>
                     <AnnotationOverlay key={`b-${focusedCommentId ?? 'none'}`} annotation={annotationB} />
                     {drawingSide === 'b' && <AnnotationCanvas />}
                   </VideoFrameConstraint>
@@ -648,13 +683,13 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
                 </div>
               </div>
               <CompareScrubber
-                t={transport.t}
-                total={transport.total}
-                isPlaying={transport.isPlaying}
+                t={transportTime}
+                total={transportDuration}
+                isPlaying={transportPlaying}
                 fps={fps}
-                onToggle={transport.toggle}
-                onSeek={transport.seekTo}
-                onStepFrame={(dir) => transport.stepFrame(dir)}
+                onToggle={togglePair}
+                onSeek={seekPair}
+                onStepFrame={(dir) => stepPair(dir)}
                 markersA={markersA}
                 markersB={markersB}
                 timingA={timingA}
@@ -777,8 +812,8 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
                 currentUserId={user?.id}
                 canModerate={canModerate}
                 offset={timingB.offset}
-                seekTo={transport.seekTo}
-                pause={transport.pause}
+                seekTo={seekPair}
+                pause={pausePair}
                 showAnnotation={showAnnotationFor}
               />
               {canComment && (
@@ -786,11 +821,11 @@ export function CompareOverlay({ asset, versions, rightVersion, onClose, canComm
                 assetId={asset.id}
                 projectId={asset.project_id}
                 assetType={asset.asset_type}
-                playheadTimeOverride={isVideo ? localTime(transport.t, timingB) : undefined}
+                playheadTimeOverride={isVideo ? localTime(transportTime, timingB) : undefined}
                 disableAnnotations={!canAuthor}
                 annotationActive={drawingSide === 'b'}
                 onToggleAnnotation={() => toggleDrawing('b')}
-                onPauseVideo={transport.pause}
+                onPauseVideo={pausePair}
                 onSubmit={async (
                   body: string,
                   // Pane-local already (via playheadTimeOverride); undefined when

@@ -39,6 +39,11 @@ export function previewTime(frameStart: number, out: number, frameDuration: numb
  *  the same moment as the pause can finish without redrawing the picture.
  *  Returns a cancel, for when something else has moved the picture meanwhile. */
 export function seekOncePaused(video: HTMLVideoElement, t: number): () => void {
+  // Natural completion has already dispatched pause. No second event follows.
+  if (video.paused) {
+    video.currentTime = t
+    return () => {}
+  }
   const settle = () => {
     if (video.paused) video.currentTime = t
   }
@@ -70,6 +75,12 @@ export const stopAhead = (f: number) => Math.max(0.045, 1.5 * f)
  */
 export function rideIn(f: number, gap: number, seen: number): boolean {
   return f >= 1 / 31 && seen >= 8 && gap <= 0.6 * f * 1000 + 1
+}
+// The workspace borrows a running hls.js stream. WebKit can report
+// mediaTime=0 or repeat callbacks at display rate on that stream, so frame
+// deltas cannot predict the last picture there. Use Quick Look's clock.
+export function inlineShotClock(inline: boolean, webkit: boolean, engine?: string): boolean {
+  return inline && webkit && engine === 'hlsjs'
 }
 export const RIDE = 0.45
 

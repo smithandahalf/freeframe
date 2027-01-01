@@ -2,7 +2,9 @@
 
 /** My music library (fork): music details kept once and reused in every
  *  project's cue sheet (Music library › Fill from my library). */
+import { workspaceEnabled } from '@/lib/workspace-mode'
 import * as React from 'react'
+import { MusicBrowser } from '@/components/editorial/music-browser'
 import Link from 'next/link'
 import useSWR from 'swr'
 import { ArrowLeft, Download, Library, Music, Plus, Search, Trash2 } from 'lucide-react'
@@ -56,6 +58,10 @@ const COLS: { key: TextKey; label: string; width: string }[] = [
 ]
 
 export default function MusicLibraryPage() {
+  return workspaceEnabled() ? <MusicBrowser/> : <OriginalLibrary/>
+}
+
+function OriginalLibrary() {
   const { data, mutate } = useSWR<Entry[]>('/me/music-library', (k: string) => api.get<Entry[]>(k))
   const [q, setQ] = React.useState('')
   const [error, setError] = React.useState<string | null>(null)

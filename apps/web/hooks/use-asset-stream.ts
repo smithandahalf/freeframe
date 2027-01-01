@@ -26,12 +26,16 @@
  */
 import * as React from 'react'
 import useSWR from 'swr'
+import { lease, playbackFailure, protectedStream, usePlaybackRenewal } from '@/lib/playback-lease'
 import { api } from '@/lib/api'
 import { API_URL } from '@/lib/auth-transport'
 import { expiresAt, stillGood } from '@/lib/stream-expiry'
 
 type Answer = { url: string }
-const fetchStream = (path: string) => api.get<Answer>(path)
+const fetchStream = (path: string) => {
+  const match = protectedStream(path)
+  return match ? lease(match[1], match[2]) : api.get<Answer>(path)
+}
 
 /** Not asked for again on its own sooner than this: a new address that fails too isn't the address's fault. */
 const RENEW_EVERY_MS = 60 * 1000
@@ -57,6 +61,8 @@ export interface AssetStream {
   url: string | null
   /** When it stops working (ms since 1970), or null: not known. */
   expires: number | null
+  openingError?: string
+  retryOpening?: () => void
   /**
    * Ask for a new address and play that. Gives it back; null when there's
    * none (not now, no answer), or when the player has moved to another film
@@ -70,8 +76,12 @@ const playable = (url: string) => (url.startsWith('/') ? `${API_URL}${url}` : ur
 
 /** The address to play for `path` (streamPath); null asks for nothing. */
 export function useAssetStream(path: string | null): AssetStream {
-  const { data, mutate } = useSWR<Answer>(path, fetchStream, { revalidateOnFocus: false, dedupingInterval: 30000 })
+  const { data, mutate, error } = useSWR<Answer>(path && protectedStream(path) ? [path, "protected"] : path, () => fetchStream(path!), { revalidateOnFocus: false, dedupingInterval: 30000 })
   const [held, setHeld] = React.useState<Held | null>(null)
+  // A lease can fail before there is a decoder to receive playbackRenewed.
+  usePlaybackRenewal(path, url => {
+    if (path && held?.path !== path) setHeld(take(path, url))
+  })
   const next = path && data?.url ? data.url : null
   // The answer another player left behind, if there was one as this one
   // opened. It will do if it's known to work; otherwise the server is asked,
@@ -129,6 +139,8 @@ export function useAssetStream(path: string | null): AssetStream {
 
   const mine = held && held.path === path ? held : null
   return {
+    openingError: !mine && path && error ? playbackFailure(error) : undefined,
+    retryOpening: () => { void mutate().catch(() => undefined) },
     url: mine ? playable(mine.url) : null,
     expires: mine?.expires ?? null,
     renew,
@@ -160,8 +172,11 @@ export function useStreamRecovery(stream: AssetStream, videoRef: React.RefObject
       at = videoRef.current?.currentTime ?? 0
       playing = !!videoRef.current && !videoRef.current.paused
     })
-    if (to) setPlace({ url: to, at, playing })
-  }, [renew, videoRef])
+    // An unchanged URL leaves the same player attached. hls.js may be
+    // replacing its MediaSource, whose clock temporarily reads zero.
+    // Do not override its own recovery with that transient position.
+    if (to && to !== url) setPlace({ url: to, at, playing })
+  }, [renew, url, videoRef])
 
   // Put back once the new address can play. The wait belongs to that address:
   // it ends with it, so another film or version loaded since is never moved.

@@ -4,6 +4,8 @@ from apps.api.services import mac_app
 
 def test_newest_build_on_the_branch(monkeypatch):
     mac_app._cache.clear()
+    monkeypatch.setattr(mac_app.settings, "update_branch", "production/workspace")
+    monkeypatch.setattr(mac_app.settings, "mac_app_update_branch", "main")
 
     def gh(path, token=""):
         if path.startswith("actions/artifacts"):

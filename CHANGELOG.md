@@ -7,16 +7,178 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Open a parallel Workspace preview over the existing project. Inspect scenes, linked cues, shots, ADR and review checks beside the player, then return to the same production page.
+
+- Review filtered VFX, music, ADR, continuity and credit lists in Turnover. Check open items, locate source rows, collect tasks across tools and export selected entries with timecodes.
+
+- Filter project search by tool or result type. Star tools in the command palette, open screenplay and cast directly, and switch to compact tabs. Edit, reorder and filter private session items with undo.
+
+- Preview title cards over any ready project cut or stack version and try another picture without replacing a saved pin. Apply a shuffled look to one credit, a whole group, all cards or the end crawl.
+
+- Project search now opens tools and a private session list. Pin a picture position for SFX and music, queue cut changes, and export spotting and turnover reports.
+- Search tracker history and undo eligible shared VFX and music fields with conflict checks. Filter cast by outstanding suggestions and missing references.
+- Review screenplay page spans and scene breakdowns. Edit credits beside the title preview, reorder names and snap or nudge the design on frame.
+- The Mac connection screen distinguishes name lookup problems and lets you pause or resume retries.
+
+- Find tracker rows by text or list position without moving playback. Search screenplay scenes by character, dialogue or synopsis and combine words across Script Map, Character Lab review and Music Library fields.
+- SFX shows removable filter chips and the combined duration of picked sounds. Changing searches clears old picks so hidden files stay out of bulk actions.
+
+- Transcript’s Screenplay view shows linked script action separately from Continuity summaries. Drag a paragraph to dialogue, search for a line to place it, or return it to the heading.
+- Title Designer shows how many cards share a look, offers a separate style for one card, and adds numeric controls, nine placement presets and optional safety guides. Shuffle creates a new look.
+
+- When Workspace runs at the main address and the separate preview is offline, old preview project links reopen at the main address with their selected cut and tool.
+
+- Drag a Screenplay heading above or below dialogue and confirm its new time. Continuity and Character Lab use the corrected scene break. Script Map shows the Continuity range alongside a matching estimate when the times differ.
+
+- NAS updates can opt into Workspace at the main address. Both Update now and SSH verify a private encrypted Character Lab snapshot before restarting with Workspace enabled. The existing interface remains the default.
+
+- Workspace preview now offers Web and Native playback in the VFX mini player with Review Native Lab. Open the preview over HTTPS. Signed-in version playback uses short-lived, per-version cookies and rechecks access on each media request.
+- In Workspace, search saved character samples by name and type, play shared voice clips, and refresh the project library without pairing a second Mac.
+- Review suggestions in cut order, listen through a page of voices, or focus on conflicting assignments and matches backed by confirmed dialogue.
+- Search Picture Changes across shots, timecodes, dialogue, cues, scenes and notes. Jump to the next unreviewed result and export only the filtered changes.
+
+- Workspace preview adds Review changes in Picture Changes with a per-device checklist, links to affected tools, delivery checks and filtered CSV export.
+- Open Workspace from a tool to switch views and check project uploads, transcript and Script Map status. Screenplay can jump to scenes by character and play the current scene.
+- Compare face appearances in a filmstrip. Use Check music for repeated uses and missing master or rights details.
+
+- Review face suggestions by shot or scene. Nearby detections in a confirmed shot can suggest a name for review.
+
+- Character Lab can confirm the current suggested face or voice in one click and review multiple suggestions together. Cast now hides script-only mentions until requested.
+
+- The NAS Workspace preview installs nightly verified backups of the shared Character Lab library.
+- Character Lab’s **Advanced → Check saved work** verifies a local cut’s analysis, labels, decisions, wardrobe data and pairing without starting another scan. The NAS character library backup tool verifies an encrypted copy separately.
+- The opt-in root Workspace overlay runs its own private services and Studio queue. See [Workspace rollout](docs/workspace-rollout.md) for the backup checks and service dependency.
+
+- The workspace rebuild checks that the new image contains the transcription route and verifies that the running preview answers it before reporting readiness.
+
+- Workspace preview keeps saved faces and voices available during failed or pending transcriptions. It aligns saved observations to new line timings and requests audio using the server’s default storage address.
+
+- The NAS workspace script checks API membership on the production network before building. Run `bash nas-workspace.sh check` to test discovery without changing containers.
+
+- Character profiles rank face and voice suggestions using saved analysis. Browse unidentified samples from any profile and check suggested appearances separately from confirmed ones.
+
+- Workspace preview can approve selected high-confidence speakers across Review pages in one revision-checked save. Its private approval service starts with the preview rebuild.
+
+- Workspace preview opens Character Lab on the cast. Editors can audition voice samples, inspect portraits from compatible reports, link project matches locally and review speaker suggestions separately.
+- Workspace preview: Character Lab saves reports and group names per cut on this device. Studio scans can run in the background, show measured stage progress and resume after reloading Review.
+- Workspace preview: Character Lab groups manual scans, imports and reference matching under Advanced. Dialogue supports editing before analysis.
+- Workspace preview: Character Lab remembers a paired Mac Studio across reloads and uses the default signed media endpoint for Studio downloads even when Review uses a private NAS address.
+- Workspace preview: Screenplay editors can fix dialogue and speakers and move or remove a Continuity break without deleting dialogue.
+- Workspace preview: Smart Cleanup opens over the transcript and confirms saves on one line. Editorial tools return directly to Review within the preview.
+- Workspace preview: Character Lab can send the current uploaded cut to a paired Mac Studio for anonymous grouping. Manual scans remain available under Groups.
+- Workspace preview: Script Map, Continuity, Screenplay and Character Lab share scene-number suggestions from matching AAF picture clips and dialogue timing. Expand an AAF label to inspect its evidence. Only an editor can save a number in Continuity.
+- Workspace preview: Screenplay highlights the current speaker and estimates each word’s position from line timing. The timer follows the dialogue line or, between lines, the current scene. Script action under the active heading appears in bold.
+
 ### Changed
+
+- Tracker searches reuse results when only the playhead changes. Dialogue and comment search links keep the matching version.
+
+- Review unidentified voice clips against AAF music edits without uploading songs. Listen, exclude selected clips together and undo the batch.
+- In Music, switch between uploaded Temp and Master files at the same elapsed time. Play from cue uses the source offset when the AAF and file agree.
+- Character Lab remembers your review position in this window, shows progress and lets you skip a sample or undo its exclusion.
+- In the Music tracker, Temp and Master open a seekable waveform for the full song. Row playback keeps the cue edits and fades.
+
+- Character Lab shows the total number of selected appearances and lets you preview them before assignment. Click anywhere on a loaded shot or scene tile to select it. Face controls clarify how to mark, name, exclude or leave a face unchanged.
 - Live Room (fork): Data saver and Cellular are made on the server's Intel graphics where it has them, with software taking over if they can't start. Settings > Instance settings has Automatic, Hardware and Software, and says which is running. HD is still OBS's own stream.
 - Comments (fork): a comment stored with an impossible time (see 1.24.2) no longer stops markers coming in from Avid, Search Everything or a review copy with burned-in notes, either.
 - Picture changes (fork): with Gang on, the two cuts now stay on the same picture as they play, pause, scrub, step and shuttle, following the change map, so their timecodes part where the edit has. Where a cut has nothing to match, it holds its last matching picture and says so; a removed shot is shown with its own cut leading. With Gang off, the controls work only the picture you last clicked, and its frame is lit; Gang on again brings the other cut to it.
 
 ### Fixed
+
+- Keep edited cue, Temp and Master waveforms visible while scrolling the cue sheet. Start drawing common PCM WAVs during download and reuse decoded audio for the same file revision.
+
+- Transcript’s Screenplay view groups script action at the front of each scene, skips omitted scenes and common PDF revision marks, and shows action handles only while arranging. Existing placements stay attached to their lines.
+
+- Update Now follows the configured server branch. NAS Workspace updates can keep an existing Studio queue and check service health before reporting success.
+
+- Workspace guards against a flash into the following shot in WebKit. Short inline shots in Chromium wait for the decoder to display the opening after trimming.
+- The NAS updater rejects the Workspace preview branch and supports a read-only check of the production service list with Workspace disabled.
+
+- WebKit mini players recheck the playback clock near the end of a held shot to reduce audio spill while keeping the final picture visible.
+
+- Cut List keeps the latest paused seek, including a jump to zero, while a decoder is being replaced. Repeated resets can recognize recently assigned streams even if they never finished opening.
+- The inline shot player gives a busy page a chance to paint before short shots start. WebKit refreshes a stalled still during playback while leaving the final frame and audio controls in place.
+
+- Keep short VFX shots moving in the WebKit mini-player when display callbacks arrive late, while protecting the last picture as audio finishes.
+
+- Keep the selected frame in Workspace when a second decoder reset interrupts shot recovery.
+
+- Cut List can recover the paused last picture after a quick replay if the decoder closes and the stream fails to reconnect.
+
+- Preserve exact shot stops after interrupted quality changes. On Macs, redraw a cold backward seek and refresh the start of short shots when the first video callback arrives late.
+
+- Keep the final shot picture visible while the mini-player settles, even when a late video callback arrives. Preserve the earliest scheduled stop during busy screen refreshes.
+
+- Cut List keeps your latest paused seek during decoder recovery, including a jump to frame zero. Shot playback keeps the video layer active under the final still to prevent an earlier picture flashing on return.
+
+- WebKit keeps the picture inside short shots during longer page stalls, including seven-frame shots with combined audio and video.
+
+- Quick Look gives the final picture time to appear before a loop restarts at the end of a film in Safari.
+- Cut List replay keeps the final picture when the video decoder resets during a pause. An intentional jump to the beginning takes precedence.
+
+- Chrome keeps the current video loaded when starting a VFX shot from Music, ADR or Continuity, avoiding a brief blank picture.
+
+- Cut List and Opticals keep an in-shot picture visible if the page stalls near Out during combined AAC playback in WebKit. Replaying a shot now preserves its final frame when the paused decoder reloads at zero.
+
+- Double-clicked shots now wait for the video buffer to finish trimming at the cut, preventing queued removals from reopening playback into the next shot.
+
+- Picture Changes keeps the two cuts aligned when WebKit changes audio buffer size during Gang startup.
+
+- Workspace playback now routes correctly behind an HTTPS tunnel forwarding to port 80. Manual Character Lab backups can run with the preview offline when the production Workspace service is running.
+
+- Review avoids repeated seeks on mouse release. Picture Changes aims jumps at the center of the selected frame. Hover previews release their streams when dismissed, and Quick Look retries a stalled native opening once.
+
+- Review avoids seeking twice on paused timeline clicks. Workspace requests shorter audio buffers on supported desktop WebKit players for quicker starts after scrubbing.
+- Picture Changes gives the final scrub position priority and pauses both cuts together when one is about to run out of buffered video in low-latency playback. On WebKit, the muted viewer can start with its partner as soon as its hidden seek finishes and avoids loading an earlier segment when a buffered alternative is available.
+
+- Workspace players offer **Retry playback** and a **Playback health** report when protected streams fail to open. Picture Changes remembers the last change selected while waiting for video and returns to it paused once both pictures load.
+
+- Workspace shows a retry action when playback cannot open and picks up restored access even if no picture loaded. A lost stream pauses a bounded shot on reconnect. Repeated backward seeks during a shot reload keep the latest target.
+
+- In Picture Changes, Gang prepares both cuts before playback in Review and Safari. When there is room within a matched shot, the muted cut starts behind a still so the two pictures can move together.
+
+- Quick Look and the inline shot player can restart loops that run through the final frame of a film.
+- Protected players retry failed streams on renewed access, keeping the current position and leaving healthy players alone. Building Workspace at the official address now requires protected playback.
+- Replaying a shot immediately after it stops keeps the requested In while the player reloads the rest of the film.
+- Workspace rebuilds now distinguish a Docker or sudo access failure from a missing transcription route. The backup worker can compare a temporary copy of the latest nightly library with live records.
+- The opt-in Workspace deployment now serves protected playback at the root HTTPS address and can use a restored character library for rehearsal.
+- Web playback reloads the frames just after a trimmed shot and resumes loops at the marked In. Quick Look and double-click playback hold the final picture while sound finishes when hls.js cannot trim a shot.
+- Gang restores playback speed before switching sound, jumping to an edit or holding a picture. Rapid switches temporarily use the playback clocks for alignment.
+- Picture Changes asks for verification of manual VFX offsets after a cut change and flags source limits that the tracker cannot confirm. Timecode-based checks recognize fractional delivery rates paired with nominal cut rates.
+
+- In Picture Changes, Gang now shows both sides of a loop restart together when one cut takes longer to seek.
+- Character Lab lets you correct a face or voice directly in Review suggestions. After identifying one face, you can review others in the same shot or scene. It flags conflicting names, explains missing outlines and blocked saves, and keeps one corrected sample from supplying new guesses on its own.
+- On older B-frame footage, an automatic quality change after opening partway through a cut could skip two pictures at a segment boundary.
+- Keep face and voice suggestions visible for remaining samples after partial confirmations or ignores.
+
+- Keep the last two pictures before a segment boundary when adaptive quality rises on signed-offset B-frame video.
+
+- Review unresolved shows who to look for when a name or reference is available and when to skip a frame.
+- Backward seeks on older combined B-frame streams recover when only audio is buffered before a segment.
+- Undoing a character match keeps later sample ignores. Quick confirmation respects rejected names regardless of capitalization and skips overlapping voice guesses.
+
+- Character Lab leaves more room for the cast, explains face boxes and saves the latest position check. Wardrobe lets you correct a single face or ignore clothing separately. See [Character review](docs/character-review.md).
+- The opt-in Workspace cutover checks the existing character library before starting. Tracker thumbnails share visibility checks and keep cached images while scrolling.
+
+- Quick Look preserves frame boundaries when opening older combined streams partway through a cut. Starting muted and then turning sound on in the inline player keeps the end of the audio available.
+- Clip names, timecodes and highlighted rows stay on the shot while its last picture is held for the end of the sound.
+- Double-clicking a shot with sound in Cut List, Opticals or Related now keeps combined audio and video intact in Review on Mac. This prevents the end of the sound from disappearing while the picture continues.
+- The VFX mini-player checks the decoded picture at high frame rates to prevent a flash of the next shot. After a stream reset, shot playback can now recover at the current frame.
+- The VFX mini-player can hold the last in-range picture while the shot audio finishes on older streams. Character Lab also protects the picture at the end of voice samples.
+- If the video stream resets during a shot, Workspace restores the player clock and clears the previous shot’s playback limit.
+
+- Character Lab keeps the stream open during dialogue auditions and parks the picture inside the final sample after a queue finishes. Renewing an unchanged stream address no longer overwrites the recovered playhead with zero.
+
+- Workspace on WebKit retries the latest paused jump after rapid scrubbing and restores the requested time after a clock-only frame report.
+- WebKit shot playback checks the end boundary at fractional frame rates and requests the final picture again if a paused shot reports an earlier frame.
+- In the workspace preview, VFX and Opticals use the same end-of-shot protection when opened from Music, ADR or Continuity. The mini-player holds the picture during the switch. Older streams with B-frames keep their previous stopping behavior.
 - A double-clicked shot (fork), in the VFX list, Cut List and Picture tabs: it plays into its last frame and stops there. In the Mac app and Safari it often stopped on the frame before for a moment, then showed the last; and if the computer froze as a shot ended it could run on into the next, in Chrome too. While it plays, the browser now has nothing after the shot to show. Videos made before 17 December 2026 can't be cut that way (their streams have B-frames): their shots stop as they used to, until they're processed again.
 - Live Room (fork): Data saver no longer drops everyone watching it when OBS sends a large packet of sound, as stereo at 320 kbps can.
 - Sound in review streams (fork): it's on its picture. It was 21 ms late in every stream and download, and in Chrome it drifted a further 21 ms ahead with each quality switch, because the encoder's own first 1024 samples played as programme. The stream's header now says where the programme starts; none of the sound is cut. Sound that starts after the picture in a file keeps its wait, where it used to play early by all of it. For files uploaded from now on. See docs/stream-sound.md.
-- Script map (fork): a feature's scenes are mapped some forty at a time, so it no longer stops with "Claude's answer was too long and got cut off". Every batch has all the scripts and the whole transcript, cached. Whatever was answered is kept: a cut-off answer keeps the scenes that arrived, scenes left out are asked for again, and a map that stopped goes on with the rest. Say which script is the original screenplay and which are pickups, reshoots, additional scenes or a revision; the original is always script A. Long scenes are read whole, and scenes without an answer are no longer counted as not in the cut.
+- Workspace preview: Smart cleanup confirms saved speaker assignments and removed lines, clears outdated suggestions and reports partial saves.
+- Script map (fork): a feature's scenes are mapped some forty at a time, so it no longer stops with "Claude's answer was too long and got cut off". Every batch has all the scripts and the whole transcript, cached. Whatever was answered is kept: a cut-off answer keeps the scenes that arrived, scenes left out are asked for again, and a map that stopped goes on with the rest. Say which script is the original screenplay and which are pickups, reshoots, additional scenes or a revision; the original is always script A. Long scenes are read whole, and scenes without an answer are no longer counted as not in the cut. Character Lab and Screenplay can use mapped headings when the cut has no Continuity sheet.
 - Picture changes (fork): the change map's line is on the same frame as the timecode under each picture. Parked, it could stand one frame later.
 - Quick look (fork): in Safari and the Mac app the last frame comes up on time. It paused a frame and a half early and jumped to the last frame, so the one before it stayed up too long and the picture seemed to catch just before the end; now it plays into the last frame and stops there, wherever there's time to (up to 30 frames a second, on a computer that's keeping up). A shot double-clicked in the Cut List, Opticals or Picture Changes ends the same way there. A quick look also opens straight at the shot on the rung picked.
 - Quick look (fork): it stops on the shot's last frame in Chrome (it could stop one early) and in the Mac app (the next shot's first frame could flash), and its first frame is on screen as long as any other.
@@ -67,6 +229,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **VFX delivery status and the tracker agree (fork).** The tracker follows the shot's best version that's Approved or Final. Taking an approval back moves it to the next approved version, or back to what it was before deliveries set it; a newer version in review leaves an older approval standing; moving a version to another shot recounts both shots. A status set by hand in the tracker is never overwritten (the version says so), and every change deliveries make is in the tracker's history, marked as from that delivery.
 
 ### Fixed
+
+- Workspace retries missed paused jumps in WebKit, keeps the previous picture during a Gang stall, and checks shot endings independently of separate audio packets. One uncertain out point no longer disables precise stops for the entire film.
 
 - **Cue sheet count when filtered (fork).** The count counted every cue while the length counted only the filtered ones. With a reel or picture-change filter on, it now reads like "1 of 58 cues · 1:07 filtered · 53:34 total".
 - **VFX delivery review lines the comp up with the shot (fork).** It assumed every comp had its handles. A comp delivered as just the shot now starts on the shot's first frame. A comp whose start can't be told from its length (handles at one end, uneven, or short) says so and starts from a guess, with −1/+1 to nudge it and Keep to save it for that version. A comp carrying its plate's timecode is lined up by it. Against the previous version, the two are lined up on the shot's first frame.

@@ -3,6 +3,7 @@ import { getAccessToken } from './auth'
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
 export interface TranscriptSegment {
+  scene?: string | number
   start: number
   end: number
   text: string
@@ -10,11 +11,14 @@ export interface TranscriptSegment {
   speaker?: string
   /** 0..1; 1 when set by hand. */
   speaker_confidence?: number
+  /** Includes deliberate manual clearing of the speaker. */
+  speaker_manual?: boolean
   /** The words were corrected by hand. */
   edited?: boolean
 }
 
 export interface Transcript {
+  speaker_review_guard?: boolean
   enabled: boolean
   /** The server's language for automatic transcriptions, or 'auto'. */
   default_language?: string

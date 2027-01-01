@@ -3,6 +3,8 @@
 node_modules
 apps/web
 .env*
+backups
+update-requests
 **/__pycache__
 **/.pytest_cache
 apps/api/tests

@@ -11,8 +11,10 @@ import { useVideoPlayer, type UseVideoPlayerReturn } from '../use-video-player'
 let player: UseVideoPlayerReturn
 
 function Harness({ src }: { src: string }) {
-  player = useVideoPlayer(src)
-  return <video ref={player.videoRef} data-testid="video" />
+  const instance = useVideoPlayer(src)
+  const { videoRef } = instance
+  React.useLayoutEffect(() => { player = instance })
+  return <video ref={videoRef} data-testid="video" />
 }
 
 describe('the chosen playback rate', () => {

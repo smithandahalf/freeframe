@@ -1,3 +1,4 @@
+import { workspaceEnabled, workspaceService } from '@/lib/workspace-mode'
 import { getAccessToken, refreshAccessToken, withCookieMutation } from './auth'
 import { API_URL, usesRefreshCookie, webClientHeaders } from './auth-transport'
 import { subjectOf } from './upload-owner'
@@ -101,6 +102,7 @@ async function toApiError(
 }
 
 interface RequestOptions {
+  signal?: AbortSignal
   headers?: Record<string, string>
   /**
    * The account (token `sub`) this request must be sent as. Tokens are shared
@@ -187,13 +189,18 @@ async function request<T>(
     return headers
   }
 
+  const musicUpload = workspaceEnabled() && method === 'PUT'
+    ? path.match(/^\/assets\/([a-f0-9-]+)\/cue-sheet\/music-file$/i) : null
+  if (musicUpload) return request<T>('POST', '/workspace-music', { action:'upload', asset:musicUpload[1], upload:body }, options)
   const issuesCookie = usesRefreshCookie() && COOKIE_ISSUERS.has(path)
   const execute = (token: string | null): Promise<Response> => {
-    const send = () => fetch(`${API_URL}${path}`, {
+    const url = workspaceEnabled() && method === 'POST' && (path === '/workspace-playback' || path === '/workspace-transcription' || path === '/workspace-music' || path === '/workspace-characters')
+      ? workspaceService(path) : `${API_URL}${path}`
+    const send = () => fetch(url, {
       method,
       headers: buildHeaders(token),
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      ...(issuesCookie ? { signal: AbortSignal.timeout(15000) } : {}),
+      signal: issuesCookie ? AbortSignal.timeout(15000) : options?.signal,
     })
     return issuesCookie ? withCookieMutation(send) : send()
   }

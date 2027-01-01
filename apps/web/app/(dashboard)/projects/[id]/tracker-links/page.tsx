@@ -5,10 +5,13 @@
  * one link, decide who may edit, see everyone who joined, and the log of
  * every change (from the app or a link).
  */
+import { matchWords } from '@/lib/tool-search'
+import { downloadSheet } from '@/lib/workspace-tools'
+import { SessionList } from '@/components/editorial/session-list'
 import * as React from 'react'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
-import useSWR from 'swr'
+import useSWR, { useSWRConfig } from 'swr'
 import { ArrowLeft, Check, ChevronDown, Copy, Link2, Plus, Trash2 } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -29,10 +32,35 @@ export default function TrackerLinksPage({ params }: { params: Promise<{ id: str
     (k: string) => api.get<TrackerCollaborator[]>(k),
   )
   const [area, setArea] = React.useState<'' | 'vfx' | 'music' | 'titles'>('')
-  const { data: changes } = useSWR<TrackerChange[]>(
+  const [historyQuery,setHistoryQuery]=React.useState('')
+  const {mutate:refresh}=useSWRConfig()
+  const [restoring,setRestoring]=React.useState(false)
+  const [notice,setNotice]=React.useState('')
+  const { data: changes, error: historyError, mutate:refreshLog } = useSWR<TrackerChange[]>(
     `/projects/${projectId}/tracker-changes${area ? `?area=${area}` : ''}`,
     (k: string) => api.get<TrackerChange[]>(k),
   )
+  async function restore(c:TrackerChange){
+    if(restoring||!c.can_restore)return
+    if(!window.confirm('Undo '+c.field+' for '+c.target+' across all uses in this project?\n\nRestore '+(c.old||'(empty)')+'\n\nThis adds a new history entry.'))return
+    setRestoring(true)
+    setNotice('')
+    try{
+      await api.post('/projects/'+projectId+'/tracker-changes/'+c.id+'/undo',{})
+      setNotice('Restored '+c.field+' for '+c.target+'. Undo the new entry to reverse this.')
+      const affected=new Set((cuts??[]).flatMap(cut=>['/assets/'+cut.asset_id,'/edit-history/'+cut.id]))
+      void refresh(key=>typeof key==='string'&&affected.has(key.slice(0,key.lastIndexOf('/')))&&key.endsWith(c.area==='vfx'?'/vfx':'/cue-sheet'))
+    }catch(e){
+      setNotice(e instanceof ApiError?e.detail:'Could not verify the change. Check history before trying again.')
+    }finally{
+      setRestoring(false)
+      void refreshLog()
+    }
+  }
+  const filtered=React.useMemo(()=>{
+    const matches=matchWords(historyQuery)
+    return (changes??[]).filter(c=>matches([c.target,c.field,c.old,c.new,c.who,c.area,c.created_at]))
+  },[changes,historyQuery])
   const cuts = useEditHistory(projectId)
   const videos = (cuts ?? []).filter((c, i, all) => all.findIndex((x) => x.asset_id === c.asset_id) === i)
   const [error, setError] = React.useState<string | null>(null)
@@ -129,8 +157,19 @@ export default function TrackerLinksPage({ params }: { params: Promise<{ id: str
             </button>
           ))}
         </div>
+        {historyOpen&&<div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+          <input type="search" aria-label="Search tracker history" value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)}
+            className="min-w-40 flex-1 rounded border border-border bg-bg-secondary px-3 py-2" placeholder="Find a shot, editor, date or previous value"/>
+          <span role="status">{historyError?'History unavailable':changes?filtered.length+' of '+changes.length+' recent edits':'Loading…'}</span>
+          <button type="button" className="rounded border border-border px-2 py-1" disabled={!filtered.length}
+            onClick={()=>downloadSheet('Tracker-history',[['Date','Area','Target','Field','Before','After','Editor'],
+              ...filtered.map(c=>[c.created_at,c.area,c.target,c.field,c.old,c.new,c.who])])}>Export TSV</button>
+          {!!filtered.length&&<SessionList project={projectId} label="Queue review"
+            items={filtered.map(c=>({title:c.target,source:c.area,detail:c.field+' · '+c.old+' → '+c.new}))}/>}
+        </div>}
+        {historyOpen&&<p className="mt-2 text-xs text-text-secondary" role="status">{notice||'Undo is available for the latest complete shared VFX and music field edits. It applies across cuts.'}</p>}
         {historyOpen && <ul className="mt-3 divide-y divide-border rounded-xl border border-border">
-          {(changes ?? []).map((c) => (
+          {filtered.map((c) => (
             <li key={c.id} className="px-4 py-2.5 text-sm">
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <span className="rounded bg-bg-tertiary px-1.5 text-[10px] uppercase tracking-wide text-text-tertiary">{AREA[c.area]}</span>
@@ -145,6 +184,8 @@ export default function TrackerLinksPage({ params }: { params: Promise<{ id: str
                 <span className="text-red-300/80 line-through">{c.old || '—'}</span>
                 <span className="mx-1.5 text-text-tertiary">→</span>
                 <span className="text-emerald-300">{c.new || '—'}</span>
+                {c.can_restore&&<button type="button" className="ml-3 rounded border border-border px-2 py-1 text-text-primary hover:bg-bg-hover" disabled={restoring}
+                  onClick={()=>void restore(c)}>Undo field edit</button>}
               </div>
             </li>
           ))}

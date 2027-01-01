@@ -12,6 +12,8 @@ import { Check, ImageDown, Loader2, Move } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { DEFAULT_LOOK, FONTS, canvasBlob, downloadBlob, drawCard, fontsReady, safeName, type CardBox, type Look, type TitleItem } from '@/lib/titles'
 import { useVideoPlayer } from '@/hooks/use-video-player'
+import { snapPercent } from '@/lib/workspace-tools'
+import { titleBounds } from '@/lib/title-layout'
 import { cn } from '@/lib/utils'
 
 /** A frame of the cut behind a card. */
@@ -55,23 +57,18 @@ export function CardPreview({
   onLook?: (patch: Partial<Look>) => void
 }) {
   const ref = React.useRef<HTMLCanvasElement>(null)
+  const [guides, setGuides] = React.useState(false)
   const [handles, setHandles] = React.useState(false)
   const [box, setBox] = React.useState<CardBox | null>(null)
-  // The picture comes straight from the review stream (fast to seek), not a
-  // frame grab from the original. The version the cut was imported with,
-  // or the video's newest if that one can't play.
-  const withVersion = givenSrc === undefined && still?.version_id ? `/assets/${still.asset_id}/stream?version_id=${still.version_id}` : null
-  const { data: stream, error: streamError } = useSWR<{ url: string }>(
-    withVersion,
-    (k: string) => api.get<{ url: string }>(k),
+  // Only legacy pins without a version should follow the current cut.
+  const request = givenSrc === undefined && still
+    ? '/assets/' + still.asset_id + '/stream' + (still.version_id ? '?version_id=' + still.version_id : '')
+    : null
+  const { data: stream, error: streamError, mutate: retry } = useSWR<{ url: string }>(
+    request, (k: string) => api.get<{ url: string }>(k),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
-  const { data: fallback, error: fallbackError } = useSWR<{ url: string }>(
-    givenSrc === undefined && streamError && still ? `/assets/${still.asset_id}/stream` : null,
-    (k: string) => api.get<{ url: string }>(k),
-    { revalidateOnFocus: false, shouldRetryOnError: false },
-  )
-  const raw = givenSrc !== undefined ? givenSrc : stream?.url ?? fallback?.url ?? null
+  const raw = givenSrc !== undefined ? givenSrc : stream?.url ?? null
   const src = raw ? (raw.startsWith('/') ? `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}${raw}` : raw) : null
   const player = useVideoPlayer(src, { detached: true })
   const { videoRef } = player
@@ -99,9 +96,9 @@ export function CardPreview({
     }
   }, [videoRef, src, t, onDuration])
   const stillError =
-    still && streamError && fallbackError
-      ? fallbackError instanceof ApiError
-        ? fallbackError.detail
+    still && streamError
+      ? streamError instanceof ApiError
+        ? streamError.detail
         : "Couldn't load that video"
       : null
 
@@ -122,10 +119,10 @@ export function CardPreview({
     if (!c) return
     const raf = requestAnimationFrame(() => {
       const b = drawCard(c.getContext('2d')!, c.width, c.height, look, item)
-      if (handles) setBox(b)
+      if (handles || guides) setBox(b)
     })
     return () => cancelAnimationFrame(raf)
-  }, [look, item, fontTick, handles])
+  }, [look, item, fontTick, handles, guides])
   return (
     <div className="group relative aspect-video w-full bg-black">
       {src && (
@@ -141,9 +138,20 @@ export function CardPreview({
         <span className="absolute left-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white/70">Loading the picture…</span>
       )}
       {stillError && (
-        <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">{stillError}</span>
+        <span className="absolute left-2 top-2 z-10 rounded bg-black/70 px-2 py-0.5 text-[11px] text-amber-300">
+          {stillError} <button type="button" className="underline" onClick={() => void retry()}>Retry</button>
+        </span>
       )}
       <canvas ref={ref} width={1280} height={720} className="absolute inset-0 h-full w-full" />
+      {guides && <div aria-hidden className="pointer-events-none absolute inset-[10%] border border-dashed border-white/60">
+        <div className="absolute inset-y-0 left-1/2 border-l border-white/25" />
+        <div className="absolute inset-x-0 top-1/2 border-t border-white/25" />
+      </div>}
+      <button type="button" aria-pressed={guides} aria-label="Title safe guides" onClick={() => setGuides(v => !v)}
+        title="Show a 10% inset and centre guides on the preview only"
+        className="absolute bottom-2 left-2 z-10 rounded bg-black/75 px-2 py-1 text-[11px] text-white hover:bg-black">
+        {guides && box ? titleBounds(look, box, 1280, 720) : 'Safe guides'}
+      </button>
       {onLook && (
         <>
           <button
@@ -153,7 +161,7 @@ export function CardPreview({
             title="Move, size and turn the title by hand on the frame"
             className={cn(
               'absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium shadow',
-              handles ? 'bg-accent text-text-inverse' : 'bg-black/60 text-white/80 opacity-0 hover:bg-black/75 group-hover:opacity-100',
+              handles ? 'bg-accent text-text-inverse' : 'bg-black/70 text-white hover:bg-black',
             )}
           >
             <Move className="h-3 w-3" /> {handles ? 'Done' : 'Adjust on frame'}
@@ -278,7 +286,7 @@ function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook:
     if (d.kind === 'move') {
       const nx = Math.min(100, Math.max(0, d.lx + ((e.clientX - d.x) / r.width) * 100))
       const ny = Math.min(100, Math.max(0, d.ly + ((e.clientY - d.y) / r.height) * 100))
-      onLook({ x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10 })
+      onLook({ x: snapPercent(nx,r.width,e.altKey), y: snapPercent(ny,r.height,e.altKey) })
     } else if (d.kind === 'size') {
       const k = Math.hypot(e.clientX - ax, e.clientY - ay) / d.d0
       onLook({ size: Math.round(Math.min(400, Math.max(8, d.size * k))), role_size: Math.round(Math.min(200, Math.max(6, d.role * k))) })
@@ -299,8 +307,19 @@ function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook:
       <div
         onPointerDown={(e) => start('move', e)}
         onDoubleClick={() => onLook({ rotate: 0 })}
-        title="Drag to move · double-click to level"
-        className="absolute cursor-move rounded-sm border border-dashed border-white/80 bg-white/[0.03] shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+        tabIndex={0} role="group" aria-label="Position title with arrows. Shift for larger steps."
+        onKeyDown={e=>{
+          const shift=e.shiftKey?1:0.1
+          const dx=e.key==='ArrowLeft'?-shift:e.key==='ArrowRight'?shift:0
+          const dy=e.key==='ArrowUp'?-shift:e.key==='ArrowDown'?shift:0
+          if(!(dx||dy)||e.altKey||e.ctrlKey||e.metaKey)return
+          e.preventDefault()
+          e.stopPropagation()
+          const position=(v:number)=>Math.round(Math.min(100,Math.max(0,v))*10)/10
+          onLook({x:position(look.x+dx),y:position(look.y+dy)})
+        }}
+        title="Drag to move · Arrow keys to nudge · Double-click to level"
+        className="absolute touch-none cursor-move rounded-sm border border-dashed border-white/80 bg-white/[0.03] shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
         style={{
           left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%`,
           transform: `rotate(${look.rotate ?? 0}deg)`,
@@ -320,7 +339,7 @@ function FrameHandles({ look, box, onLook }: { look: Look; box: CardBox; onLook:
         />
       </div>
       {!!look.rotate && (
-        <span className="absolute bottom-2 left-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] text-white/80">{look.rotate}°</span>
+        <span className="absolute bottom-2 left-1/2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] text-white/80">{look.rotate}°</span>
       )}
     </div>
   )
@@ -408,11 +427,11 @@ export function LookEditor({
 }) {
   const row = 'flex items-center gap-2 text-xs text-text-secondary'
   const sel = 'min-w-0 flex-1 rounded-md border border-border bg-bg-tertiary px-1.5 py-1 text-xs text-text-primary'
-  const num = (v: string, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number(v) || lo))
+
   return (
     <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
       <div className={row}>
-        <input value={look.name} onChange={(e) => onChange({ name: e.target.value })} className={cn(sel, 'font-medium')} />
+        <input aria-label="Look name" value={look.name} onChange={(e) => onChange({ name: e.target.value })} className={cn(sel, 'font-medium')} />
         <button
           type="button"
           onClick={onUseForCrawl}
@@ -425,30 +444,34 @@ export function LookEditor({
       </div>
       <p className="pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">Names</p>
       <div className={row}>
-        <select value={look.font} onChange={(e) => onChange({ font: e.target.value })} className={sel} style={{ fontFamily: `"${look.font}"` }}>
+        <select aria-label="Name font" value={look.font} onChange={(e) => onChange({ font: e.target.value })} className={sel} style={{ fontFamily: `"${look.font}"` }}>
           {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
-        <select value={look.weight} onChange={(e) => onChange({ weight: Number(e.target.value) })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
+        <select aria-label="Name weight" value={look.weight} onChange={(e) => onChange({ weight: Number(e.target.value) })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
           {[300, 400, 500, 600, 700, 800].map((w) => <option key={w} value={w}>{w}</option>)}
         </select>
-        <input type="color" value={look.color} onChange={(e) => onChange({ color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
+        <input aria-label="Name colour" type="color" value={look.color} onChange={(e) => onChange({ color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
       </div>
       <div className={row}>
-        Size <input type="range" min={16} max={240} value={look.size} onChange={(e) => onChange({ size: num(e.target.value, 16, 240) })} className="flex-1 accent-[var(--accent)]" />
-        Spacing <input type="range" min={-5} max={40} value={Math.round(look.tracking * 100)} onChange={(e) => onChange({ tracking: Number(e.target.value) / 100 })} className="flex-1 accent-[var(--accent)]" />
+        <Measure name="Name size" value={look.size} min={16} max={240} unit="px" set={size => onChange({size})} />
+      </div>
+      <div className={row}>
+        <Measure name="Spacing" value={Math.round(look.tracking * 100)} min={-5} max={40} unit="%" set={v => onChange({tracking:v/100})} />
         <label className="flex items-center gap-1"><input type="checkbox" checked={look.upper} onChange={(e) => onChange({ upper: e.target.checked })} className="accent-[var(--accent)]" /> CAPS</label>
       </div>
       <p className="pt-1 text-[11px] uppercase tracking-wider text-text-tertiary">Role</p>
       <div className={row}>
-        <select value={look.role_font} onChange={(e) => onChange({ role_font: e.target.value })} className={sel} style={{ fontFamily: `"${look.role_font}"` }}>
+        <select aria-label="Role font" value={look.role_font} onChange={(e) => onChange({ role_font: e.target.value })} className={sel} style={{ fontFamily: `"${look.role_font}"` }}>
           {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
-        <input type="color" value={look.role_color} onChange={(e) => onChange({ role_color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
+        <input aria-label="Role colour" type="color" value={look.role_color} onChange={(e) => onChange({ role_color: e.target.value })} className="h-7 w-9 rounded border border-border bg-transparent" />
         <label className="flex items-center gap-1"><input type="checkbox" checked={look.role_upper} onChange={(e) => onChange({ role_upper: e.target.checked })} className="accent-[var(--accent)]" /> CAPS</label>
       </div>
       <div className={row}>
-        Size <input type="range" min={10} max={100} value={look.role_size} onChange={(e) => onChange({ role_size: num(e.target.value, 10, 100) })} className="flex-1 accent-[var(--accent)]" />
-        <select value={look.stack} onChange={(e) => onChange({ stack: e.target.value as Look['stack'] })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
+        <Measure name="Role size" value={look.role_size} min={10} max={100} unit="px" set={role_size => onChange({role_size})} />
+      </div>
+      <div className={row}>
+        <select aria-label="Role layout" value={look.stack} onChange={(e) => onChange({ stack: e.target.value as Look['stack'] })} className="rounded-md border border-border bg-bg-tertiary px-1 py-1">
           <option value="role_above">Role above names</option>
           <option value="inline">Role and name on one line</option>
         </select>
@@ -463,28 +486,47 @@ export function LookEditor({
         <label className="ml-auto flex items-center gap-1"><input type="checkbox" checked={look.shadow} onChange={(e) => onChange({ shadow: e.target.checked })} className="accent-[var(--accent)]" /> Shadow</label>
       </div>
       <div className={row}>
-        Across <input type="range" min={0} max={100} value={look.x} onChange={(e) => onChange({ x: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
-        Down <input type="range" min={0} max={100} value={look.y} onChange={(e) => onChange({ y: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
+        <div role="group" aria-label="Position on frame" className="grid shrink-0 grid-cols-3 gap-1 rounded-md bg-bg-primary p-1.5">
+          {[18,50,82].map((y,j) => (['left','center','right'] as const).map((align,i) => {
+            const x = [10,50,90][i]
+            const label = ['Upper','Middle','Lower'][j] + ' ' + align
+            return <button key={label} type="button" aria-label={label} title={label}
+              aria-pressed={look.x===x && look.y===y && look.align===align}
+              onClick={() => onChange({x,y,align})}
+              className="h-5 w-6 rounded-sm bg-bg-tertiary hover:bg-bg-hover aria-pressed:bg-accent">·</button>
+          }))}
+        </div>
+        <div className="min-w-0 flex-1 space-y-1">
+          <Measure name="X" value={look.x} min={0} max={100} unit="%" set={x => onChange({x})} />
+          <Measure name="Y" value={look.y} min={0} max={100} unit="%" set={y => onChange({y})} />
+        </div>
       </div>
       <div className={row}>
-        Turn <input type="range" min={-180} max={180} step={0.5} value={look.rotate ?? 0} onChange={(e) => onChange({ rotate: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
-        <button type="button" onClick={() => onChange({ rotate: 0 })} title="Level" className="w-12 rounded bg-bg-tertiary px-1 py-0.5 text-right font-mono hover:bg-bg-hover">
-          {(look.rotate ?? 0).toFixed(1)}°
-        </button>
-      </div>
-      <div className="flex flex-wrap gap-1.5 pt-1">
-        {[
-          ['Centre', 50, 50, 'center'],
-          ['Lower left', 8, 80, 'left'],
-          ['Lower right', 92, 80, 'right'],
-          ['Upper left', 8, 18, 'left'],
-          ['Lower centre', 50, 82, 'center'],
-        ].map(([l, x, y, a]) => (
-          <button key={l as string} type="button" onClick={() => onChange({ x: x as number, y: y as number, align: a as Look['align'] })} className="rounded-full bg-bg-tertiary px-2.5 py-1 text-[11px] text-text-secondary hover:bg-bg-hover">
-            {l}
-          </button>
-        ))}
+        <Measure name="Turn" value={look.rotate ?? 0} min={-180} max={180} step={0.5} unit="°" set={rotate => onChange({rotate})} />
+        <button type="button" onClick={() => onChange({rotate:0})} className="text-accent">Level</button>
       </div>
     </div>
   )
+}
+
+function Measure({name,value,min,max,unit,step=1,set}:{
+  name:string; value:number; min:number; max:number; unit:string; step?:number; set:(v:number)=>void
+}) {
+  const [draft,setDraft] = React.useState<string | null>(null)
+  return <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-text-secondary">
+    <span>{name}</span>
+    <input aria-label={name} type="range" min={min} max={max} step={step} value={value}
+      onChange={e=>set(e.target.valueAsNumber)} className="min-w-0 flex-1 accent-[var(--accent)]" />
+    <input type="number" aria-label={name+' value'} min={min} max={max} step={step}
+      className="w-16 rounded border border-border bg-bg-tertiary px-1 py-1 text-right tabular-nums text-text-primary"
+      value={draft ?? Number(value.toFixed(2))} onChange={e=>setDraft(e.target.value)}
+      onBlur={()=>{
+        if(draft && Number.isFinite(Number(draft))) set(Math.max(min,Math.min(max,Math.round(Number(draft)/step)*step)))
+        setDraft(null)
+      }} onKeyDown={e=>{
+        if(e.key==='Enter') e.currentTarget.blur()
+        if(e.key==='Escape'){e.stopPropagation();setDraft(null)}
+      }}/>
+    <span className="w-4">{unit}</span>
+  </div>
 }

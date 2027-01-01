@@ -26,10 +26,13 @@
  * screen, only while there's something to do.
  */
 import { linkEnd, linkStart, match, nextLink, other, SAME, TOGETHER, type Link, type Match, type Which } from '@/lib/twin-links'
+import { shortAudioBuffers, warmingAudioClock } from './playback-latency'
 import { isWebKitOnly } from '@/lib/hls-bandwidth'
 import { canFollowFrames, requestFrame } from '@/lib/video-frames'
 
 export interface Cut {
+  assetId?: string
+  versionId?: string | null
   video: HTMLVideoElement
   startFrame: number
   frameOffset: number
@@ -49,6 +52,9 @@ export interface TwinHost {
   grab: (w: Which, t: number, before?: number) => boolean
   cover: (w: Which) => void
   uncover: (w: Which) => void
+  /** A single pair of loop-in stills, independent of edit-edge stills. */
+  loopStart?: (w: Which) => number | null
+  snapshot?: (w: Which) => (() => void) | null
   changed: (s: TwinState) => void
   /** Small errors are made up by speed (see `keep`); false: only by moving
    *  again, under a still. */
@@ -80,12 +86,11 @@ const RIGHT = 0.06
 /** ...and in seconds, for the quicker rates: less than this isn't chased. */
 const SLACK = 0.008
 /** The most a side's speed is changed to bring it back: silent and visibly
- *  off, silent, and heard (both cuts can't be; one can be the only one). */
+ *  off, or silent with a small correction. */
 const HARD = 0.25
 const SOFT = 0.05
 /** Under its still, where nobody sees it. */
 const HIDDEN = 0.5
-const HEARD = 0.02
 /** A player starting has got up to speed by now, ms: before that its clock
  *  says little. */
 const STEADY_MS = 120
@@ -135,7 +140,7 @@ type Follow =
   /** `spent`: the link it has shown all of, the leader maybe not quite yet. */
   | { is: 'hold'; spent?: Link; skip?: boolean }
   /** Moving to `at` (a frame of its own cut) in `link`, under its still. */
-  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean; from: number; top: number }
+  | { is: 'jump'; link: Link; at: number; step: 'seek' | 'ready' | 'run'; since: number; drawn: boolean; learnt: boolean; was: number; still: number; first?: boolean; prepared?: boolean; preroll?: boolean; presented?: number; paired?: number; pairs?: number; from: number; top: number }
 
 interface Solo {
   dir: 0 | 1 | -1
@@ -179,6 +184,7 @@ export function makeTransport(host: TwinHost) {
   let resting: { by: Which; n: number } | null = null
   let follow: Follow = { is: 'hold' }
   let trim = 0
+  let trimOwner: Which | null = null
   /** Just put back to its own speed: left alone until then, and then looked at. */
   let calm = 0
   let turned = false
@@ -200,7 +206,22 @@ export function makeTransport(host: TwinHost) {
   const covered: Record<Which, boolean> = { old: false, new: false }
   /** Refreshes since a covered, paused player landed. */
   let landed = 0
+  // A loop restart seeks both players. Keep the outgoing pictures up until
+  // both seeks have landed and the first pair can be revealed together.
+  let restart: { cached: boolean; leader: boolean; follower: boolean; painted: boolean } | null = null
+  let hideLeaderFor = 0
+  let savedPair: { matches: () => boolean; show: () => void } | null = null
+  const looping = () => host.loopStart?.(lead) != null
+  // A repeated, buffered seek needs less lead time than a cold edit. Start
+  // one audio beat closer, then learn per side without retuning normal play.
+  const warm = (): Pace => ({ start: 0.29 - BEATS[0], seek: 0.1 })
+  const loopPace = { old: warm(), new: warm() }
+  // Keep estimates learned on the interactive clock separate. After
+  // idle, WebKit may fall back to the longer media clock on the next play.
+  const quickPace: Record<Which, Pace> = { old: { start: 0.06, seek: 0.1 }, new: { start: 0.06, seek: 0.1 } }
+  const timing = (w: Which) => trims() ? quickPace[w] : savedPair && looping() ? loopPace[w] : pace[w]
   /** The time of the picture each last drew, playing, s. */
+  const lag: Record<Which, { at:number; frames:number; count:number } | null> = {old:null,new:null}
   const drawnAt: Record<Which, number | null> = { old: null, new: null }
   const following: Record<Which, number> = { old: 0, new: 0 }
   /** To be drawn afresh, even if its clock is there already. */
@@ -244,6 +265,17 @@ export function makeTransport(host: TwinHost) {
   }
   const atEnd = (v: HTMLVideoElement) => v.ended || (Number.isFinite(v.duration) && v.duration - v.currentTime < 0.3)
   const ready = (v: HTMLVideoElement) => !v.seeking && (v.readyState >= 3 || (v.readyState >= 2 && atEnd(v)))
+  // At the start of a freshly fetched segment, backing up even one frame
+  // can fetch the preceding segment and hold both cuts. Prefer the existing
+  // forward offset only when it is already in the same buffered interval.
+  const coldBackstep = (v: HTMLVideoElement, before: number, after: number) => {
+    const ranges = v.buffered
+    for (let i = 0; i < ranges?.length; i++) {
+      const start = ranges.start(i)
+      if (start <= v.currentTime && after < ranges.end(i)) return before < start
+    }
+    return false
+  }
   /** Where a cut is, or is on its way to. */
   const place = (w: Which, c: Cut) => want[w] ?? c.video.currentTime
 
@@ -327,10 +359,15 @@ export function makeTransport(host: TwinHost) {
     pump()
   }
   /** Both at once, and only when both have landed: the latest place wins. */
-  const pump = () => {
+  const pump = (finalScrub = false) => {
     if (want.old === undefined && want.new === undefined) return true
     const cuts = { old: cutOf('old'), new: cutOf('new') }
-    if (cuts.old?.video.seeking || cuts.new?.video.seeking) return false
+    if (cuts.old?.video.seeking || cuts.new?.video.seeking) {
+      // Coalesce drag samples. On release, supersede an obsolete seek
+      // with the final pair instead of waiting for an unrelated segment.
+      // keepSeeks handles a superseded seek WebKit loses at completion.
+      if (!finalScrub || !cuts.old || !cuts.new || want.old === undefined || want.new === undefined) return false
+    }
     const next = want
     want = {}
     for (const w of ['old', 'new'] as const) {
@@ -355,8 +392,12 @@ export function makeTransport(host: TwinHost) {
     to(f ? { [by]: t, [other(by)]: middle(f, m.frame) } : { [by]: t })
   }
 
+  let cancelOpening: (() => void) | null = null
   const halt = () => {
+    cancelOpening?.()
     phase = 'still'
+    restart = null
+    hideLeaderFor = 0
     adopted = false
     left = 0
     resting = null
@@ -424,11 +465,18 @@ export function makeTransport(host: TwinHost) {
   /** Follows what a cut draws, while it plays. */
   const follows = (by: Which, on = false) => {
     const v = cutOf(by)?.video
-    if (!on) drawnAt[by] = null
+    if (!on) { drawnAt[by] = null; lag[by] = null }
     if (!v || !canFollowFrames(v)) return
     const mine = ++following[by]
     const seen = (_n: number, meta: { mediaTime: number }) => {
       if (mine !== following[by] || closed) return
+      // Track persistent differences between the presentation and media
+      // clocks. Discard startup, seek and stall samples.
+      const side = cutOf(by)
+      if (side?.video === v && ganged && trims() && !v.paused && !v.seeking) {
+        const frames = (v.currentTime - meta.mediaTime) * side.fps
+        lag[by] = presentationLag(lag[by], _n, frames)
+      }
       drawnAt[by] = meta.mediaTime
       requestFrame(v, seen)
     }
@@ -453,7 +501,27 @@ export function makeTransport(host: TwinHost) {
     settle(lead)
     wake()
   }
+  let opening: Follow | null = null
+  // If a decoder runs dry, its partner can run ahead and jump back on
+  // refill. Park the pair on short clocks while both frames are
+  // still available. Never wait indefinitely for a gap in a playlist.
+  let bufferWait: HTMLVideoElement | null = null
+  let nextBufferCheck = 0
+  const nearBufferEnd = (v: HTMLVideoElement) => {
+    const ranges = v.buffered
+    const t = v.currentTime
+    for (let i = 0; i < ranges.length; i++) {
+      const end = ranges.end(i)
+      if (ranges.start(i) <= t && t <= end) return end < v.duration - 0.3 && end - t < 0.14
+    }
+    return false
+  }
+  let alignOnRecovery = false
   const waitForBoth = (at: number) => {
+    alignOnRecovery = false
+    bufferWait = null
+    cancelOpening?.()
+    opening = null
     phase = 'start'
     since = at
     asked = 0
@@ -475,6 +543,7 @@ export function makeTransport(host: TwinHost) {
         asked++
         for (const w of ['old', 'new'] as const) {
           const c = cutOf(w)
+          if (restart) restart.cached = false
           if (c && !ready(c.video)) c.video.currentTime = clamp(c, (want[w] ?? c.video.currentTime) + 2e-3)
         }
         return
@@ -484,8 +553,112 @@ export function makeTransport(host: TwinHost) {
       Object.assign(failed, missing)
       return
     }
-    if (covered[other(lead)] && ++landed <= DRAWN) return
+    if (at - since < 180 && warmingAudioClock()) return
+    if (bufferWait) {
+      if (at - since < RETRY_MS / 2 && nearBufferEnd(bufferWait)) return
+      bufferWait = null
+      nextBufferCheck = at + 300
+    }
+    if (alignOnRecovery) {
+      alignOnRecovery = false
+      settle(lead)
+      if (!pump()) return
+    }
+    // The audio context can switch to short buffers during the covered
+    // opening seek. Undo the old beat offset before exposing the follower.
+    if (opening && trims()) {
+      cancelOpening?.()
+      opening = null
+      landed = 0
+      settle(lead)
+      return
+    }
+    const start = host.loopStart?.(lead)
+    if (!savedPair?.matches()) savedPair = null
+    const capture = !savedPair && host.snapshot && start != null &&
+      Math.floor(now(L)) === Math.floor(recAt(L, start) + 0.01) && Math.floor(now(F)) === matchAt(lead, now(L)).frame
+    const m = matchAt(lead, now(L))
+    const cached = savedPair && restart?.cached && start != null &&
+      Math.floor(now(L)) === Math.floor(recAt(L, start) + 0.01) && Math.floor(now(F)) === m.frame
+    // WebKit can report the requested time before painting. Keep the full
+    // still guard there, but overlap it with startup of the audio clock.
+    const overlap = cached && !trims() && m.link && m.runs
+    const presented = cached && restart?.painted
+    if (restart?.leader && restart.follower) restart.painted = true
+    // The pre-roll remains covered until its own frame callback, so it
+    // needs no extra paint delay before starting the two decoders.
+    const hiddenStart = opening === follow && follow.is === 'jump' && follow.preroll &&
+      !covered[lead] && !capture && !restart
+    if (!hiddenStart && !overlap && !presented && (covered.old || covered.new || capture) && ++landed <= DRAWN) return
+    if (capture) {
+      const old = host.snapshot?.('old')
+      const next = host.snapshot?.('new')
+      const by = lead, map = links
+      const otherStart = host.loopStart?.(other(by))
+      const signature = (c: Cut) => JSON.stringify([c.assetId, c.versionId, c.startFrame, c.frameOffset, c.fps,
+        c.pictureFps, c.video.currentSrc, c.video.videoWidth, c.video.videoHeight])
+      const a = signature(L), b = signature(F)
+      if (old && next) savedPair = {
+        matches: () => {
+          const l = cutOf(by), f = cutOf(other(by))
+          return by === lead && start === host.loopStart?.(by) && otherStart === host.loopStart?.(other(by)) && map === links &&
+            !!l && !!f && L.video === l.video && F.video === f.video &&
+            signature(l) === a && signature(f) === b
+        },
+        show: () => { old(); next() },
+      }
+    }
+    // Prepare the silent player's audio-beat offset under its still before
+    // releasing the audible cut. Never run the leader through a cold seek.
     const { rate } = solo[lead]
+    const prepared = opening === follow && follow.is === 'jump' && follow.link === m.link
+    if (!prepared && !restart && !trims() && m.runs && m.link && rate === 1 &&
+        host.muted(other(lead)) && !L.video.ended) {
+      const w = other(lead)
+      // Give WebKit's earlier audio slot to the muted player. It can run
+      // into the selected frame behind its still instead of skipping ahead.
+      const pair = linkStart(m.link, w) + now(L) - linkStart(m.link, lead)
+      const offset = behind * beat0 * L.fps
+      const before = pair - offset
+      const preroll = behind === 1 && before >= linkStart(m.link, w) && clockOf(F, before) >= 0 &&
+        lastOf(m.link, w) - pair > Math.max(4, F.fps * 0.2) && canFollowFrames(F.video) && canFollowFrames(L.video) &&
+        !(pair + offset <= lastOf(m.link, w) && coldBackstep(F.video, clockOf(F, before), clockOf(F, pair + offset)))
+      const target = preroll ? before : pair + offset
+      if (target <= lastOf(m.link, w)) {
+        jump(F, w, m.link, target, at)
+        opening = follow
+        if (opening.is === 'jump') opening.preroll = preroll
+        if (preroll && typeof F.video.removeEventListener === 'function') {
+          // A busy timeline can delay the next animation tick well past
+          // seeked. The target picture is already covered. Start on the
+          // first ready event, preserving all the normal readiness checks.
+          const pending = opening
+          const arrive = () => {
+            if (closed || !ganged || phase !== 'start' || opening !== pending ||
+                covered[lead] || restart || !ready(L.video) || !ready(F.video) ||
+                cutOf(lead)?.video !== L.video || cutOf(w)?.video !== F.video) return
+            cancelOpening?.()
+            startBoth(performance.now())
+          }
+          const events = ['seeked', 'canplay'] as const
+          for (const event of events) F.video.addEventListener(event, arrive)
+          cancelOpening = () => {
+            for (const event of events) F.video.removeEventListener(event, arrive)
+            cancelOpening = null
+          }
+        }
+        return
+      }
+    }
+    cancelOpening?.()
+    opening = null
+    const wasRestart = !!restart
+    restart = null
+    if (overlap) hideLeaderFor = DRAWN
+    else {
+      uncover(lead)
+      if (wasRestart) uncover(other(lead))
+    }
     phase = 'run'
     trim = 0
     slow = { old: 0, new: 0 }
@@ -493,21 +666,28 @@ export function makeTransport(host: TwinHost) {
     turned = false
     tries = 0
     setRate(L.video, rate)
-    const m = matchAt(lead, now(L))
     if (m.link && m.runs) {
       setRate(F.video, (rate * L.fps) / F.fps)
       const w = other(lead)
       if (!trims()) {
-        // Started together, the second comes a beat behind the first, always. So
-        // it's put that much further on, under a still of the picture it has up
-        // (nothing is seen of it), and is right once it moves.
+        // WebKit normally starts the second player one audio beat later.
+        // Without room for hidden pre-roll, keep the forward compensation.
         onBeat = L.video.currentTime
+        if (prepared && follow.is === 'jump' && follow.preroll) go(F.video)
         go(L.video)
         follows(lead)
+        if (prepared && follow.is === 'jump') {
+          follow.first = true
+          follow.prepared = true
+          left = at
+          run(at, 0)
+          return
+        }
         jump(F, w, m.link, linkStart(m.link, w) + now(L) + behind * beat0 * rate * L.fps - linkStart(m.link, lead), at)
         ;(follow as { first?: boolean }).first = true
         return
       }
+      follows(w)
       follow = { is: 'with', link: m.link }
       if (covered[w]) uncover(w)
       // Ahead, after a wait: it lets the leader catch up first.
@@ -521,7 +701,9 @@ export function makeTransport(host: TwinHost) {
   const loading = (w: Which, v: HTMLVideoElement, at: number) => {
     const moved = v.currentTime !== seenAt[w]
     seenAt[w] = v.currentTime
-    if (moved || v.paused || v.seeking || v.readyState >= 3 || atEnd(v)) {
+    // (On its way somewhere counts too: nothing here sends it anywhere while it's
+    // asked about, so that's the loader, nudging a player that has run dry.)
+    if (moved || v.paused || (v.readyState >= 3 && !v.seeking) || atEnd(v)) {
       slow[w] = 0
       return false
     }
@@ -529,8 +711,30 @@ export function makeTransport(host: TwinHost) {
     return at - slow[w] > LOADING_MS
   }
 
+  // A jump or hold can discard the tracking state before the next rate
+  // correction. Restore both clocks while we still know a trim is active.
+  const endCorrection = () => {
+    if (trim) {
+      const L = cutOf(lead), F = cutOf(other(lead))
+      const rate = solo[lead].rate
+      if (L) setRate(L.video, rate)
+      if (L && F) setRate(F.video, (rate * L.fps) / F.fps)
+    }
+    trim = 0
+    trimOwner = null
+    turned = false
+    lag.old = lag.new = null
+  }
+  let switchedAt = -Infinity
+  const soundChanging = () => {
+    endCorrection()
+    switchedAt = performance.now()
+    calm = switchedAt + STEADY_MS
+  }
+
   /** Off to frame `at` of its cut, in `link`, with its last picture kept up. */
   const jump = (F: Cut, w: Which, link: Link, at: number, t: number) => {
+    endCorrection()
     cover(w)
     if (!trims() && at > lastOf(link, w)) {
       // The leader will be through it before this could be going: the still
@@ -549,7 +753,7 @@ export function makeTransport(host: TwinHost) {
     const near = Math.min(Math.max(at, linkStart(link, w)), linkEnd(link, w) - 1)
     // Where it really goes is what its start is timed by.
     const to = trims() ? Math.floor(near) + 0.5 : near
-    host.told?.(`to ${to.toFixed(2)} from ${follow.is}, leader ${now(cutOf(lead) ?? F).toFixed(2)}, tries ${tries}, seek ${pace[w].seek.toFixed(3)} start ${pace[w].start.toFixed(3)}`)
+    host.told?.(`to ${to.toFixed(2)} from ${follow.is}, leader ${now(cutOf(lead) ?? F).toFixed(2)}, tries ${tries}, seek ${timing(w).seek.toFixed(3)} start ${timing(w).start.toFixed(3)}`)
     follow = { is: 'jump', link, at: to, step: 'seek', since: t, drawn: false, learnt: false, was: NaN, still: 0, top: -Infinity, from: now(cutOf(lead) ?? F) }
     // To the beat, where that's how it starts: not to the middle of a frame.
     F.video.currentTime = trims() ? middle(F, Math.floor(to)) : clamp(F, clockOf(F, to))
@@ -561,7 +765,7 @@ export function makeTransport(host: TwinHost) {
     const L = cutOf(lead)
     if (!L) return linkStart(l, w)
     const { rate } = solo[lead]
-    const soon = L.video.currentTime + (pace[w].seek + pace[w].start + more) * rate
+    const soon = L.video.currentTime + (timing(w).seek + timing(w).start + more) * rate
     let t = Math.max(soon, clockOf(L, linkStart(l, lead)))
     if (!trims()) t = onBeat + Math.ceil((t - onBeat) / (beat0 * rate) - 1e-6) * beat0 * rate
     return linkStart(l, w) + recAt(L, t) - linkStart(l, lead)
@@ -595,7 +799,21 @@ export function makeTransport(host: TwinHost) {
     L.video.pause()
     F?.video.pause()
     waitForBoth(at)
+    // A stalled follower can have stopped several frames before the
+    // leader. Short-buffer playback has no pre-roll to realign it.
+    // Do not seek into the missing segment. WebKit can briefly draw
+    // the preceding keyframe when that pending seek is fulfilled.
     if (moving) settle(lead)
+    else alignOnRecovery = trims()
+  }
+
+  const revealStart = (w: Which, link: Link) => {
+    uncover(w)
+    left = 0
+    missed = 0
+    // Give moving clocks time to settle before re-seeking on a cold start.
+    calm = performance.now() + runsIn()
+    follow = { is: 'with', link }
   }
 
   const run = (at: number, dt: number) => {
@@ -606,6 +824,21 @@ export function makeTransport(host: TwinHost) {
     // Its end, or something else stopped it (another player, the browser).
     if (L.video.paused || L.video.ended) return pause()
     const { rate } = solo[lead]
+    // A sound change can land during a correction, even while keep()
+    // is waiting for the clocks to settle. Never inherit the silent rate.
+    if (trim && trimOwner && !host.muted(trimOwner)) soundChanging()
+    if (F && follow.is === 'with' && trims() && at >= nextBufferCheck) {
+      nextBufferCheck = at + 50
+      const dry = nearBufferEnd(F.video) ? F.video : nearBufferEnd(L.video) ? L.video : null
+      if (dry) {
+        hang(L, F, at)
+        // Parked before starvation: neither clock has moved on alone.
+        // Seeking again here can replay the frame before the pause.
+        alignOnRecovery = false
+        bufferWait = dry
+        return
+      }
+    }
     if (loading(lead, L.video, at) || (F && follow.is === 'with' && loading(w, F.video, at))) {
       // One is loading: both wait, and go on together.
       return hang(L, F, at)
@@ -626,7 +859,7 @@ export function makeTransport(host: TwinHost) {
     const target = (l: Link, f = fL) => linkStart(l, w) + f - linkStart(l, lead)
     /** Frames the leader plays in this many seconds. */
     const span = (s: number) => s * rate * L.fps
-    const learn = pace[w]
+    const learn = timing(w)
 
     if (follow.is === 'with') {
       const l = follow.link
@@ -658,7 +891,15 @@ export function makeTransport(host: TwinHost) {
       if (F.video.paused) return fF - target(l) <= span(learn.start) ? go(F.video) : undefined
       const off = fF - target(l)
       if (Math.abs(off) > LOST * F.fps * Math.max(1, rate)) return jump(F, w, l, aim(l, w), at)
-      keep(L, F, w, off, rate, base)
+      const lLag = lag[lead], fLag = lag[w]
+      // Only steer a silent follower in the middle of a matched run.
+      // Edge guards, loop anchors and seek targets always use raw clocks.
+      // During rapid A/B comparisons rely on the clocks. A decoder's
+      // measured delay before a sound change is a poor predictor afterwards.
+      const bias = at - switchedAt >= 1000 && rate === 1 && trims() && host.muted(w) && left > F.fps * 0.35 &&
+        lLag && fLag && Math.min(lLag.count, fLag.count) >= 5 && at - Math.min(lLag.at,fLag.at) < 120
+        ? Math.max(-0.55, Math.min(0.55, fLag.frames-lLag.frames)) : 0
+      keep(L, F, w, off - bias, rate, base)
       return
     }
 
@@ -716,13 +957,24 @@ export function makeTransport(host: TwinHost) {
       j.step = 'run'
       j.since = at
       trim = 0
-      go(F.video)
+      if (!j.preroll) go(F.video)
       if (canFollowFrames(F.video)) {
         const first = F.video.currentTime
         const seen = (_n: number, meta: { mediaTime: number }) => {
-          if (follow !== j) return
-          if (F.video.currentTime > first && meta.mediaTime >= first - 1 / F.fps) j.drawn = true
-          else requestFrame(F.video, seen)
+          if (closed || phase !== 'run' || follow !== j) return
+          if (F.video.currentTime > first && meta.mediaTime >= first - 1 / F.fps) {
+            j.drawn = true
+            j.presented = meta.mediaTime
+          }
+          // At the original frame the live picture replaces an identical
+          // still. Do this in the presentation callback, before the next paint.
+          if (j.preroll && j.drawn && !L.video.paused && ready(L.video) &&
+              Math.round(recAt(F, meta.mediaTime)) === target(j.link, Math.floor(j.from)) &&
+              Math.abs(now(L) - j.from) <= 1 + beat0 * L.fps) {
+            revealStart(w, j.link)
+            return
+          }
+          if (!j.drawn || ((looping() || j.prepared) && !trims())) requestFrame(F.video, seen)
         }
         requestFrame(F.video, seen)
       } else j.drawn = true
@@ -740,6 +992,23 @@ export function makeTransport(host: TwinHost) {
         learn.start = Math.min(0.6, Math.max(-0.1, learn.start - (0.7 * off) / (F.fps * rate)))
       }
     } else {
+      // For a pre-positioned start we know the seek completed before
+      // either play call. Lift the still as soon as both decoders present
+      // the same moving pair. Never calibrate from startup clocks.
+      const leadTime = drawnAt[lead]
+      if (j.prepared && j.presented != null && leadTime != null &&
+          lastOf(j.link, w) - fF > Math.max(3, F.fps * 0.1)) {
+        const a = Math.round(recAt(L, leadTime))
+        const b = Math.round(recAt(F, j.presented))
+        // A startup clock can read one audio buffer ahead of its picture.
+        const fresh = 1.5 + beat0 * L.fps
+        const moving = j.preroll ? a >= Math.floor(j.from) : a > j.from
+        if (moving && b >= Math.floor(j.at) && b === target(j.link, a) &&
+            Math.abs(a - fL) <= fresh && Math.abs(b - fF) <= fresh) {
+          revealStart(w, j.link)
+          return
+        }
+      }
       // Both clocks running, and no longer parting: that's what it will be.
       const fixed = Math.abs(off - j.was) < 0.1
       j.was = off
@@ -748,10 +1017,28 @@ export function makeTransport(host: TwinHost) {
       if (j.still < 3 || (j.first && fL <= j.from + 0.5)) return
       j.top = Math.max(j.top, off)
       const beatF = beat0 * F.fps * rate
-      if (!host.without?.('truth') && off > j.top - 0.6 * beatF && at - j.since < TRUE_MS) return
+      if (!host.without?.('truth') && off > j.top - 0.6 * beatF && took < TRUE_MS) {
+        // During a short loop the normal clock settling period can swallow
+        // the whole shot. Require three consecutive, freshly presented pairs
+        // inside this link before releasing the still early. Never learn the
+        // audio beat from these early clocks.
+        const shown = drawnAt[lead]
+        if (!looping() || shown === null || shown <= 0 || !j.presented || Math.abs(off) > 0.45) return
+        const a = Math.floor(recAt(L, shown + 0.5 / L.fps))
+        const b = Math.floor(recAt(F, j.presented + 0.5 / F.fps))
+        if (b <= j.at || a < linkStart(j.link, lead) || a >= linkEnd(j.link, lead) || b !== target(j.link, a) ||
+            Math.abs(a - fL) > 1.5 || Math.abs(b - fF) > 1.5) return
+        const prior = j.paired
+        if (prior === a) return
+        j.paired = a
+        j.pairs = prior !== undefined && a === prior + 1 ? (j.pairs ?? 0) + 1 : 1
+        if (j.pairs < 3) return
+        j.learnt = true
+        calm = j.since + TRUE_MS
+      }
       if (!j.learnt) {
         j.learnt = true
-        learnBeat(L, F, j, off, rate, learn)
+        if (!j.preroll) learnBeat(L, F, j, off, rate, learn)
       }
     }
     keep(L, F, w, off, rate, base)
@@ -761,10 +1048,12 @@ export function makeTransport(host: TwinHost) {
       // the next picture with it. On to its last, and to what comes after.
       if (lastOf(j.link, w) + 1 - fF < Math.max(3, 0.1 * F.fps) * Math.max(1, rate)) return hold(F, w, lastOf(j.link, w), j.link)
       host.told?.(`up, off ${off.toFixed(2)}, ${Math.round(at - left)} ms after`)
+      if (shortAudioBuffers()) endCorrection()
       uncover(w)
       left = 0
       missed = 0
       adopted = false
+      if (trims()) follows(w)
       follow = { is: 'with', link: j.link }
     }
   }
@@ -778,6 +1067,7 @@ export function makeTransport(host: TwinHost) {
 
   /** Nothing goes with the leader here: its last matching picture stays. */
   const hold = (F: Cut, w: Which, frame: number, spent?: Link) => {
+    endCorrection()
     F.video.pause()
     setRate(F.video, 1)
     trim = 0
@@ -797,7 +1087,7 @@ export function makeTransport(host: TwinHost) {
   // what's off is off from the start, and it's started again, under its still,
   // with what was learnt from this time. Nearer isn't asked for each time.
   const runsIn = () => (trims() ? STEADY_MS : 350)
-  const trims = () => host.trims?.() ?? !isWebKitOnly()
+  const trims = () => host.trims?.() ?? (!isWebKitOnly() || shortAudioBuffers())
   /** A start seen through in Safari's engine: off by whole beats if the leader's
    *  beat is known, and then so many fewer or more the next time. */
   const learnBeat = (L: Cut, F: Cut, j: { at: number; first?: boolean }, off: number, rate: number, learn: Pace) => {
@@ -834,10 +1124,14 @@ export function makeTransport(host: TwinHost) {
   const keep = (L: Cut, F: Cut, w: Which, off: number, rate: number, base: number) => {
     const at = performance.now()
     if (at < calm) return
-    if (!trims()) return again(F, w, off, rate, at)
+    // Changing playbackRate on a visible WebKit pane can cost several
+    // pictures even for a tiny correction. Use its covered realignment
+    // once visible. A hidden decoder can still catch up at speed.
+    if (!trims() || (shortAudioBuffers() && follow.is === 'with')) return again(F, w, off, rate, at)
     const scale = Math.max(1, rate)
     const quiet = host.muted(w) ? w : host.muted(lead) ? lead : null
-    const mine = quiet === lead ? lead : w
+    if (!quiet) return
+    const mine = quiet
     // Which way the one trimmed moves `off` as it falls back.
     const falls = mine === lead ? -1 : 1
     if (turned) {
@@ -856,10 +1150,11 @@ export function makeTransport(host: TwinHost) {
       turned = true
       return
     }
-    const most = !quiet ? HEARD : covered[w] && quiet === w ? HIDDEN : Math.abs(off) > scale ? HARD : SOFT
+    const most = covered[w] && quiet === w ? HIDDEN : Math.abs(off) > scale ? HARD : SOFT
     const by = Math.min(most, Math.max(0.01, Math.abs(over) / (F.fps * 0.3 * scale)))
     // Set once and left, unless it turns out to need a good deal more.
     if (Math.abs(trim) > by / 1.5) return
+    trimOwner = mine
     trim = Math.sign(over) * by
     if (mine === lead) setRate(L.video, rate * (1 + trim))
     else setRate(F.video, base * (1 - trim))
@@ -887,15 +1182,22 @@ export function makeTransport(host: TwinHost) {
     before = at
     // The worst of the last few seconds.
     beat = Math.max(dt, beat * Math.exp(-dt / 4))
+    if (savedPair && !looping()) savedPair = null
     if (ganged) {
       if (phase === 'start') startBoth(at)
-      else if (phase === 'run') run(at, dt)
+      else if (phase === 'run') {
+        if (hideLeaderFor && --hideLeaderFor === 0) uncover(lead)
+        run(at, dt)
+      }
       else if (solo[lead].dir === -1) back(solo[lead], lead, at)
       else if (resting) {
         if (++resting.n >= REST) restNow()
       } else {
         const there = pump()
-        for (const w of ['old', 'new'] as const) if (there && covered[w] && ++landed > DRAWN) uncover(w)
+        if (there && (covered.old || covered.new) && ++landed > DRAWN) {
+          uncover('old')
+          uncover('new')
+        }
       }
     } else {
       if (resting && ++resting.n >= REST) restNow()
@@ -1026,6 +1328,7 @@ export function makeTransport(host: TwinHost) {
   const heard = (): Which => (!host.muted('new') ? 'new' : !host.muted('old') ? 'old' : 'new')
 
   return {
+    soundChanging,
     play: () => play(),
     pause,
     toggle: () => (isPlaying() ? pause() : play()),
@@ -1099,6 +1402,7 @@ export function makeTransport(host: TwinHost) {
       resume = null
       if (!on) return
       if (ganged) {
+        pump(true)
         const was = on.old ?? on.new
         if (was) play(was.rate, was.shuttled)
       } else for (const w of ['old', 'new'] as const) if (on[w]) playOne(w, on[w]!.rate, on[w]!.shuttled)
@@ -1165,7 +1469,42 @@ export function makeTransport(host: TwinHost) {
       const { rate, shuttled } = solo[lead]
       halt()
       active = w
-      together(w, clamp(c, t))
+      const follower = other(w)
+      const f = cutOf(follower)
+      if (!f) together(w, clamp(c, t))
+      else {
+        // Both clocks start equally far into their frames. Seeking one to a
+        // boundary and the other to mid-frame makes one turn over first.
+        const frame = Math.floor(recAt(c, clamp(c, t)) + 0.01)
+        const m = matchAt(w, frame)
+        const cached = w === lead && !!savedPair?.matches() && host.loopStart?.(w) === t
+        if (cached && savedPair) {
+          savedPair.show()
+          host.cover('old')
+          host.cover('new')
+          covered.old = covered.new = true
+        } else {
+          cover('old')
+          cover('new')
+        }
+        landed = 0
+        const pair = { cached, leader: false, follower: false, painted: false }
+        restart = pair
+        if (cached && trims()) {
+          const track = (cut: Cut, expected: number, side: 'leader' | 'follower') => {
+            if (!canFollowFrames(cut.video)) return
+            requestFrame(cut.video, (_, meta) => {
+              if (restart !== pair || closed) return
+              if (meta.mediaTime > 0 && Math.floor(recAt(cut, meta.mediaTime) + 0.25) === expected) pair[side] = true
+              else track(cut, expected, side)
+            })
+          }
+          track(c, frame, 'leader')
+          track(f, m.frame, 'follower')
+        }
+        const inside = Math.min(0.1, 0.003 * c.fps)
+        to({ [w]: clamp(c, clockOf(c, frame + inside)), [follower]: clamp(f, clockOf(f, m.frame + inside)) })
+      }
       begin(rate, shuttled)
       tell()
     },
@@ -1209,7 +1548,11 @@ export function makeTransport(host: TwinHost) {
         const F = cutOf(w)
         const on = going && follow.is === 'with'
         const at = performance.now()
+        if (hideLeaderFor) uncover(lead)
+        hideLeaderFor = 0
         ganged = false
+        savedPair = null
+        restart = null
         phase = 'still'
         trim = 0
         // Playing, both go on, each by itself.
@@ -1250,6 +1593,8 @@ export function makeTransport(host: TwinHost) {
       wake()
     },
     close: () => {
+      cancelOpening?.()
+      savedPair = null
       closed = true
       cancelAnimationFrame(raf)
       raf = 0
@@ -1258,3 +1603,11 @@ export function makeTransport(host: TwinHost) {
 }
 
 export type Transport = ReturnType<typeof makeTransport>
+
+
+type LagSample = { at:number; frames:number; count:number }
+export function presentationLag(last:LagSample|null, at:number, frames:number):LagSample|null {
+  if (!Number.isFinite(frames) || Math.abs(frames)>2) return null
+  if (!last || at-last.at>120 || at<=last.at) return {at,frames,count:1}
+  return {at,frames:last.frames*0.8+frames*0.2,count:last.count+1}
+}

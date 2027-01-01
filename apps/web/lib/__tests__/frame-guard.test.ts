@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { attachFrameGuard, presentsWrongFrame, REPRESENT_AFTER, REPRESENT_AFTER_WEBKIT } from '@/lib/frame-guard'
+import { attachFrameGuard, expectShotEnd, presentsWrongFrame, REPRESENT_AFTER, REPRESENT_AFTER_WEBKIT } from '@/lib/frame-guard'
 
 /**
  * A paused element as hls.js leaves it: setting currentTime fires seeking,
@@ -11,6 +11,7 @@ function fakeVideo() {
   const frames: ((now: number, meta: { mediaTime: number }) => void)[] = []
   let time = 0
   const v = {
+    fire,
     paused: true,
     seeking: false,
     ranges: [] as [number, number][],
@@ -108,6 +109,23 @@ describe('presentsWrongFrame', () => {
 })
 
 describe('attachFrameGuard', () => {
+  it.each([0, REPRESENT_AFTER])('corrects a shot four frames early, including after a %s s refresh', (offset) => {
+    const { v, g } = setup()
+    v.ranges = [[0, 10]]
+    expectShotEnd(v as unknown as HTMLVideoElement, mid(131), 131 / 24)
+    v.present = () => 127 / 24
+    v.currentTime = mid(130)
+    v.finishSeek()
+    expect(g.stats.corrected).toBe(0)
+    const target = mid(131) + offset
+    v.currentTime = target
+    v.finishSeek()
+    expect(v.seeks).toEqual([mid(130), target, target + REPRESENT_AFTER])
+    v.present = () => 131 / 24
+    v.finishSeek()
+    expect(g.stats).toMatchObject({ corrected: 1, gaveUp: 0 })
+  })
+
   it('re-presents the time asked for once its segment is in, and only then', () => {
     const { v, g, arrive } = setup()
     v.ranges = [[2, 4]]
@@ -227,6 +245,109 @@ describe('attachFrameGuard', () => {
 
   describe('in WebKit, which reports no frame for a seek made while paused', () => {
     beforeEach(() => browser(SAFARI))
+
+    it('returns to the original time once if an immediate correction still showed the old frame', () => {
+      const { v, g } = setup()
+      v.ranges = [[0, 4]]
+      v.present = () => 0
+      v.currentTime = mid(60)
+      v.finishSeek()
+      v.finishSeek()
+      refresh(2)
+      v.finishSeek()
+      refresh(10)
+      expect(v.seeks).toEqual([mid(60), mid(60) + REPRESENT_AFTER_WEBKIT, mid(60)])
+      expect(g.stats.gaveUp).toBe(1)
+      g.detach()
+    })
+
+    it('keeps the pending redraw across a duplicate no-op seek', () => {
+      const { v, g } = setup()
+      v.ranges = [[0, 4]]
+      v.present = () => 0
+      v.currentTime = mid(60)
+      v.finishSeek()
+      v.finishSeek()
+      v.currentTime = mid(60) + REPRESENT_AFTER_WEBKIT
+      v.finishSeekSilently()
+      refresh(2)
+      expect(v.currentTime).toBe(mid(60))
+      g.detach()
+    })
+
+    it.each(['new seek', 'play', 'detach', 'unchanged'])('bounds clock echo retries on %s', action => {
+      const { v, g } = setup()
+      v.ranges = [[0, 4]]
+      v.currentTime = mid(60)
+      v.finishSeek()
+      if (action === 'new seek') v.currentTime = mid(20)
+      if (action === 'play') v.paused = false
+      if (action === 'detach') g.detach()
+      refresh(2)
+      if (action === 'unchanged') {
+        expect(v.currentTime).toBe(mid(60) + REPRESENT_AFTER_WEBKIT)
+        v.finishSeek()
+        v.finishSeek()
+        refresh()
+        expect(v.seeks).toHaveLength(3)
+      }
+      expect(v.currentTime).toBe(action === 'new seek' ? mid(20) : mid(60))
+      g.detach()
+    })
+
+    it.each([0, 1, 2])('protects the final scrub target after %i refreshes', frames => {
+      const { v, g } = setup()
+      v.ranges = [[0, 4]]
+      v.currentTime = mid(60)
+      v.finishSeek()
+      refresh(frames)
+      v.currentTime = mid(20)
+      v.finishSeek()
+      refresh(2)
+      expect(v.currentTime).toBe(mid(20) + REPRESENT_AFTER_WEBKIT)
+      v.finishSeek()
+      v.finishSeek()
+      refresh()
+      expect(v.seeks.slice(-3)).toEqual([mid(20), mid(20) + REPRESENT_AFTER_WEBKIT, mid(20)])
+      g.detach()
+    })
+
+    it.each(['play', 'emptied', 'seek'])('drops a pending cold redraw on %s', event => {
+      const { v, g, arrive } = setup()
+      v.ranges = [[2, 12]]
+      v.currentTime = mid(249)
+      v.finishSeekSilently()
+      refresh(6)
+      v.currentTime = mid(45)
+      arrive([0, 2])
+      v.finishSeekSilently()
+      refresh(4)
+      if (event === 'seek') {
+        v.currentTime = mid(70)
+        v.finishSeekSilently()
+      } else v.fire(event)
+      refresh(10)
+      expect(v.seeks).toEqual(event === 'seek' ? [mid(249), mid(45), mid(70)] : [mid(249), mid(45)])
+      g.detach()
+    })
+
+    it('repaints a silent backward scrub when data arrived during the seek', () => {
+      const { v, g, arrive } = setup()
+      v.ranges = [[2, 12]]
+      v.currentTime = mid(249)
+      v.finishSeekSilently()
+      refresh(6)
+      v.currentTime = mid(45)
+      arrive([0, 2])
+      v.finishSeekSilently()
+      refresh(6)
+      expect(v.currentTime).toBe(mid(45) + REPRESENT_AFTER_WEBKIT)
+      v.finishSeekSilently()
+      v.finishSeekSilently()
+      refresh(10)
+      expect(v.seeks).toEqual([mid(249), mid(45), mid(45) + REPRESENT_AFTER_WEBKIT, mid(45)])
+      g.detach()
+    })
 
     it('asks again, once, for a seek that finished without its data', () => {
       const { v, g, arrive } = setup()

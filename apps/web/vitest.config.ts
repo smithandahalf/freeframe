@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
@@ -12,6 +12,8 @@ const nodeWebStorageOff = process.allowedNodeEnvironmentFlags.has('--no-experime
 export default defineConfig({
   plugins: [react()],
   test: {
+    // Standalone builds can include copies of test files. Run source tests once.
+    exclude: [...configDefaults.exclude, '.next/**'],
     environment: 'jsdom',
     setupFiles: ['./test/setup.ts'],
     globals: true,

@@ -585,7 +585,9 @@ async function playShot(page: Page, r: Rate, a: number, b: number, opts: { click
         c.height = 64
         const g = c.getContext('2d', { willReadFrequently: true })!
         const read = () => {
-          g.drawImage(v, 0, 0, 384, 64)
+          // A held picture covers the decoder while combined audio finishes.
+          const still = v.nextElementSibling
+          g.drawImage(still instanceof HTMLCanvasElement && still.hasAttribute('data-shot-tail') ? still : v, 0, 0, 384, 64)
           const px = g.getImageData(0, 24, 384, 1).data
           let n = 0
           for (let bit = 0; bit < 12; bit++) if (px[Math.floor(((bit + 0.5) * 384) / 12) * 4] > 128) n |= 1 << bit
@@ -686,6 +688,37 @@ function checkShot(r: Rate, a: number, b: number, got: { frames: number[]; rest:
   const line = `${label}: ${seen.slice(0, 4).join(',')}${seen.length > 8 ? ' … ' : ','}${seen.slice(-3).join(',')} rest ${got.rest}`
   // When it's wrong, everything: each frame presented and the element's events.
   return wrong.length > before ? `${line}\n      frames ${got.frames.join(',')}\n      events ${got.events.join(' | ')}` : line
+}
+
+if (process.env.SHOT_AUDIO === '1') {
+  test('audible Cut List, Opticals and Related sections keep combined WebKit audio', async ({ page, browserName }) => {
+    const r = rate('23976')
+    await page.addInitScript(() => {
+      const remove = SourceBuffer.prototype.remove
+      SourceBuffer.prototype.remove = function (start, end) {
+        if (start > 0 && end > start) document.documentElement.dataset.trimmed = 'yes'
+        return remove.call(this, start, end)
+      }
+    })
+    await open(page, r, { start: 10 })
+    await ready(page)
+    await page.locator('[data-testid="video-0"]').evaluate((el) => {
+      const video = el as HTMLVideoElement
+      video.muted = false
+      video.volume = 0.2
+    })
+    const wrong: string[] = []
+    for (const [a, length] of [[45, 7], [61, 71], [45, 7]]) {
+      const got = await playShot(page, r, a, a + length, { clicks: true })
+      console.log(checkShot(r, a, a + length, got, wrong, length + ' frames'), got.events)
+      if (browserName === 'webkit') {
+        const pause = got.events.find(e => e.includes(' pause '))
+        expect(Number(pause?.split(' ')[2])).toBeGreaterThanOrEqual((a + length) * r.den / r.num - 0.001)
+      }
+    }
+    if (browserName === 'webkit') expect(await page.locator('html').getAttribute('data-trimmed')).toBeNull()
+    expect(wrong).toEqual([])
+  })
 }
 
 for (const key of ['24', '23976', '25', '5994']) {
@@ -791,12 +824,31 @@ for (const key of ['24', '5994']) {
   })
 }
 
-type End = { ok: boolean; pausedIn: number; hold: number; far: number; first: number }
-/** By the clock and the element's events alone: nothing is read off the picture. */
+type End = { last: number; furthest: number; ok: boolean; pausedIn: number; hold: number; far: number; first: number }
+/** Track the media clock separately from the numbered video frames. */
 const clockShot = (page: Page, r: Rate, a: number, b: number, load: string) =>
   page.evaluate(({ a, b, num, den, load }) => new Promise<End>((resolve) => {
     const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
     const api = (window as unknown as { __pb: { seek: (t: number) => void; section: (a: number, b: number, fps: number) => void }[] }).__pb[0]
+    const canvas = document.createElement('canvas')
+    canvas.width = 384
+    canvas.height = 64
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+    const read = () => {
+      if (v.readyState < 2) return -1
+      ctx.drawImage(v, 0, 0, 384, 64)
+      const px = ctx.getImageData(0, 24, 384, 1).data
+      let n = 0
+      for (let bit = 0; bit < 12; bit++) if (px[(bit * 32 + 16) * 4] > 128) n |= 1 << bit
+      return n
+    }
+    let furthest = -1
+    let animation = 0
+    const watch = () => {
+      if (playedAt) furthest = Math.max(furthest, read())
+      animation = requestAnimationFrame(watch)
+    }
+    animation = requestAnimationFrame(watch)
     const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!.get!
     const at = () => (own.call(v) * num) / den - (b - 1)
     const fps = num / den
@@ -820,11 +872,12 @@ const clockShot = (page: Page, r: Rate, a: number, b: number, load: string) =>
     v.addEventListener('seeked', onSeeked)
     const done = () => {
       if ((pausedAt && performance.now() - pausedAt > 700) || performance.now() - t0 > 9000) {
+        cancelAnimationFrame(animation)
         clearInterval(every); clearInterval(poll)
         proto.requestVideoFrameCallback = real
         for (const [k, f] of [['play', onPlay], ['pause', onPause], ['seeked', onSeeked]] as const) v.removeEventListener(k, f)
         const rest = (v.currentTime * num) / den
-        return resolve({ ok: v.paused && Math.floor(rest + 1e-4) === b - 1, pausedIn, hold: pausedIn < 0 ? seekedAt - pausedAt : 0, far, first: playedAt - t0 })
+        return resolve({ last: read(), furthest, ok: v.paused && Math.floor(rest + 1e-4) === b - 1, pausedIn, hold: pausedIn < 0 ? seekedAt - pausedAt : 0, far, first: playedAt - t0 })
       }
       setTimeout(done, 20)
     }
@@ -841,13 +894,20 @@ for (const key of ['23976', '24', '25', '2997', '5994']) {
     await open(page, r, { start: 10 })
     await ready(page)
     const wrong: string[] = []
+    const audio = process.env.SHOT_AUDIO === '1'
+    if (audio) {
+      const master = await page.request.get(`/harness/ladder/r${key}/master.m3u8`)
+      expect(await master.text()).toContain('mp4a')
+    }
+    const limit = audio ? 1 + 1024 / 48000 * r.num / r.den : 1.02
     for (const load of ['quiet', 'busy', 'frozen', 'misreported'])
       for (const [i, n] of [5, 10, 24, 48].entries()) {
         const a = S * (1 + (i % 3)) + 7 * i - 5
         const g = await clockShot(page, r, a, a + n, load)
         const what = `${load}, ${a}-${a + n - 1}`
         if (g.pausedIn < 0) wrong.push(`${what}: stopped ${(-g.pausedIn).toFixed(2)} frames before its last, for ${Math.round(g.hold)} ms`)
-        if (g.far >= 1.02) wrong.push(`${what}: played ${(g.far - 1).toFixed(2)} frames into the next shot`)
+        if (g.last !== a + n - 1 || g.furthest >= a + n) wrong.push(`${what}: last picture ${g.last}, furthest ${g.furthest}`)
+        if (g.far >= limit) wrong.push(`${what}: played ${(g.far - 1).toFixed(2)} frames into the next shot`)
         if (!g.ok) wrong.push(`${what}: not left on its last frame`)
       }
     log(browserName, `into its last frame ${key}`, wrong)
@@ -976,5 +1036,40 @@ for (const key of ['24', '23976', '25', '5994']) {
     }
     log(browserName, `quick look ${key}`, rows)
     expect(wrong, rows.join('\n')).toEqual([])
+  })
+}
+
+// Safari's own player (the quick look's, and Music, ADR and Continuity's): played,
+// paused and sought, it kept the picture it was paused on while the timecode
+// moved, until the next seek. A fresh player for each, as it's the first that goes.
+for (const key of ['23976', '2997', '5994']) {
+  test(`${key}: Safari's own player: the first jump after playing is drawn`, async ({ browser, browserName }) => {
+    test.skip(browserName !== 'webkit', "Safari's engine only")
+    const r = rate(key)
+    const wrong: string[] = []
+    for (const [want, gap] of [[r.seg + 9, 0], [2 * r.seg - 1, 300], [2 * r.seg, 0], [7, 300], [-1, 300], [3 * r.seg + 4, 16]]) {
+      const ctx = await browser.newContext()
+      const page = await ctx.newPage()
+      await open(page, r, { steady: true })
+      await ready(page)
+      const to = await page.evaluate(async ([want, gap, num, den]) => {
+        const v = document.querySelector<HTMLVideoElement>('[data-testid="video-0"]')!
+        v.muted = true
+        await v.play()
+        await new Promise((done) => setTimeout(done, 450))
+        v.pause()
+        if (gap) await new Promise((done) => setTimeout(done, gap))
+        // -1: a step on from where it stands.
+        const f = want < 0 ? Math.floor((v.currentTime * num) / den + 1e-3) + 1 : want
+        v.currentTime = ((f + 0.5) * den) / num
+        await new Promise((done) => setTimeout(done, 900))
+        return f
+      }, [want, gap, r.num, r.den])
+      const shows = await onScreen(page, 0)
+      if (shows !== to) wrong.push(`paused ${gap} ms, then to ${to}: shows ${shows}`)
+      await ctx.close()
+    }
+    log(browserName, `first jump after playing ${key}`, wrong)
+    expect(wrong).toEqual([])
   })
 }

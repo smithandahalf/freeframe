@@ -18,7 +18,7 @@ import { cutLabel, type CutInfo } from '@/lib/edit-history'
 import { DIFF_KIND, type CutDiff, type DiffChange, type DiffKind } from '@/lib/cut-diff'
 import { LinkError, linkFetch } from '@/lib/tracker-links'
 import { makeHeads } from '@/lib/play-heads'
-import { ChangeMap } from '@/components/editorial/change-map'
+import { ChangeMap, type BarMarker } from '@/components/editorial/change-map'
 import { CHANGE_COLS, ChangeRow, Chip } from '@/components/editorial/change-rows'
 import { StageGrip, useStageHeight } from '@/lib/stage-height'
 import { linksOf } from '@/lib/twin-links'
@@ -53,6 +53,7 @@ export function LinkChangesTab({ token }: { token: string }) {
   const [playingAt, setPlayingAt] = React.useState<number | null>(null)
   const [heads] = React.useState(makeHeads)
   const twin = React.useRef<TwinHandle>(null)
+  const barMarker = React.useRef<BarMarker>(null)
   // The pictures' height, dragged by the handle under the change map (fork).
   const [stageH, setStageH] = useStageHeight('link-changes')
   const stageRef = React.useRef<HTMLDivElement>(null)
@@ -102,6 +103,7 @@ export function LinkChangesTab({ token }: { token: string }) {
       <div ref={stageRef} className="mt-3 pb-2 pt-1">
         <TwinPlayer
           ref={twin}
+          barMarker={data.map ? barMarker : undefined}
           stageHeight={stageH}
           from={side(data.from, data.map?.old.shots, oldStream?.url)}
           to={side(data.to, data.map?.new.shots, newStream?.url)}
@@ -111,6 +113,15 @@ export function LinkChangesTab({ token }: { token: string }) {
           links={links}
         />
         <ChangeMap
+          barMarker={barMarker}
+          onUnmark={() => {
+            const c = playingAt ? changes[playingAt - 1] : null
+            const old = c ? c.at - (c.shift || 0) : 0
+            twin.current?.setRange({
+              old: c ? { in: c.old?.rec_in ?? old, out: c.old?.rec_out ?? old } : null,
+              new: c ? { in: c.new?.rec_in ?? c.at, out: c.new?.rec_out ?? c.at } : null,
+            })
+          }}
           data={data}
           shown={shown}
           picked={playingAt ? changes[playingAt - 1] ?? null : null}

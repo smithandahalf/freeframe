@@ -70,3 +70,10 @@ describe('a panel\'s "Open full workspace"', () => {
     expect(screen.queryByRole('button', { name: 'Open full workspace' })).toBeNull()
   })
 })
+
+it.each(['transcript','cue-sheet','vfx'] as const)('opens the same %s tool from the panel expand button', async tool=>{
+  const t=tools()
+  render(<ReviewToolsProvider value={t}><OpenWorkspaceButton tool={tool} /></ReviewToolsProvider>)
+  await user().click(screen.getByRole('button',{name:'Open full workspace'}))
+  expect(t.open).toHaveBeenCalledExactlyOnceWith(tool)
+})

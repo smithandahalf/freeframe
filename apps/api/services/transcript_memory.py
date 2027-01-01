@@ -151,3 +151,28 @@ def speakers_by_use(segments: list[dict]) -> list[str]:
         if s.get("speaker"):
             n[s["speaker"]] = n.get(s["speaker"], 0) + 1
     return sorted(n, key=lambda k: (-n[k], k.lower()))
+
+
+def line_anchor(segment: dict) -> str:
+    """Identify the spoken words even after an editor corrects the text."""
+    import hashlib
+    words = re.findall(r"\w+", (segment.get("orig_text") or segment.get("text") or "").casefold())
+    return hashlib.sha256(" ".join(words).encode()).hexdigest() if words else ""
+
+
+def remap_positions(positions: dict, lines: list[dict]) -> dict:
+    """Only carry a placement to unambiguous words in the same cut."""
+    starts = {}
+    for line in lines:
+        starts.setdefault(line_anchor(line), []).append(line.get("start"))
+    result = {}
+    for key, position in positions.items():
+        anchor = position.get("anchor")
+        if not anchor:
+            result[key] = position
+            continue
+        times = starts.get(anchor, [])
+        old = position.get("start")
+        target = old if old in times else times[0] if len(times) == 1 else None
+        result[key] = {**position, "start": target}
+    return result

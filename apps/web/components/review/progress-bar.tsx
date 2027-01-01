@@ -2,8 +2,11 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import Hls from 'hls.js'
+import { HoverVideo } from '@/components/editorial/hover-frame'
 import { cn } from '@/lib/utils'
+import { FilmOverview } from '@/components/editorial/film-overview'
+import { TimelineZoom, useTimelineWindow } from '@/components/editorial/timeline-window'
+import { TimelineRuler } from '@/components/editorial/timeline-ruler'
 import { useDisplayTime } from '@/lib/use-display-time'
 import { useReviewStore } from '@/stores/review-store'
 import type { Comment } from '@/types'
@@ -27,6 +30,9 @@ export function getAvatarColor(name: string): string {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface ProgressBarProps {
+  timelineLevel?: number
+  timelineFps?: number
+  onTimelineLevel?: (v: number) => void
   currentTime: number
   duration: number
   buffered?: number
@@ -35,109 +41,6 @@ interface ProgressBarProps {
   streamUrl?: string | null
   onSeek: (time: number) => void
   className?: string
-}
-
-// ─── Frame Preview Hook ───────────────────────────────────────────────────────
-
-function useFramePreview(streamUrl: string | null | undefined) {
-  const previewVideoRef = useRef<HTMLVideoElement | null>(null)
-  const previewHlsRef = useRef<Hls | null>(null)
-  const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const seekResolveRef = useRef<(() => void) | null>(null)
-  const readyRef = useRef(false)
-  const [previewImage, setPreviewImage] = useState<string | null>(null)
-
-  // Initialize hidden preview video + HLS
-  useEffect(() => {
-    if (!streamUrl) return
-
-    const video = document.createElement('video')
-    video.muted = true
-    video.playsInline = true
-    video.preload = 'auto'
-    video.crossOrigin = 'anonymous'
-    video.style.display = 'none'
-    document.body.appendChild(video)
-    previewVideoRef.current = video
-
-    const canvas = document.createElement('canvas')
-    canvas.width = 160
-    canvas.height = 90
-    canvasRef.current = canvas
-
-    const isHls = streamUrl.includes('.m3u8')
-
-    const onReady = () => {
-      readyRef.current = true
-    }
-
-    video.addEventListener('loadeddata', onReady)
-
-    video.addEventListener('seeked', () => {
-      // Capture frame
-      try {
-        const ctx = canvas.getContext('2d')
-        if (ctx && video.videoWidth > 0) {
-          const aspectRatio = video.videoWidth / video.videoHeight
-          const w = 160
-          const h = Math.round(w / aspectRatio)
-          canvas.width = w
-          canvas.height = h
-          ctx.drawImage(video, 0, 0, w, h)
-          setPreviewImage(canvas.toDataURL('image/jpeg', 0.7))
-        }
-      } catch {
-        // CORS — silently fail
-      }
-      seekResolveRef.current?.()
-      seekResolveRef.current = null
-    })
-
-    if (isHls && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: false,
-        maxBufferLength: 1,
-        maxMaxBufferLength: 2,
-        maxBufferSize: 0.5 * 1024 * 1024, // 500KB — minimal buffering
-      })
-      previewHlsRef.current = hls
-      hls.loadSource(streamUrl)
-      hls.attachMedia(video)
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = streamUrl
-    } else {
-      video.src = streamUrl
-    }
-
-    return () => {
-      readyRef.current = false
-      if (previewHlsRef.current) {
-        previewHlsRef.current.destroy()
-        previewHlsRef.current = null
-      }
-      video.removeEventListener('loadeddata', onReady)
-      video.src = ''
-      video.remove()
-      previewVideoRef.current = null
-      canvasRef.current = null
-      setPreviewImage(null)
-    }
-  }, [streamUrl])
-
-  const seekPreview = useCallback((time: number) => {
-    const video = previewVideoRef.current
-    if (!video || !readyRef.current) return
-    // Debounce: if already seeking, skip
-    if (seekResolveRef.current) return
-    seekResolveRef.current = () => {}
-    video.currentTime = Math.max(0, time)
-  }, [])
-
-  const clearPreview = useCallback(() => {
-    setPreviewImage(null)
-  }, [])
-
-  return { previewImage, seekPreview, clearPreview }
 }
 
 // ─── Comment Marker ──────────────────────────────────────────────────────────
@@ -268,16 +171,27 @@ function CommentMarker({
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function ProgressBar({
+  timelineLevel = 0, timelineFps = 24, onTimelineLevel,
   currentTime,
   duration,
   buffered = 0,
   comments = [],
   streamUrl,
+  videoRef,
   onSeek,
   className,
 }: ProgressBarProps) {
   const displayTime = useDisplayTime()
   const trackRef = useRef<HTMLDivElement>(null)
+  // A click fires down and up at the same position. Repeating the
+  // seek on release can restart decoding just as the user presses Space.
+  const lastScrub = useRef<{ video: HTMLVideoElement; time: number } | null>(null)
+  const scrub = useCallback((time: number) => {
+    const video = videoRef?.current
+    if (video && lastScrub.current?.video === video && lastScrub.current.time === time) return
+    lastScrub.current = video ? { video, time } : null
+    onSeek(time)
+  }, [onSeek, videoRef])
   const activePointerIdRef = useRef<number | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [hoverTime, setHoverTime] = useState<number | null>(null)
@@ -285,33 +199,35 @@ export function ProgressBar({
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
   const focusedCommentId = useReviewStore((s) => s.focusedCommentId)
 
-  const { previewImage, seekPreview, clearPreview } = useFramePreview(streamUrl)
-
+  const maxZoom = Math.min(12, Math.floor(Math.log2(Math.max(1, duration * timelineFps))))
+  const level = Math.min(timelineLevel, maxZoom)
+  const { root: timelineRoot, panTo: timelinePanTo, panned: timelinePanned, aim: timelineAim, capture: timelineCapture, release: timelineRelease, start, span, follow } = useTimelineWindow(streamUrl ?? '', duration, currentTime, level, onTimelineLevel ? dir=>onTimelineLevel(Math.min(maxZoom,Math.max(0,level+dir))) : undefined)
+  useEffect(() => { if (!isDragging) follow() }, [currentTime, isDragging, follow])
   const timeToPercent = useCallback(
     (time: number): number => {
-      if (!duration) return 0
-      return Math.max(0, Math.min(100, (time / duration) * 100))
+      if (!span) return 0
+      return Math.max(0, Math.min(100, ((time - start) / span) * 100))
     },
-    [duration],
+    [start, span],
   )
 
   const getTimeFromEvent = useCallback(
     (clientX: number): number => {
       const track = trackRef.current
-      if (!track || !duration) return 0
+      if (!track || !span) return 0
       const rect = track.getBoundingClientRect()
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
-      return ratio * duration
+      return start + ratio * span
     },
-    [duration],
+    [start, span],
   )
 
   const endDrag = useCallback(() => {
+    lastScrub.current = null
     activePointerIdRef.current = null
     setIsDragging(false)
     setHoverTime(null)
-    clearPreview()
-  }, [clearPreview])
+  }, [])
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -331,19 +247,17 @@ export function ProgressBar({
         setHoverX(Math.max(0, Math.min(rect.width, e.clientX - rect.left)))
       }
       if (isDragging) {
-        onSeek(time)
+        scrub(time)
       }
-      seekPreview(time)
     },
-    [isDragging, getTimeFromEvent, onSeek, seekPreview],
+    [isDragging, getTimeFromEvent, scrub],
   )
 
   const handlePointerLeave = useCallback(() => {
     if (!isDragging) {
       setHoverTime(null)
-      clearPreview()
     }
-  }, [isDragging, clearPreview])
+  }, [isDragging])
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -362,18 +276,18 @@ export function ProgressBar({
       // available, so this only matters for the test environment.
       e.currentTarget.setPointerCapture?.(e.pointerId)
       setIsDragging(true)
-      onSeek(getTimeFromEvent(e.clientX))
+      scrub(getTimeFromEvent(e.clientX))
     },
-    [getTimeFromEvent, onSeek],
+    [getTimeFromEvent, scrub],
   )
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.pointerId !== activePointerIdRef.current) return
-      onSeek(getTimeFromEvent(e.clientX))
+      scrub(getTimeFromEvent(e.clientX))
       endDrag()
     },
-    [getTimeFromEvent, onSeek, endDrag],
+    [getTimeFromEvent, scrub, endDrag],
   )
 
   const handlePointerCancel = useCallback(
@@ -396,15 +310,33 @@ export function ProgressBar({
   )
 
   const playPercent = timeToPercent(currentTime)
+  const commentRanges = React.useMemo(()=>comments.flatMap(c=>c.timecode_start == null || c.resolved ? [] :
+    [{t_in:c.timecode_start,t_out:c.timecode_end ?? c.timecode_start}]),[comments])
   const bufferedPercent = timeToPercent(buffered)
 
   return (
-    <div className={cn('relative flex flex-col w-full group/progress py-1', className)}>
+    <div ref={timelineRoot} className={cn('relative flex flex-col w-full group/progress py-1', className)}>
+      {level > 0 && onTimelineLevel && <>
+        <div className="flex items-center justify-end gap-2 px-2">
+          <div className="min-w-0 flex-1">
+            <FilmOverview ranges={commentRanges} duration={duration} time={currentTime} span={span} start={start} tc={displayTime} pan={timelinePanTo} follow={follow}/>
+          </div>
+          <TimelineZoom label="Zoom review timeline" level={level} max={maxZoom} change={onTimelineLevel} follow={timelinePanned ? follow : undefined}/>
+        </div>
+        <TimelineRuler fit={whole=>{
+          const range = rangeMarkers.find(c=>c.id === focusedCommentId) ?? rangeMarkers.find(c=>c.timecode_start! <= currentTime && currentTime < c.timecode_end!)
+          if (whole || !range || range.timecode_end! <= range.timecode_start!) { onTimelineLevel(0); return }
+          timelineAim((range.timecode_start! + range.timecode_end!)/2)
+          onTimelineLevel(Math.max(0,Math.min(maxZoom,Math.floor(Math.log2(duration / ((range.timecode_end! - range.timecode_start!) * 1.6))))))
+        }} start={start} span={span} fps={timelineFps} tc={displayTime} />
+      </>}
       {/* Track — handlers live here (as upstream), so the invisible hit-area
           extension below can be a plain overflowing child: touches/clicks on it
           bubble up to this element without adding to layout height. */}
       <div
         ref={trackRef}
+        {...timelineCapture}
+        data-review-timeline={2 ** level}
         data-testid="progress-bar-track"
         className="relative w-full h-1.5 group-hover/progress:h-2.5 transition-all duration-150 cursor-pointer touch-none bg-border rounded-full"
         onPointerMove={handlePointerMove}
@@ -412,7 +344,7 @@ export function ProgressBar({
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
-        onLostPointerCapture={endDrag}
+        onLostPointerCapture={() => { timelineRelease(); endDrag() }}
       >
         {/* Invisible hit-area extension — no handlers of its own. It overflows
             above/below the thin visual track (out of flow, so it doesn't affect
@@ -473,7 +405,7 @@ export function ProgressBar({
       {pointMarkers.length > 0 && (
         <div className="relative w-full h-6 mt-0.5 pointer-events-none">
           {pointMarkers.map((c, idx) => {
-            if (c.timecode_start === null) return null
+            if (c.timecode_start === null || (level > 0 && (c.timecode_start < start || c.timecode_start > start + span))) return null
             const left = timeToPercent(c.timecode_start)
             const authorName = c.author?.name ?? c.guest_author?.name ?? 'Unknown'
             const color = getAvatarColor(authorName)
@@ -506,12 +438,7 @@ export function ProgressBar({
           style={{ left: hoverX, transform: 'translateX(-50%) translateY(-100%)' }}
         >
           {/* Frame preview */}
-          {previewImage && (
-            <div className="mb-1 rounded-md overflow-hidden border border-white/15 shadow-2xl">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={previewImage} alt="" className="w-40 object-contain bg-black" />
-            </div>
-          )}
+          {!isDragging && <HoverVideo src={streamUrl ?? null} time={hoverTime} />}
           {/* Time label */}
           <div className="flex justify-center">
             <span className="bg-black/90 text-white text-[11px] font-mono px-2 py-0.5 rounded-md">

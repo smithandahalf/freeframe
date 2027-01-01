@@ -78,6 +78,7 @@ export interface TrackerCollaborator {
 }
 
 export interface TrackerChange {
+  can_restore?: boolean
   id: string
   area: 'vfx' | 'music' | 'titles'
   target: string

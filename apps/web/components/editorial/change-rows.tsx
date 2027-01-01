@@ -47,6 +47,12 @@ export function replacedSays(c: DiffChange): string {
 export function ChangeRow({ n, c, d, on, onShow, cols }: { n: number; c: DiffChange; d: CutDiff; on: boolean; onShow: () => void; cols: string[] }) {
   const k = DIFF_KIND[c.kind]
   const tc = (f: number, fps: number) => timecode(f, fps)
+  // In the desk layout each cell has a single line. Keep its full value
+  // available without making a click or hover change the row height.
+  const newDetail = c.new ? [eventName(c.new), srcText(c.new), c.new.tape, c.new.track,
+    c.overlay && c.new.effects.join(', ')].filter(Boolean).join(' · ') : undefined
+  const oldDetail = c.old ? [eventName(c.old), tc(c.old.rec_in, d.from.fps) + '–' + tc(c.old.rec_out, d.from.fps),
+    srcText(c.old), c.old.track, c.kind === 'replaced' && c.new && replacedSays(c)].filter(Boolean).join(' · ') : undefined
   return (
     <tr
       data-change-row={n}
@@ -57,14 +63,14 @@ export function ChangeRow({ n, c, d, on, onShow, cols }: { n: number; c: DiffCha
       <td className="px-3 py-2 text-text-tertiary">{n}</td>
       {cols.map((col) => ({
         change: (
-          <td key="change" className="px-3 py-2">
+          <td key="change" title={[k.label, c.overlay && 'overlay', c.over && `over ${c.over}`].filter(Boolean).join(' · ')} className="px-3 py-2">
           <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', k.className)}>{k.label}</span>
           {c.overlay && <div className="mt-1 text-[11px] text-text-tertiary">overlay</div>}
           {c.over && <div className="mt-1 text-[11px] text-text-tertiary">over {c.over}</div>}
         </td>
         ),
         new: (
-          <td key="new" className="px-3 py-2 font-mono text-xs text-text-secondary">
+          <td key="new" title={c.new ? tc(c.new.rec_in, d.to.fps) + '–' + tc(c.new.rec_out, d.to.fps) : 'at ' + tc(c.at, d.to.fps)} className="px-3 py-2 font-mono text-xs text-text-secondary">
           {c.new ? (
             <>
               {tc(c.new.rec_in, d.to.fps)}
@@ -76,10 +82,10 @@ export function ChangeRow({ n, c, d, on, onShow, cols }: { n: number; c: DiffCha
         </td>
         ),
         clip: (
-          <td key="clip" className="px-3 py-2">
+          <td key="clip" title={newDetail} className="px-3 py-2">
           {c.new ? (
             <>
-              <div className="max-w-[18rem] truncate text-text-primary" title={eventName(c.new)}>
+              <div className="max-w-[18rem] truncate text-text-primary" title={newDetail}>
                 {eventName(c.new)}
               </div>
               <div className="font-mono text-[11px] text-text-tertiary">
@@ -99,10 +105,10 @@ export function ChangeRow({ n, c, d, on, onShow, cols }: { n: number; c: DiffCha
         </td>
         ),
         was: (
-          <td key="was" className="px-3 py-2">
+          <td key="was" title={oldDetail} className="px-3 py-2">
           {c.old ? (
             <>
-              <div className={cn('max-w-[16rem] truncate', c.kind === 'removed' || c.kind === 'replaced' ? 'text-text-secondary line-through decoration-red-400/60' : 'text-text-secondary')} title={eventName(c.old)}>
+              <div className={cn('max-w-[16rem] truncate', c.kind === 'removed' || c.kind === 'replaced' ? 'text-text-secondary line-through decoration-red-400/60' : 'text-text-secondary')} title={oldDetail}>
                 {eventName(c.old)}
               </div>
               <div className="font-mono text-[11px] text-text-tertiary">
@@ -121,16 +127,16 @@ export function ChangeRow({ n, c, d, on, onShow, cols }: { n: number; c: DiffCha
         </td>
         ),
         trim: (
-          <td key="trim" className="whitespace-nowrap px-3 py-2 font-mono text-xs text-text-secondary">{trimText(c)}</td>
+          <td key="trim" title={trimText(c)} className="whitespace-nowrap px-3 py-2 font-mono text-xs text-text-secondary">{trimText(c)}</td>
         ),
         shift: (
           <td key="shift" className="whitespace-nowrap px-3 py-2 font-mono text-xs text-text-tertiary">{c.shift ? `${c.shift > 0 ? '+' : ''}${c.shift}` : ''}</td>
         ),
         vfx: (
-          <td key="vfx" className="px-3 py-2 font-mono text-xs text-accent">{c.vfx.join(' ')}</td>
+          <td key="vfx" title={c.vfx.join(' ')} className="px-3 py-2 font-mono text-xs text-accent">{c.vfx.join(' ')}</td>
         ),
         music: (
-          <td key="music" className="px-3 py-2 font-mono text-xs text-text-secondary">{c.music.join(' ')}</td>
+          <td key="music" title={c.music.join(' ')} className="px-3 py-2 font-mono text-xs text-text-secondary">{c.music.join(' ')}</td>
         ),
       } as Record<string, React.ReactNode>)[col])}
     </tr>

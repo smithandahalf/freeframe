@@ -1,11 +1,14 @@
 'use client'
 
+import { SessionList } from '@/components/editorial/session-list'
+
 /**
  * Sound effects (fork), as a panel (the full page, or a floating window): a Soundly-style browser for the library folder on the
  * server. Search by what the files say, preview with a waveform, select part
  * of a sound, and drag it (or all of it) out of Chrome onto the desktop or
  * into an Avid bin.
  */
+import { visiblePicks } from '@/lib/tool-search'
 import * as React from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
@@ -69,7 +72,7 @@ export function SfxPanel({ compact = false, initialQuery = '' }: {
   const [collection, setCollection] = React.useState<string | null>(null)
   const [like, setLike] = React.useState<SfxItem | null>(null)
   // Several picked (⌘/Shift-click): add them to a collection, zip them, drag them.
-  const [picked, setPicked] = React.useState<string[]>([])
+  const [selection, setPicked] = React.useState<string[]>([])
   const [sort, setSort] = React.useState<'best' | 'name' | 'length' | 'newest'>('best')
   const [current, setCurrent] = React.useState<SfxItem | null>(null)
   // The sound a double-click asked to play, and how many times (fork).
@@ -123,7 +126,8 @@ export function SfxPanel({ compact = false, initialQuery = '' }: {
   }
   const pickRow = (it: SfxItem, e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey) {
-      setPicked((p) => (p.includes(it.id) ? p.filter((x) => x !== it.id) : [...(p.length ? p : current ? [current.id] : []), it.id]))
+      const base = picked.length ? picked : current && current.id !== it.id && items.some(x=>x.id===current.id) ? [current.id] : []
+      setPicked(base.includes(it.id) ? base.filter(id=>id!==it.id) : [...base,it.id])
       return
     }
     if (e.shiftKey && current) {
@@ -163,6 +167,13 @@ export function SfxPanel({ compact = false, initialQuery = '' }: {
   )
   const items = (pages ?? []).flatMap((p) => p.items ?? [])
   const total = pages?.[0]?.total ?? 0
+  const picked = selection.length ? visiblePicks(items,selection) : []
+  const scopeKey = params(0)
+  const [selectionScope,setSelectionScope] = React.useState(scopeKey)
+  if (selectionScope !== scopeKey) {
+    setSelectionScope(scopeKey)
+    setPicked([])
+  }
   const pickedItems = items.filter((x) => picked.includes(x.id))
   // When Claude finishes describing, the list shows the new words.
   const describing = status?.describe?.state
@@ -205,6 +216,8 @@ export function SfxPanel({ compact = false, initialQuery = '' }: {
   // Search as you type, a moment after the last key.
   const typing = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const onType = (v: string) => {
+    setLike(null)
+    setPicked([])
     setQ(v)
     if (typing.current) clearTimeout(typing.current)
     typing.current = setTimeout(() => setQuery(v.trim()), 250)
@@ -463,6 +476,7 @@ export function SfxPanel({ compact = false, initialQuery = '' }: {
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" />
               <input
                 autoFocus
+                aria-label="Search sounds"
                 value={q}
                 onChange={(e) => onType(e.target.value)}
                 onKeyDown={(e) => {
@@ -525,6 +539,18 @@ export function SfxPanel({ compact = false, initialQuery = '' }: {
             )}
           </div>
 
+          {(library || category || favorites || collection || q || like) && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-4 py-1.5 text-xs text-text-secondary">
+              {[
+                {name:library && (status?.libraries.find(l=>l.key===library)?.name || library),clear:()=>setLibrary(null)},
+                {name:category,clear:()=>setCategory(null)},
+                {name:favorites?'Favourites':null,clear:()=>setFavorites(false)},
+                {name:collection && (collections?.find(c=>c.id===collection)?.name || 'Collection'),clear:()=>setCollection(null)},
+              ].map(({name,clear},i)=>name&&<button type="button" key={i} onClick={clear} aria-label={'Remove '+name+' filter'}
+                className="inline-flex items-center gap-1 rounded-full bg-bg-tertiary px-2 py-1">{name}<X size={12}/></button>)}
+              <button type="button" className="ml-auto text-accent" onClick={()=>{showAll();setCategory(null);onType('');setQuery('')}}>Clear search and filters</button>
+            </div>
+          )}
           {like && (
             <div className="flex items-center gap-2 border-b border-border bg-accent-muted px-4 py-1.5 text-xs text-text-secondary">
               <Sparkles className="h-3.5 w-3.5 text-accent" />
@@ -535,7 +561,7 @@ export function SfxPanel({ compact = false, initialQuery = '' }: {
           )}
           {picked.length > 1 && (
             <div className="flex flex-wrap items-center gap-2 border-b border-border bg-bg-secondary px-4 py-1.5 text-xs text-text-secondary">
-              <span className="font-medium text-text-primary">{picked.length} picked</span>
+              <span className="font-medium text-text-primary">{picked.length} picked{pickedItems.every(it=>it.duration!=null) && ' · '+length(pickedItems.reduce((sum,it)=>sum+(it.duration??0),0))}</span>
               <span className="text-text-tertiary">drag them out together, or</span>
               <CollectionMenu collections={collections ?? []} onAdd={(id) => void addTo(id, picked)} onNew={() => void newCollection(picked)} />
               <button
@@ -572,6 +598,7 @@ export function SfxPanel({ compact = false, initialQuery = '' }: {
               if (e.deltaY > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 4) loadMore()
             }}
           >
+            {!isLoading && pages && total===0 && !!status?.count && <p role="status" className="p-4 text-sm text-text-secondary">No sounds match. Try fewer words or remove a filter.</p>}
             {items.map((it) => (
               <SoundMenu
                 key={it.id}
@@ -1210,6 +1237,7 @@ function Player({ item, playFor, onNext, onPrev, onFavorite, compact, scope, ext
         >
           <GripVertical className="h-3.5 w-3.5" /> Drag {region ? 'selection' : 'sound'}
         </div>
+        <SessionList label="Spot sound" items={[{source:'SFX',title:item.name,detail:region?region.start.toFixed(3)+'–'+region.end.toFixed(3)+' s':'Whole file'}]}/>
         <a href={fileHref(item, region)} download={fileName(item, region)} className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-text-secondary hover:bg-bg-hover">
           <Download className="h-3.5 w-3.5" /> Download
         </a>

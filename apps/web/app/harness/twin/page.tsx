@@ -54,7 +54,8 @@ function Harness() {
     if (!cfg) return null
     const side = (cut: 'old' | 'new'): TwinSide => ({
       assetId: '', versionId: null, label: cut === 'old' ? 'Earlier cut' : 'Later cut', fps: RATES[cfg.rate] ?? 24,
-      startFrame: cut === 'old' ? OLD : NEW, frameOffset: 0, src: `/harness/cuts/${cut}${cfg.rate}/cut.m3u8`,
+      startFrame: cut === 'old' ? OLD : NEW, frameOffset: 0,
+      src: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/harness/cuts/${cut}${cfg.rate}/cut.m3u8`,
     })
     return { old: side('old'), new: side('new') }
   }, [cfg])

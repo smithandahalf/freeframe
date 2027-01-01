@@ -9,6 +9,8 @@
  * shot to go to its first frame. It follows the playhead as it plays. A row
  * double-clicked in a list (`focus`) zooms to fit and is lit.
  */
+import { useWorkspacePref } from '@/hooks/use-workspace-pref'
+import { TimelineRuler, ReelMarks, type ReelMarker } from './timeline-ruler'
 import * as React from 'react'
 import { cn } from '@/lib/utils'
 import { isSideways, useNoBackSwipe } from '@/lib/no-back-swipe'
@@ -16,15 +18,16 @@ import { ZoomSlider } from '@/components/editorial/zoom-slider'
 
 export type TimelineFx = { dissolves: [number, number][]; fades: [number, number, 'in' | 'out'][] }
 
-/** Zoom: 2 to the power z, from 1× (z 0) to 256× (z 8); whole numbers are
+/** Zoom: 2 to the power z, from 1× (z 0) to 4096× for Cut List; whole numbers are
  *  the slider's notches, and it zooms smoothly between them. */
-const ZMAX = 8
 const factor = (z: number) => Math.pow(2, z)
 
 export function CutTimeline({
   cuts,
-  names,
+  names, reels,
   picked,
+  fps = 24, tc,
+  fitPicked = false,
   onPick,
   onSeek,
   time,
@@ -38,7 +41,11 @@ export function CutTimeline({
   /** Where each cut is, seconds into the video. */
   cuts: number[]
   names: string[]
+  reels?: ReelMarker[]
   picked: number | null
+  fps?: number
+  tc?: (seconds: number) => string
+  fitPicked?: boolean
   /** A shot double-clicked: go to its first frame. */
   onPick: (i: number) => void
   /** Clicked or dragged: go to this second (playing carries on). */
@@ -57,13 +64,17 @@ export function CutTimeline({
   /** Shots to draw in a bold colour (fork): those with opticals. */
   hot?: boolean[]
 }) {
-  const [zi, setZi] = React.useState(0)
+  const ZMAX = fitPicked ? 12 : 8
+  const [manual, saveZoom] = useWorkspacePref<number>('opticals:zoom', 0, 8)
+  const [fittedLevel, setFittedLevel] = React.useState(0)
+  const [zi, setZi] = fitPicked ? [fittedLevel, setFittedLevel] as const : [manual, saveZoom] as const
   useNoBackSwipe()
   const [start, setStart] = React.useState(0)
   const [now, setNow] = React.useState(0)
   const [dur, setDur] = React.useState(0)
   const barRef = React.useRef<HTMLDivElement>(null)
   const drag = React.useRef(false)
+  const [scrubbing, setScrubbing] = React.useState(false)
   const pinch = React.useRef<{ pts: Map<number, number>; d0: number | null }>({ pts: new Map(), d0: null })
   const view = React.useRef({ zi, start, dur })
   React.useEffect(() => {
@@ -111,10 +122,27 @@ export function CutTimeline({
   const [seenPicked, setSeenPicked] = React.useState(picked)
   if (picked !== seenPicked) {
     setSeenPicked(picked)
-    if (picked !== null && zi > 0.001) {
+    if (!fitPicked && picked !== null && zi > 0.001) {
       const a = cuts[picked] ?? 0
       const b = cuts[picked + 1] ?? end
       if (a < v0 || b > v0 + len) setStart(clampStart((a + b) / 2 - len / 2))
+    }
+  }
+
+  // Keep the pointer's time mapping stable throughout a drag. Manual zoom
+  // survives until a different shot becomes current.
+  const aFit = picked === null ? undefined : cuts[picked]
+  const bFit = picked === null ? undefined : cuts[picked + 1] ?? end
+  const fitKey = fitPicked && aFit !== undefined && bFit !== undefined && bFit > aFit
+    ? JSON.stringify([picked, aFit, bFit, end]) : null
+  const [fitted, setFitted] = React.useState<string | null>(null)
+  if (!scrubbing && fitted !== fitKey) {
+    setFitted(fitKey)
+    if (fitKey && aFit !== undefined && bFit !== undefined) {
+      const z = Math.max(0, Math.min(ZMAX, Math.log2(end / (2 * (bFit - aFit)))))
+      const span = end / factor(z)
+      setFittedLevel(z)
+      setStart(Math.max(0, Math.min(end - span, (aFit + bFit - span) / 2)))
     }
   }
 
@@ -132,7 +160,7 @@ export function CutTimeline({
   if ((focus?.key ?? null) !== seenFocus) {
     setSeenFocus(focus?.key ?? null)
     if (focus) {
-      const span = Math.max(1 / 24, focus.b - focus.a)
+      const span = Math.max(1 / fps, focus.b - focus.a)
       const z = Math.max(0, Math.min(ZMAX, Math.log2(end / (span * 2))))
       const l2 = end / factor(z)
       setZi(z)
@@ -161,10 +189,10 @@ export function CutTimeline({
     setStart(Math.max(0, Math.min(Math.max(0, end - l2), now - l2 / 2)))
   }
 
-  React.useEffect(() => {
-    if (!controls) return
-    controls.current = { zoom: (d) => zoomButton(d), whole: () => { setZi(0); setStart(0) } }
-  })
+  React.useImperativeHandle(controls ?? null, () => ({
+    zoom: zoomButton,
+    whole: () => { setZi(0); setStart(0) },
+  }))
 
   // ⌘-scroll zooms, sideways scroll moves along: a listener that can stop
   // the page scrolling (React's wheel can't).
@@ -176,14 +204,14 @@ export function CutTimeline({
         if (Math.abs(e.deltaY) > 2) zoomAt(e.clientX, e.deltaY < 0 ? 1 : -1)
         return
       }
-      const side = e.shiftKey ? e.deltaY : e.deltaX
+      const side = e.shiftKey && e.deltaY ? e.deltaY : e.deltaX
       if (isSideways(e)) {
         // Never "back" a page (Mac swipe), zoomed or not.
         e.preventDefault()
         if (zi < 0.001) return
         const w = barRef.current?.getBoundingClientRect().width || 1
         held.current = true
-        setStart(clampStart(v0 + side * (len / w)))
+        setStart(previous => clampStart(clampStart(previous) + side * (len / w)))
       }
     }
   })
@@ -200,10 +228,10 @@ export function CutTimeline({
   const shots = cuts.map((a, i) => ({ i, a, b: cuts[i + 1] ?? end })).filter((s) => inView(s.a, s.b))
 
   return (
-    <div className="mt-2 rounded-xl border border-border bg-bg-secondary px-2 pb-2 pt-1.5 select-none">
+    <div className="ff-cut-strip mt-2 rounded-xl border border-border bg-bg-secondary px-2 pb-2 pt-1.5 select-none">
       <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-text-tertiary">
         <span className="font-medium text-text-secondary">Timeline</span>
-        <span className="max-sm:hidden">click to go there · double-click a shot for its first frame · ⌘-scroll to zoom · scroll sideways to move</span>
+        <span className="ff-cut-help truncate">Double-click for first frame · ⌘-scroll to zoom</span>
         {fx && (fx.dissolves.length > 0 || fx.fades.length > 0) && (
           <span className="inline-flex items-center gap-2">
             <span className="inline-flex items-center gap-1"><span className="h-2 w-3 rounded-sm bg-sky-400/60" /> dissolve</span>
@@ -232,7 +260,17 @@ export function CutTimeline({
           }}
         />
       </div>
+      {zi > 0.001 && tc && <TimelineRuler fit={whole=>{
+        const a = lit?.[0] ?? aFit, b = lit?.[1] ?? bFit
+        if (whole || a == null || b == null || b <= a) { setZi(0); setStart(0); return }
+        const z = Math.max(0,Math.min(ZMAX, Math.log2(end / (2 * (b - a)))))
+        const size = end / factor(z)
+        setZi(z)
+        setStart(Math.max(0, Math.min(end-size, (a+b-size)/2)))
+      }} start={v0} span={len} fps={fps} tc={tc} />}
       <div
+        data-fit-shot={fitPicked ? picked : undefined}
+        data-zoom={factor(zi)}
         ref={barRef}
         className="relative h-16 cursor-pointer touch-none overflow-hidden rounded-md bg-black/40"
         onPointerDown={(e) => {
@@ -246,6 +284,7 @@ export function CutTimeline({
             }
           }
           e.currentTarget.setPointerCapture(e.pointerId)
+          if (fitPicked) setScrubbing(true)
           drag.current = true
           onSeek(tAt(e.clientX))
         }}
@@ -264,11 +303,13 @@ export function CutTimeline({
         }}
         onPointerUp={(e) => {
           pinch.current.pts.delete(e.pointerId)
+          if (!pinch.current.pts.size) setScrubbing(false)
           if (pinch.current.pts.size < 2) pinch.current.d0 = null
           drag.current = false
         }}
         onPointerCancel={(e) => {
           pinch.current.pts.delete(e.pointerId)
+          if (!pinch.current.pts.size) setScrubbing(false)
           drag.current = false
         }}
         onDoubleClick={(e) => {
@@ -278,21 +319,25 @@ export function CutTimeline({
           if (i >= 0) onPick(i)
         }}
       >
+        <ReelMarks reels={reels} start={v0} span={len}/>
         {shots.map(({ i, a, b }) => (
           <div
             key={i}
+            data-current-cut={i === picked ? i : undefined}
             className={cn(
               'pointer-events-none absolute inset-y-0 overflow-hidden border-l border-black/60 px-1 pt-1 text-[10px] leading-tight',
               i === picked
-                ? 'bg-amber-400/35 text-amber-100 ring-1 ring-inset ring-amber-300'
+                ? 'bg-amber-400/50 text-white shadow-[inset_0_3px_0_#fcd34d]'
                 : hot?.[i]
                   ? i % 2 ? 'bg-violet-500/50 text-violet-50' : 'bg-violet-500/40 text-violet-50'
                   : i % 2 ? 'bg-white/[0.09] text-text-secondary' : 'bg-white/[0.05] text-text-secondary',
             )}
             style={{ left: `${pct(a)}%`, width: `${Math.max(0.05, pct(b) - pct(a))}%` }}
           >
-            <span className="block truncate">{names[i] || ''}</span>
-            <span className={cn('block truncate', hot?.[i] && i !== picked ? 'text-violet-200/80' : 'text-text-tertiary')}>{i + 1}</span>
+            <span className={cn('block truncate', i === picked && 'font-semibold')}>{names[i] || ''}</span>
+            <span className={cn('block truncate', i === picked ? 'mt-1 font-medium text-amber-100' : hot?.[i] ? 'text-violet-200/80' : 'text-text-tertiary')}>
+              {i === picked ? 'Cut ' + (i + 1) + ' · ' + (b - a).toFixed(2) + 's' : i + 1}
+            </span>
           </div>
         ))}
         {/* Dissolves across their cuts, fades from or to black. */}

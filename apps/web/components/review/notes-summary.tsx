@@ -1,5 +1,7 @@
 "use client";
 
+import { withBasePath } from "@/lib/base-path";
+
 /**
  * The editor's notes summary for one version (fork): every note as a checklist
  * in timecode order or by person, ticked off as it is done, with a plain-text
@@ -290,7 +292,7 @@ export function NotesSummary({
             )}
             {canLookBack && assetId && versionId && (
               <a
-                href={`/report/${assetId}?version=${versionId}`}
+                href={withBasePath(`/report/${assetId}?version=${versionId}`)}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] text-text-secondary hover:bg-bg-tertiary"

@@ -1,3 +1,4 @@
+import { playbackRenewed } from '@/lib/playback-renewed'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import * as React from 'react'
 import { render, act } from '@testing-library/react'
@@ -7,7 +8,7 @@ import { useReviewStore } from '@/stores/review-store'
 // hls.js branch of the hook is unreachable. A fake lets a test switch that
 // branch on, which is the only way `startLoad()` can be pinned at all.
 const hlsMock = vi.hoisted(() => {
-  const instances: Array<{ startLoad: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }> = []
+  const instances: Array<{ on: ReturnType<typeof vi.fn>; startLoad: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }> = []
   class FakeHls {
     static supported = false
     static isSupported() { return FakeHls.supported }
@@ -283,5 +284,77 @@ describe('useVideoPlayer: the hls.js side of the first tap', () => {
     const { video } = mount(() => Promise.resolve())
     expect(hlsMock.instances).toHaveLength(1)
     expect((video as HTMLVideoElement & { disableRemotePlayback?: boolean }).disableRemotePlayback).toBeUndefined()
+  })
+})
+
+describe('renewal after a connection failure', () => {
+  it.each([true, false])('keeps a fatal loader failed through a buffered seek, bounded=%s', bounded => {
+    hlsMock.FakeHls.supported = true
+    const { video, play } = mount(async () => {}, { paused: false, duration: 90 })
+    const fatal = hlsMock.instances[0].on.mock.calls.find(([event]) => event === 'error')![1]
+    if (bounded) video.addEventListener('ff-before-reconnect', event => event.preventDefault())
+    act(() => { fatal('error', { fatal: true, type: 'networkError' }) })
+    video.currentTime = 12.25
+    act(() => { video.dispatchEvent(new Event('canplay')) })
+    act(() => playbackRenewed(V1))
+    expect(hlsMock.instances).toHaveLength(2)
+    video.currentTime = 0
+    act(() => { video.dispatchEvent(new Event('loadedmetadata')) })
+    expect(video.currentTime).toBe(12.25)
+    expect(play).toHaveBeenCalledTimes(bounded ? 0 : 1)
+  })
+
+  it.each([true, false])('restores the latest position once, paused=%s', paused => {
+    hlsMock.FakeHls.supported = true
+    const { video, play } = mount(async () => {}, { paused, duration: 90 })
+    act(() => playbackRenewed(V1))
+    expect(hlsMock.instances).toHaveLength(1)
+    video.currentTime = 20
+    act(() => { video.dispatchEvent(new Event('error')) })
+    act(() => playbackRenewed(V2))
+    expect(hlsMock.instances).toHaveLength(1)
+    video.currentTime = 42.125
+    act(() => playbackRenewed(V1))
+    expect(hlsMock.instances).toHaveLength(2)
+    expect(hlsMock.instances[0].destroy).toHaveBeenCalledOnce()
+    // A browser clock reset bypasses the wrapper that tracks deliberate seeks.
+    Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!.set!.call(video, 0)
+    act(() => { video.dispatchEvent(new Event('loadedmetadata')) })
+    expect(video.currentTime).toBe(42.125)
+    expect(play).toHaveBeenCalledTimes(paused ? 0 : 1)
+    video.currentTime = 50
+    act(() => { playbackRenewed(V1); video.dispatchEvent(new Event('loadedmetadata')) })
+    expect(video.currentTime).toBe(50)
+    expect(hlsMock.instances).toHaveLength(2)
+  })
+
+  it.each([0, 0.125, 47 / 24])('keeps an explicit paused seek to %s during renewal', target => {
+    hlsMock.FakeHls.supported = true
+    const { video, play } = mount(async () => {}, { paused: true, duration: 90 })
+    video.currentTime = 42.125
+    act(() => { video.dispatchEvent(new Event('error')) })
+    act(() => playbackRenewed(V1))
+    video.currentTime = 2
+    video.currentTime = target
+    Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!.set!.call(video, 0)
+    act(() => { video.dispatchEvent(new Event('loadedmetadata')) })
+    expect(video.currentTime).toBe(target)
+    expect(play).not.toHaveBeenCalled()
+  })
+
+  it('discards recovery on a cut switch and leaves a recovered decoder alone', () => {
+    hlsMock.FakeHls.supported = true
+    const { video, rerender, play } = mount(async () => {}, { paused:false })
+    act(() => {
+      video.dispatchEvent(new Event('error'))
+      video.dispatchEvent(new Event('canplay'))
+      playbackRenewed(V1)
+    })
+    expect(hlsMock.instances).toHaveLength(1)
+    act(() => { video.dispatchEvent(new Event('error')) })
+    rerender(<Harness src={V2} />)
+    act(() => { playbackRenewed(V1); video.dispatchEvent(new Event('loadedmetadata')) })
+    expect(hlsMock.instances).toHaveLength(2)
+    expect(play).not.toHaveBeenCalled()
   })
 })

@@ -15,6 +15,21 @@ function player(over: Partial<V> = {}) {
 const ask = (v: HTMLVideoElement, reported: number | null, asked = 0) => firstFrame(v, { target, f, reported, asked })
 
 describe('the first frame of a quick look', () => {
+  it('waits for a settled, buffered picture after repeated zero timestamps on the WebKit mini-player', () => {
+    const check = (v: HTMLVideoElement, reported = 0, asked = 1) =>
+      firstFrame(v, { target, f, reported, asked, retriedZero: true })
+    expect(ask(player(), 0, 1)).toBe('wrong')
+    expect(check(player(), 0, 0)).toBe('wrong')
+    expect(check(player())).toBe('perhaps')
+    expect(check(player({ ranges: [] }))).toBe('no')
+    expect(check(player({ seeking: true }))).toBe('no')
+    expect(check(player({ currentTime: target + f }))).toBe('no')
+    expect(check(player({ readyState: 1 }))).toBe('no')
+    expect(check(player(), target + f)).toBe('wrong')
+    expect(check(player(), 2)).toBe('wrong')
+    expect(check(player(), 4)).toBe('yes')
+  })
+
   it('is there when it was reported', () => {
     expect(ask(player(), 4)).toBe('yes')
     // Chrome rounds to the microsecond; 23.976 on a 24 fps cut sits off the grid.

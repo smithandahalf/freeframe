@@ -6,6 +6,7 @@
  * and a Playhead pill shown only while the playhead's row is scrolled out
  * of view. A click brings the row back.
  */
+import { RowFinder, type Finder } from './row-finder'
 import * as React from 'react'
 import { Crosshair, LocateFixed, LocateOff } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -16,6 +17,7 @@ export function BackToPlayhead({
   listRef,
   selector,
   onReturn,
+  finder,
 }: {
   listRef: React.RefObject<HTMLElement | null>
   /** The playhead's row in the list, as a selector; null: no row there. */
@@ -23,6 +25,7 @@ export function BackToPlayhead({
   /** Before revealing: show the row if the list hasn't rendered it yet
    *  (a paged list). Without it, a row that isn't there (filtered out)
    *  gets no pill: the filter stays as it is. */
+  finder?: Finder
   onReturn?: () => void
 }) {
   const [following, setFollowing] = useFollowPlayhead()
@@ -41,7 +44,10 @@ export function BackToPlayhead({
         if (tries++ < 20) timer = window.setTimeout(attach, 500)
         return
       }
-      obs = new IntersectionObserver(([e]) => setAway(!e.isIntersecting), { root: list, threshold: 0.6 })
+      obs = new IntersectionObserver(([e]) => setAway(!e.isIntersecting || (e.intersectionRatio < .45 && e.boundingClientRect.height <= list.clientHeight)), {
+        root: list, threshold: [0,.45],
+        rootMargin: '-' + Math.round(list.querySelector('thead')?.getBoundingClientRect().height ?? 0) + 'px 0px -26px 0px',
+      })
       obs.observe(row)
     }
     timer = window.setTimeout(attach, 0)
@@ -52,6 +58,7 @@ export function BackToPlayhead({
   }, [listRef, selector, paged])
   return (
     <div className="pointer-events-none sticky bottom-2 z-10 flex justify-end gap-1.5 pr-2 print:hidden">
+      {finder && <RowFinder source={finder} list={listRef} />}
       {selector && away && (
         <button
           type="button"
@@ -62,7 +69,7 @@ export function BackToPlayhead({
           className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-border bg-bg-secondary/95 px-2.5 py-1 text-xs text-text-secondary shadow-md hover:text-text-primary"
           title="Back to the row at the playhead"
         >
-          <Crosshair className="h-3 w-3" /> Playhead
+          <Crosshair className="h-3 w-3" /> Return to playhead
         </button>
       )}
       <button

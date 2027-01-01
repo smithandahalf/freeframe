@@ -225,6 +225,20 @@ describe('an address running out', () => {
     await waitFor(() => expect(second.result.current).toContain('n=1'))
   })
 
+  it('leaves decoder recovery alone when the address is unchanged', async () => {
+    const url = 'https://nas.test/open/film.m3u8'
+    get.mockImplementation(async () => ({ url }))
+    const { h, video } = player(streamPath('f', 'same'))
+    await waitFor(() => expect(h.result.current.url).toBe(url))
+    video.currentTime = 0 // temporary clock during MediaSource replacement
+    h.rerender({ error: 'Video playback error' })
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+    video.currentTime = 1.125 // decoder recovered its position
+    video.dispatchEvent(new Event('canplay'))
+    expect(video.currentTime).toBe(1.125)
+    expect(video.play).not.toHaveBeenCalled()
+  })
+
   it.each([0.02, 0.3, 0.49])('recovery is on the very frame: opened %s s away, it is put back exactly', async (off) => {
     get.mockImplementation(async () => file())
     const { h, video } = player(streamPath('f', 'x1'))

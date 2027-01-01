@@ -8,6 +8,8 @@
  * (.zip) and the end crawl as one tall PNG. Saved versions keep the list as
  * it was for a cut. AI tidies pasted credits, suggests looks and proofreads.
  */
+import { Turnover } from '@/components/editorial/turnover'
+import { flagRepeats } from '@/lib/turnover'
 import * as React from 'react'
 import { useTrackerCrumbs } from '@/components/editorial/use-tracker-crumbs'
 import Link from 'next/link'
@@ -35,6 +37,8 @@ import { cn } from '@/lib/utils'
 import { PresenceBar } from '@/components/shared/presence-bar'
 import { CopyToProject } from '@/components/shared/copy-to-project'
 import { useCollab } from '@/lib/collab'
+import { CutPicker } from '@/components/titles/cut-picker'
+import { applyTitleLook, cardCount, separateLook, type LookScope } from '@/lib/title-layout'
 import { CardPreview, IconBtn, LookEditor, type Still } from '@/components/titles/title-design'
 
 type Member = { user_id: string; role: string }
@@ -206,13 +210,15 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const item = sec?.items.find((i) => i.id === selected?.item)
   const firstCard = shown?.sections.find((s) => s.kind !== 'end_crawl' && s.items.length)
   const previewSection = sec ?? firstCard
-  const previewItem = item ?? firstCard?.items[0]
+  const previewItem = item ?? previewSection?.items[0]
   const editingLook = shown ? shown.looks.find((l) => l.id === lookId) ?? lookFor(shown, previewSection, previewItem) : null
   // The card's own look, and the one the preview shows (fork): a look picked
   // in Looks (or just made from a reference) is tried on the card, so its
   // edits show, until it's used for the section or another card is picked.
   const cardLook = shown ? lookFor(shown, previewSection, previewItem) : null
   const previewLook = editingLook ?? cardLook
+  const usage = shown && editingLook ? cardCount(shown, editingLook.id) : 0
+  const includesCrawl = !!shown && crawlLook(shown).id === editingLook?.id
   const trying = !!(editingLook && cardLook && editingLook.id !== cardLook.id && shown?.looks.some((l) => l.id === editingLook.id))
   const selectedKey = selected ? `${selected.section}|${selected.item}` : ''
   const [seenSelected, setSeenSelected] = React.useState(selectedKey)
@@ -220,7 +226,24 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
     setSeenSelected(selectedKey)
     setLookId(null)
   }
-  const previewStill = previewItem?.still ?? still
+  const pinned = previewItem?.still
+  const pinKey = JSON.stringify([previewSection?.id, previewItem?.id, pinned])
+  const [trial, setTrial] = React.useState<{ key: string; value: Still | null } | null>(null)
+  if (trial && trial.key !== pinKey) setTrial(null)
+  const previewStill = pinned ? trial?.key === pinKey ? trial.value : pinned : still
+  const sourceKey = JSON.stringify([previewStill?.asset_id, previewStill?.version_id])
+  const [seenSource, setSeenSource] = React.useState(sourceKey)
+  if (seenSource !== sourceKey) {
+    setSeenSource(sourceKey)
+    setStillDuration(undefined)
+  }
+  const applyLook = (scope: LookScope) => {
+    if (!editingLook) return
+    lastChange.current = -Infinity
+    change(d => applyTitleLook(d, editingLook.id, scope, previewSection?.id, previewItem?.id))
+    lastChange.current = -Infinity
+    setLookId(null)
+  }
 
   // ↑/↓ move between credits, Escape lets go (not while typing in one).
   React.useEffect(() => {
@@ -287,7 +310,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
   const setLook = (id: string, patch: Partial<Look>) =>
     change((d) => ({ ...d, looks: d.looks.map((l) => (l.id === id ? { ...l, ...patch } : l)) }))
   const addLooks = (looks: Look[]) => {
-    change((d) => ({ ...d, looks: [...d.looks, ...looks] }))
+    change((d) => ({ ...d, looks: [...(d.looks.length ? d.looks : [DEFAULT_LOOK]), ...looks] }))
     if (looks[0]) setLookId(looks[0].id)
   }
   /** A look gone; the sections and cards that used it go back to the default. */
@@ -498,8 +521,20 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
         </div>
 
         <h1 className="text-lg font-semibold text-text-primary print:text-black">Titles &amp; credits</h1>
+        {shown && !!totalCredits && <Turnover project={projectId} area="Credits" column="Section"
+          cut={(project?.name || projectId) + (versionId ? ' · '+versionId : ' · Current')}
+          build={() => flagRepeats(shown.sections.flatMap(section => section.items.map(it => {
+            const names = it.names.map(name => name.trim()).filter(Boolean)
+            const title = [it.role.trim(), ...names].filter(Boolean).join(' · ')
+            return {
+              id: it.id, title: title || 'Empty credit', group: section.name || 'Untitled section',
+              status: it.look ? 'Custom look' : 'Section look', detail: it.note || '',
+              flags: !title ? ['Empty credit'] : names.length < it.names.length ? ['Blank name field'] : [],
+              locate: () => setSelected({section: section.id, item: it.id}),
+            }
+          })))}/>}
         <p className="mt-0.5 text-sm text-text-tertiary print:hidden">
-          {totalCredits} credit{totalCredits === 1 ? '' : 's'} in {shown?.sections.length ?? 0} sections
+          {totalCredits} credit{totalCredits === 1 ? '' : 's'} in {shown?.sections.length ?? 0} section{shown?.sections.length === 1 ? '' : 's'}
         </p>
 
         {versionId && versionData && (
@@ -694,8 +729,24 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
             {/* ── Preview and looks ── */}
             {/* On wide screens the preview stays put and Looks scrolls on its
                 own (fork), however long the credits on the left. */}
-            <div className="space-y-4 print:hidden lg:sticky lg:top-4 lg:flex lg:max-h-[calc(100dvh-6rem)] lg:flex-col lg:self-start">
+            <div className="space-y-4 print:hidden lg:sticky lg:top-4 lg:flex lg:max-h-[calc(100dvh-6rem)] lg:flex-col lg:self-start lg:overflow-y-auto">
               <div className={cn(panel, 'shrink-0 overflow-hidden')}>
+                {previewLook && <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-text-primary">{previewItem?.names.join(' · ') || previewItem?.role || 'Sample card'}</p>
+                    <p className="truncate text-text-secondary">{previewLook.name} · {usage} {usage === 1 ? 'card' : 'cards'}{includesCrawl && ' + end crawl'}</p>
+                  </div>
+                  {canEdit && previewItem && previewSection && previewSection.kind !== 'end_crawl' &&
+                    (trying || usage > 1 || includesCrawl || !previewItem.look) &&
+                    <button type="button" title="Duplicate this style and link the copy only to this card"
+                      className="rounded-md border border-border px-2 py-1.5 text-accent hover:bg-bg-hover"
+                      onClick={() => {
+                        const id = newId()
+                        lastChange.current = -Infinity
+                        change(d => separateLook(d, previewSection.id, previewItem.id, previewLook, id))
+                        setLookId(null)
+                      }}>Style separately</button>}
+                </div>}
                 <ReferenceCompare reference={previewLook?.reference ?? null}>
                   <CardPreview
                     look={previewLook ?? lookFor(shown, previewSection, previewItem)}
@@ -709,38 +760,62 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                     }
                   />
                 </ReferenceCompare>
-                {trying && editingLook && (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/10 px-3 py-2 text-xs">
-                    <span className="min-w-0 flex-1 text-text-secondary">
-                      Trying <span className="font-medium text-text-primary">{editingLook.name}</span> on this card
-                    </span>
-                    {canEdit && previewSection && (
-                      <button type="button" className="text-accent hover:underline" onClick={() => setSection(previewSection.id, { look: editingLook.id })}>
-                        Use for {previewSection.name || 'this section'}
-                      </button>
-                    )}
-                    {canEdit && previewSection && previewItem && (
-                      <button type="button" className="text-accent hover:underline" onClick={() => setItem(previewSection.id, previewItem.id, { look: editingLook.id })}>
-                        Just this card
-                      </button>
-                    )}
-                    <button type="button" className="text-text-tertiary hover:text-text-primary" onClick={() => setLookId(null)}>
-                      Back to its look
-                    </button>
+                {canEdit && previewSection && previewItem && <details className="border-t border-border px-3 py-2 text-xs">
+                  <summary className="cursor-pointer font-medium text-accent">Text layers · Role and {previewItem.names.length} name{previewItem.names.length===1?'':'s'}</summary>
+                  <div className="mt-2 grid grid-cols-[4rem_1fr] items-center gap-2" key={previewItem.id}>
+                    <label htmlFor="card-role">Role</label>
+                    <input id="card-role" className="min-w-0 rounded border border-border bg-bg-secondary p-1.5"
+                      value={previewItem.role} onChange={e=>setItem(previewSection.id,previewItem.id,{role:e.target.value})}/>
+                    <span>Names</span>
+                    <NamesField value={previewItem.names} disabled={false} onSave={names=>setItem(previewSection.id,previewItem.id,{names})}/>
+                  </div>
+                  {previewItem.names.length>1 && <div className="mt-2 max-h-28 overflow-auto">
+                    {previewItem.names.map((name,i)=><div key={i} className="flex items-center gap-2 py-0.5">
+                      <span className="min-w-0 flex-1 truncate">{i+1} · {name}</span>
+                      {[-1,1].map(step=><button type="button" key={step} className="rounded border border-border px-2 disabled:opacity-30"
+                        disabled={i+step<0||i+step>=previewItem.names.length}
+                        aria-label={'Move '+name+(step<0?' up':' down')} onClick={()=>{
+                          const names=[...previewItem.names]
+                          names.splice(i+step,0,...names.splice(i,1))
+                          setItem(previewSection.id,previewItem.id,{names})
+                        }}>{step<0?'↑':'↓'}</button>)}
+                    </div>)}
+                  </div>}
+                  <p className="mt-2 text-text-secondary">Text belongs to this card. Adjust on frame moves the whole design. Hold Option or Alt to bypass centre snapping.</p>
+                </details>}
+                {editingLook && shown.looks.some(l => l.id === editingLook.id) && (canEdit || trying) && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2 text-xs">
+                    {trying && <div className="flex w-full items-center justify-between gap-2">
+                      <span className="truncate">Trying {editingLook.name}</span>
+                      <button type="button" className="shrink-0 text-text-secondary hover:underline" onClick={() => setLookId(null)}>Back to its look</button>
+                    </div>}
+                    {canEdit && <>
+                      <span className="text-text-secondary">Apply look to</span>
+                      {previewSection && previewSection.kind !== 'end_crawl' && <>
+                        {previewItem && <button type="button" className={scopeButton} onClick={() => applyLook('credit')}>This credit</button>}
+                        <button type="button" className={scopeButton} title={previewSection.name + ' including individual styles'}
+                          onClick={() => applyLook('group')}>Entire group ({previewSection.items.length})</button>
+                      </>}
+                      <button type="button" className={scopeButton} title="All title cards including individual styles, excluding the end crawl"
+                        onClick={() => applyLook('all')}>All credits ({shown.sections.reduce((n,s) => n + (s.kind === 'end_crawl' ? 0 : s.items.length), 0)})</button>
+                      <button type="button" className={scopeButton} onClick={() => applyLook('crawl')}>End crawl</button>
+                    </>}
                   </div>
                 )}
                 <StillPicker
+                  projectId={projectId}
+                  resetTrial={trial ? () => setTrial(null) : undefined}
                   duration={stillDuration}
                   cuts={cuts ?? []}
                   still={previewStill}
-                  onChange={setStill}
+                  onChange={pinned ? value => setTrial({ key: pinKey, value }) : setStill}
                   canPin={canEdit && !!previewItem && !!previewSection}
                   pinned={!!previewItem?.still}
                   onPin={(v) => previewSection && previewItem && setItem(previewSection.id, previewItem.id, { still: v })}
                 />
               </div>
 
-              <div className={cn(panel, 'px-3 py-3 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain')}>
+              <div className={cn(panel, 'px-3 py-3 lg:min-h-48 lg:overflow-y-auto')}>
                 <div className="mb-2 flex items-center gap-2">
                   <Palette className="h-4 w-4 text-text-tertiary" />
                   <span className="flex-1 text-sm font-medium text-text-primary">Looks</span>
@@ -756,15 +831,8 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                   {canEdit && (
                     <button
                       type="button"
-                      onClick={() => {
-                        const l = randomLook()
-                        if (editingLook && shown.looks.some((x) => x.id === editingLook.id)) {
-                          const { id: _id, ...rest } = l
-                          void _id
-                          setLook(editingLook.id, { ...rest, name: editingLook.name })
-                        } else addLooks([l])
-                      }}
-                      title="Shuffle the selected look (or make a random one). Undo goes back."
+                      onClick={() => addLooks([randomLook()])}
+                      title="Save a new random look and preview it on this card"
                       className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
                     >
                       <Shuffle className="h-3 w-3" /> Shuffle
@@ -791,7 +859,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                           <MenuAction icon={Eye} onSelect={() => setLookId(l.id)}>Try on this card</MenuAction>
                           {canEdit && previewSection && (
                             <MenuAction icon={Layers} onSelect={() => setSection(previewSection.id, { look: l.id })}>
-                              Use for {previewSection.name || 'this section'}
+                              Set default for {previewSection.name || 'this section'}
                             </MenuAction>
                           )}
                           {canEdit && (
@@ -814,8 +882,9 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                       <button
                         type="button"
                         onClick={() => setLookId(l.id)}
-                        style={{ fontFamily: `"${l.font}"` }}
-                        className={cn('rounded-full px-3 py-1 text-xs', editingLook?.id === l.id ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
+                        aria-pressed={editingLook?.id === l.id}
+                        style={{ fontFamily: l.font, fontWeight: l.weight }}
+                        className={cn('inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs', editingLook?.id === l.id ? 'bg-accent text-text-inverse' : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover')}
                       >
                         {l.name}
                       </button>
@@ -848,7 +917,7 @@ export default function TitlesPage({ params }: { params: Promise<{ id: string }>
                   if (res?.looks.length) addLooks(res.looks)
                 }} />}
                 {canEdit && editingLook && shown.looks.some((l) => l.id === editingLook.id) && (
-                  <LookEditor
+                  <LookEditor key={editingLook.id}
                     look={editingLook}
                     onChange={(p) => setLook(editingLook.id, p)}
                     onUseForCrawl={() => change((d) => ({ ...d, crawl: { ...d.crawl, look: editingLook.id } }))}
@@ -965,8 +1034,12 @@ function NamesField({ value, disabled, onSave }: { value: string[]; disabled?: b
   )
 }
 
+const scopeButton = 'rounded-md border border-border px-2 py-1 text-accent hover:bg-bg-hover'
+
 /** Which cut and moment to judge the card over. */
 function StillPicker({
+  projectId,
+  resetTrial,
   cuts,
   still,
   onChange,
@@ -975,6 +1048,8 @@ function StillPicker({
   onPin,
   duration,
 }: {
+  projectId: string
+  resetTrial?: () => void
   duration?: number
   cuts: CutInfo[]
   still: Still | null
@@ -983,55 +1058,40 @@ function StillPicker({
   pinned: boolean
   onPin: (s: Still | null) => void
 }) {
-  // One entry per video (its latest import).
-  const videos = cuts.filter((c, i) => c.version_id && cuts.findIndex((x) => x.asset_id === c.asset_id) === i)
-  const t = still?.t ?? 60
+  const max = duration ? Math.max(0, Math.ceil(duration) - 1) : 7200
+  const t = Math.min(still?.t ?? 0, max)
   const set = (patch: Partial<Still>) => {
-    const base = still ?? (videos[0] ? { asset_id: videos[0].asset_id, version_id: videos[0].version_id, t } : null)
-    if (base) onChange({ ...base, ...patch })
+    if (still) onChange({ ...still, ...patch })
   }
-  if (!videos.length)
-    return <p className="px-3 py-2 text-xs text-text-tertiary">Import an AAF on a cut to judge titles over its pictures.</p>
   const mm = Math.floor(t / 60)
   return (
     <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
-      <select
-        value={still?.asset_id ?? ''}
-        onChange={(e) => {
-          const v = videos.find((x) => x.asset_id === e.target.value)
-          onChange(v ? { asset_id: v.asset_id, version_id: v.version_id, t } : null)
-        }}
-        className="max-w-[12rem] rounded-md border border-border bg-bg-tertiary px-1.5 py-1 text-text-secondary"
-      >
-        <option value="">Over black</option>
-        {videos.map((v) => (
-          <option key={v.asset_id} value={v.asset_id}>{cutLabel(v).title}</option>
-        ))}
-      </select>
+      <CutPicker projectId={projectId} cuts={cuts} still={still} onChange={onChange} />
       {still && (
         <>
           <button type="button" className="rounded px-1.5 py-1 text-text-secondary hover:bg-white/10" onClick={() => set({ t: Math.max(0, t - 10) })}>−10s</button>
           <input
             type="range"
             min={0}
-            max={Math.max(1, Math.floor(duration || 7200))}
+            max={max} aria-label="Preview time in seconds"
             step={1}
             value={t}
             onChange={(e) => set({ t: Number(e.target.value) })}
             className="min-w-[6rem] flex-1 accent-[var(--accent)]"
           />
-          <button type="button" className="rounded px-1.5 py-1 text-text-secondary hover:bg-white/10" onClick={() => set({ t: duration ? Math.min(duration - 0.1, t + 10) : t + 10 })}>+10s</button>
+          <button type="button" className="rounded px-1.5 py-1 text-text-secondary hover:bg-white/10" onClick={() => set({ t: Math.min(max, t + 10) })}>+10s</button>
           <span className="font-mono text-text-tertiary">{mm}:{String(Math.floor(t % 60)).padStart(2, '0')}</span>
         </>
       )}
+      {resetTrial && <button type="button" onClick={resetTrial}>Back to pinned still</button>}
       {canPin && (still || pinned) && (
         <button
           type="button"
-          onClick={() => onPin(pinned ? null : still)}
+          onClick={() => onPin(still && (!pinned || resetTrial) ? { ...still, t } : null)}
           className="ml-auto inline-flex items-center gap-1 text-accent hover:underline"
           title="Keep this still with the selected card"
         >
-          {pinned ? <><X className="h-3 w-3" /> Unpin still</> : <><Check className="h-3 w-3" /> Pin to this card</>}
+          {pinned && resetTrial && still ? 'Replace pin' : pinned ? <><X className="h-3 w-3" /> Unpin still</> : <><Check className="h-3 w-3" /> Pin to this card</>}
         </button>
       )}
     </div>

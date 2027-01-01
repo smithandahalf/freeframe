@@ -42,6 +42,8 @@ function goesWith(by: Side, f: number): { picture: number; note: string } {
 }
 
 interface Row {
+  clocks: Record<Side,number>
+  offSpeed: boolean
   at: number
   old: number
   new: number
@@ -53,7 +55,7 @@ interface Row {
 async function open(page: Page, rate: string, gang = true) {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(`/harness/twin?rate=${rate}${gang ? '' : '&gang=0'}`)
+  await page.goto(`${process.env.WORKSPACE_PREFIX ?? ''}/harness/twin?rate=${rate}${gang ? '' : '&gang=0'}`)
   await page.waitForFunction(() => {
     const v = Array.from(document.querySelectorAll('video'))
     return v.length === 2 && v.every((x) => x.readyState >= 3 && !x.seeking)
@@ -76,10 +78,11 @@ async function open(page: Page, rate: string, gang = true) {
         const stage = document.querySelectorAll('[data-stage]')[i]
         const still = stage.querySelector<HTMLCanvasElement>('[data-still]')!
         const held = still.style.visibility === 'visible'
-        return { n: number(held ? still : stage.querySelector('video')!), held, note: stage.querySelector('[role=status]')?.textContent ?? '' }
+        const v = stage.querySelector('video')!
+        return { clock:v.currentTime, offSpeed:!v.muted && !v.paused && Math.abs(v.playbackRate-1)>.0001, n: number(held ? still : v), held, note: stage.querySelector('[role=status]')?.textContent ?? '' }
       }
       const [o, n] = [side(0), side(1)]
-      return { at: performance.now(), old: o.n, new: n.n, held: { old: o.held, new: n.held }, note: { old: o.note, new: n.note } }
+      return { clocks:{old:o.clock,new:n.clock}, offSpeed:o.offSpeed||n.offSpeed, at: performance.now(), old: o.n, new: n.n, held: { old: o.held, new: n.held }, note: { old: o.note, new: n.note } }
     }
     let on = false
     w.__rows = []
@@ -196,7 +199,17 @@ for (const { key, fps } of RATES) {
     await until(page, 'new', 545, fps)
     await page.keyboard.press(' ')
     await watch(page, false)
-    const got = judge(await rows(page), 'new', fps)
+    const samples = await rows(page)
+    const got = judge(samples, 'new', fps)
+    const gaps = samples.flatMap(r=>{
+      const f=Math.floor(r.clocks.new*fps)
+      if(r.held.old||r.held.new||f<0||f>=CUT.new.length)return []
+      const match=goesWith('new',f)
+      if(match.note)return []
+      return [Math.abs((r.clocks.old-r.clocks.new)*fps-(CUT.old.indexOf(match.picture)-f))]
+    })
+    const dropped=await page.locator('video').evaluateAll(vs=>vs.map(v=>(v as HTMLVideoElement).getVideoPlaybackQuality?.().droppedVideoFrames??null))
+    console.log('Dropped frames (old/new)',dropped,'peak matched clock gap (frames)',Math.max(0,...gaps).toFixed(2))
     console.log(`${browserName} ${key}: within a frame ${(got.near * 100).toFixed(1)}% of refreshes, a still up ${(got.held * 100).toFixed(1)}%`)
     expect(got.wrong).toEqual([])
     expect(got.near).toBeGreaterThan(0.8)
@@ -289,6 +302,8 @@ test('looped, both go round together; Old then new plays one after the other', a
       [OLD + a, OLD + b, NEW + c, NEW + d],
     )
   await range(60, 100, 60, 92)
+  // Marking a range leaves both playheads alone. Start playback at In.
+  await scrub(page, 'new', 60)
   await still(page)
   await exact(page, 'new', 'marked')
   await page.keyboard.press('\\')
@@ -300,7 +315,14 @@ test('looped, both go round together; Old then new plays one after the other', a
   const seen = await rows(page)
   const at = seen.map((r) => CUT.new.indexOf(r.new))
   // Round at least twice, inside the stretch, and nothing seen but its pictures.
-  expect(at.filter((f, i) => i > 0 && f < at[i - 1] - 10).length).toBeGreaterThanOrEqual(2)
+  // A stale partner can be inside the right range but still at the end
+  // of the previous round. Check the two visible pictures together.
+  const restarts = at.flatMap((f, i) => i > 0 && f < at[i - 1] - 10 ? [i] : [])
+  expect(restarts.length).toBeGreaterThanOrEqual(2)
+  for (const i of restarts) {
+    expect(at[i]).toBe(60)
+    expect(seen[i].old).toBe(goesWith('new', 60).picture)
+  }
   expect(Math.min(...at)).toBe(60)
   expect(Math.max(...at)).toBeLessThanOrEqual(98)
   const may = new Set(at.flatMap((f) => [f - 1, f, f + 1]).map((f) => goesWith('new', f).picture))
@@ -343,6 +365,39 @@ for (const slow of ['old', 'new'] as const) {
   })
 }
 
+test('the old cut runs dry, with nothing left to copy: its last picture stays up, never black', async ({ page }) => {
+  await page.route(/cuts\/old24\/seg_0[4-9]/, async (route) => {
+    await new Promise((r) => setTimeout(r, 2500))
+    await route.continue()
+  })
+  await open(page, '24')
+  // The loader nudges a player that has run out: it's then on its way to a
+  // place it has nothing for, its last picture still on screen but not to be
+  // copied. Here it's so from a moment after it runs out until there's more.
+  await page.evaluate(() => {
+    const v = document.querySelector('video')!
+    const real = (name: 'readyState' | 'seeking') => Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, name)!.get!
+    const [state, seeking] = [real('readyState'), real('seeking')]
+    let since = 0
+    const dry = () => {
+      if (state.call(v) >= 3 || v.paused) since = 0
+      else since ||= performance.now()
+      return since > 0 && performance.now() - since > 50
+    }
+    Object.defineProperty(v, 'readyState', { get: () => (dry() ? 1 : state.call(v)) })
+    Object.defineProperty(v, 'seeking', { get: () => dry() || seeking.call(v) })
+  })
+  await scrub(page, 'new', 292)
+  await watch(page, true)
+  await page.keyboard.press(' ')
+  await until(page, 'new', 400, 24)
+  await page.keyboard.press(' ')
+  await watch(page, false)
+  const seen = await rows(page)
+  expect(seen.filter((r) => r.old === 0).length).toBe(0)
+  expect(judge(seen, 'new').wrong).toEqual([])
+})
+
 test('independent: only the picture last clicked moves; ganged again, the other comes to it', async ({ page }) => {
   await open(page, '24', false)
   const videos = page.locator('video')
@@ -367,4 +422,83 @@ test('independent: only the picture last clicked moves; ganged again, the other 
   await page.waitForTimeout(100)
   await still(page)
   await exact(page, 'old', 'ganged again')
+})
+
+test('Gang loops keep one audible side when switching sound across a trim', async ({ page }) => {
+  const errors = await open(page, '24')
+  await page.evaluate(([old, next]) => {
+    const player = (window as unknown as { __twin: () => { mark: (r: unknown) => void } }).__twin()
+    player.mark({ old: { in: old + 60, out: old + 100 }, new: { in: next + 60, out: next + 92 } })
+  }, [OLD, NEW])
+  await scrub(page, 'new', 60)
+  await page.keyboard.press('\\')
+  await watch(page, true)
+  await page.keyboard.press(' ')
+  for (let i = 0; i < 8; i++) {
+    await page.waitForTimeout(745)
+    await page.getByRole('button', { name: 'Muted', exact: true }).click()
+    await expect.poll(() => page.locator('video').evaluateAll(videos =>
+      videos.map(video => (video as HTMLVideoElement).muted)
+    )).toEqual([i % 2 !== 0, i % 2 === 0])
+  }
+  await watch(page, false)
+  const seen = await rows(page)
+  expect(seen.filter(r=>r.offSpeed)).toEqual([])
+  const indices = seen.map(r => CUT.new.indexOf(r.new))
+  const turns = seen.filter((_, i) => i > 0 && indices[i - 1] - indices[i] > 10)
+  expect(turns.length).toBeGreaterThanOrEqual(2)
+  for (const turn of turns) {
+    expect(turn.old).toBe(CUT.old[60])
+    expect(turn.new).toBe(CUT.new[60])
+  }
+  expect(errors).toEqual([])
+})
+
+test('Gang keeps the audible cut at speed through repeated switches and edits', async ({ page }) => {
+  const errors = await open(page, '24')
+  await watch(page, true)
+  await page.keyboard.press(' ')
+  for (let i = 0; i < 12; i++) {
+    await page.waitForTimeout(750)
+    await page.getByRole('button', { name: 'Muted', exact: true }).click()
+  }
+  await watch(page, false)
+  await page.keyboard.press(' ')
+  const samples = await rows(page)
+  expect(samples.length).toBeGreaterThan(12)
+  expect(samples.filter(r => r.offSpeed)).toEqual([])
+  const got = judge(samples, 'new')
+  console.log('Sound switches', {withinOneFrame: got.near, held: got.held})
+  expect(got.wrong).toEqual([])
+  expect(got.near).toBeGreaterThan(0.8)
+  expect(errors).toEqual([])
+})
+
+test('Space immediately after a playbar jump or fast drag starts the final pair', async ({ page }) => {
+  const errors = await open(page, '24')
+  const bar = page.locator('[data-bar-span]').last()
+  await expect(bar).toBeVisible()
+  for (const path of [[300], [110, 305, 35]]) {
+    const box = (await bar.boundingBox())!
+    const x = (frame: number) => box.x + box.width * (frame + 0.5) / CUT.new.length
+    const y = box.y + box.height / 2
+    await page.mouse.move(x(path[0]), y)
+    await page.mouse.down()
+    for (const frame of path.slice(1)) await page.mouse.move(x(frame), y)
+    await page.mouse.up()
+    await page.keyboard.press('Space')
+    const target = path[path.length - 1]
+    // Both cuts have the same source frames here. Read their pictures, not
+    // currentTime, which can move before WebKit actually paints the change.
+    await expect.poll(async () => {
+      const row = await read(page)
+      const frame = CUT.new.indexOf(row.new)
+      return frame > target + 2 && frame < target + 35 && Math.abs(row.old - row.new) <= 1 &&
+        !row.held.old && !row.held.new
+    }, { timeout: 10000, intervals: [50] }).toBe(true)
+    await page.keyboard.press('Space')
+    await still(page)
+    await exact(page, 'new', 'stopped after a playbar jump')
+  }
+  expect(errors).toEqual([])
 })

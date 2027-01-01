@@ -12,8 +12,10 @@ import * as Popover from '@radix-ui/react-popover'
 import { Download, ExternalLink, Link2, Pause, Play, Plus, Trash2, Upload } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { useSongPlaying, type SongPreview } from './song-preview'
 import { putFile } from '@/lib/music-match'
 
+type Audition = {song?: SongPreview; start: (slot: MusicSlot, file: MusicFile) => void}
 export type MusicSlot = 'temp' | 'master'
 export interface MusicFile {
   name: string
@@ -34,6 +36,15 @@ const LABEL: Record<MusicSlot, string> = { temp: 'Temp', master: 'Master' }
 // One piece of music plays at a time, across the sheet.
 let player: HTMLAudioElement | null = null
 let playingKey: string | null = null
+let libraryRequest = 0
+export function stopLibraryMusic() {
+  libraryRequest++
+  player?.pause()
+  if (playingKey) {
+    playingKey = null
+    notify()
+  }
+}
 const listeners = new Set<() => void>()
 function notify() {
   for (const l of listeners) l()
@@ -66,7 +77,9 @@ function Slot({
   file,
   canEdit,
   onChanged,
+  audition,
 }: {
+  audition?: Audition
   assetId: string
   source: string
   slot: MusicSlot
@@ -75,7 +88,9 @@ function Slot({
   onChanged: () => void
 }) {
   const key = `${source}\u0000${slot}`
-  const playing = usePlaying(key)
+  const libraryPlaying = usePlaying(key)
+  const songPlaying = useSongPlaying(audition?.song?.slot === slot ? audition.song : undefined)
+  const playing = audition ? songPlaying : libraryPlaying
   const [busy, setBusy] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [link, setLink] = React.useState('')
@@ -83,6 +98,12 @@ function Slot({
   const input = React.useRef<HTMLInputElement>(null)
 
   const play = async () => {
+    if (audition && file && !file.link) {
+      stopLibraryMusic()
+      audition.start(slot, file)
+      return
+    }
+    const token = ++libraryRequest
     if (playing && player) {
       player.pause()
       playingKey = null
@@ -91,6 +112,7 @@ function Slot({
     }
     try {
       const { url, link: isLink } = await fileUrl(assetId, source, slot)
+      if (token !== libraryRequest) return
       if (isLink) {
         window.open(url, '_blank', 'noopener')
         return
@@ -106,6 +128,7 @@ function Slot({
       notify()
       await player.play()
     } catch {
+      if (token !== libraryRequest) return
       playingKey = null
       notify()
       setError("Couldn't play it")
@@ -192,7 +215,7 @@ function Slot({
           <button
             type="button"
             onClick={() => void play()}
-            title={file.link ? `Open the ${LABEL[slot].toLowerCase()} link: ${file.link}` : `Play the ${LABEL[slot].toLowerCase()}: ${file.name}`}
+            title={file.link ? `Open the ${LABEL[slot].toLowerCase()} link: ${file.link}` : `${playing?"Pause":"Play"} full ${LABEL[slot].toLowerCase()} track · ${file.name}`}
             className={cn(
               'inline-flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px]',
               slot === 'master' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-sky-500/15 text-sky-300',
@@ -276,7 +299,9 @@ export function MusicFilesCell({
   files,
   canEdit,
   onChanged,
+  audition,
 }: {
+  audition?: Audition
   assetId: string
   source: string
   files?: MusicFiles
@@ -287,7 +312,7 @@ export function MusicFilesCell({
   return (
     <div className="flex flex-col gap-0.5 px-1 py-1">
       {(['temp', 'master'] as const).map((s) => (
-        <Slot key={s} assetId={assetId} source={source} slot={s} file={files?.[s]} canEdit={canEdit} onChanged={onChanged} />
+        <Slot key={s} assetId={assetId} source={source} slot={s} audition={audition} file={files?.[s]} canEdit={canEdit} onChanged={onChanged} />
       ))}
     </div>
   )

@@ -1,15 +1,21 @@
 'use client'
 
+import { trackPlaybackLatency } from '@/lib/playback-latency'
+import { onPlaybackRenewed } from '@/lib/playback-renewed'
 import Hls, { type Level } from 'hls.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useReviewStore } from '@/stores/review-store'
+import { rememberMonitorMaster } from '@/lib/monitor-master'
 import { hlsStartConfig, isWebKitOnly, saveBandwidth, steadyLevel } from '@/lib/hls-bandwidth'
+import { trackMedia, releaseMedia, takeMedia } from '@/lib/workspace-transfer'
 import { frameClock } from '@/lib/frame-time'
 import { attachFrameGuard, type FrameGuardStats } from '@/lib/frame-guard'
+import { ReviewHls } from '@/lib/review-hls'
 import { attachShotFence } from '@/lib/shot-fence'
 import { type MasterVariant, lastNativeHeight, noteNativeHeight, openingMaster, parseMaster, playlistDataUrl, qualityLabel, variantForPicture } from '@/lib/hls-master'
 import { playbackEngine, usesNativeHls } from '@/lib/playback-engine'
 import { canFollowFrames, cancelFrame, requestFrame } from '@/lib/video-frames'
+import { redrawSeeks } from '@/lib/redraw-seeks'
 import { keepSeeks } from '@/lib/keep-seeks'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -70,6 +76,7 @@ function noteFrameCheck(r: { target: number; presented: number; wrong: boolean; 
 export interface UseVideoPlayerOptions {
   /** Compare panes: don't touch global review-store signals (seekTarget/playheadTime/activeAnnotation). */
   detached?: boolean
+  thumbnail?: boolean
   /** One quality for the whole play in Safari's engine (fork): a quick
    *  look. Switching rendition mid-play there flashes green frames. */
   steady?: boolean
@@ -87,6 +94,7 @@ export function useVideoPlayer(
   src: string | null,
   options?: UseVideoPlayerOptions,
 ): UseVideoPlayerReturn {
+  const thumbnail = options?.thumbnail === true
   const detached = options?.detached === true
   const steady = options?.steady === true
   const startAtRef = useRef<(() => number | null) | null>(null)
@@ -283,7 +291,7 @@ export function useVideoPlayer(
   // itself (a few hundred bytes), since Safari exposes none. Which one Auto
   // is showing is told from the decoded picture's size, and only where
   // exactly one rendition has that size. Returns its cleanup.
-  const startNative = useCallback((video: HTMLVideoElement, src: string) => {
+  const startNative = useCallback((video: HTMLVideoElement, src: string, resumeAt?: number) => {
     const master = new URL(src, window.location.href).toString()
     const state = { master: src, playing: src, variants: [] as MasterVariant[] }
     nativeRef.current = state
@@ -296,7 +304,7 @@ export function useVideoPlayer(
     }
     video.addEventListener('resize', showing)
     // Where to open (the universal playhead), once the stream's length is known.
-    const startAt = startAtRef.current?.() ?? null
+    const startAt = resumeAt ?? startAtRef.current?.() ?? null
     const onMeta = () => {
       if (startAt === null || !(startAt > 0)) return
       const to = Math.min(startAt, video.duration || startAt)
@@ -337,6 +345,7 @@ export function useVideoPlayer(
         if (disposed) return
         // One rung given: nothing to choose from, and not Auto's to remember.
         state.variants = given ? [] : parseMaster(text, master)
+        if (!given && state.variants.length) rememberMonitorMaster(master, text)
         if (direct && !started) {
           const playlist = openingMaster(text, master, startAt, height)
           if (playlist) {
@@ -403,19 +412,50 @@ export function useVideoPlayer(
     video.addEventListener('loadedmetadata', onMeta, { once: true })
   }, [])
 
+  const retryPlace = useRef<{ src: string; at: number; playing: boolean } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+
   // HLS + video element setup
   useEffect(() => {
     const video = videoRef.current
     if (!video || !src) return
 
+    let resume = retryPlace.current?.src === src ? retryPlace.current : null
+    retryPlace.current = null
+    let failed = false
+    let fatalHls = false
+    const unsubscribeLease = onPlaybackRenewed(src.split("#")[0], () => {
+      // Healthy players sharing the cookie must never move. Read the clock
+      // after the reply so a seek or pause during the outage wins.
+      if (!failed || videoRef.current !== video) return
+      failed = false
+      // A shot fence belongs to the old decoder. Give the owner a
+      // chance to cancel its shot before reattaching the full film.
+      const place = resume ?? { src, at: video.currentTime, playing: !video.paused && !video.ended }
+      const mayPlay = video.dispatchEvent(new Event('ff-before-reconnect', { cancelable: true }))
+      retryPlace.current = { ...place, playing: mayPlay && place.playing }
+      setAttempt(n => n + 1)
+    })
     setError(null)
     setIsLoading(true)
 
+    // A scrub during a fresh loader's startup supersedes the saved Out.
+    const retargetResume = (event: Event) => {
+      const at = (event as CustomEvent<number>).detail
+      if (resume && video.readyState === 0) resume = {src, at, playing: false}
+      if (retryPlace.current?.src === src) retryPlace.current = {src, at, playing: false}
+    }
     const onLoadedMetadata = () => {
       video.playbackRate = playbackRateRef.current
       setDuration(video.duration)
       // Where it opens (the universal playhead), rather than 0 until it's there.
-      const opens = startAtRef.current?.() ?? null
+      const opens = resume?.at ?? startAtRef.current?.() ?? null
+      if (resume) {
+        const place = resume
+        resume = null
+        if (Math.abs(video.currentTime - place.at) > 1e-6) video.currentTime = place.at
+        if (place.playing) void video.play().catch(() => {})
+      }
       if (opens !== null && opens > 0 && video.paused && video.currentTime < 0.001) setCurrentTime(Math.min(opens, video.duration || opens))
       setIsLoading(false)
     }
@@ -451,7 +491,15 @@ export function useVideoPlayer(
       if (!detached) setPlayheadTime(video.currentTime)
     }
     const onWaiting = () => setIsLoading(true)
-    const onCanPlay = () => setIsLoading(false)
+    const onCanPlay = () => {
+      // Buffered frames can still fire canplay after hls.js has stopped
+      // fetching. They do not prove that the loader recovered.
+      if (failed && !fatalHls && !video.error) {
+        failed = false
+        setError(null)
+      }
+      setIsLoading(false)
+    }
     const onVolumeChange = () => {
       setVolumeState(video.volume)
       setIsMuted(video.muted)
@@ -462,6 +510,7 @@ export function useVideoPlayer(
       if (!detached) setPlayheadTime(video.duration)
     }
     const onError = () => {
+      failed = true
       setIsLoading(false)
       setError('Video playback error')
     }
@@ -472,7 +521,9 @@ export function useVideoPlayer(
     }
 
     // Safari's engine can lose a seek; before anything else listens (fork).
-    const stopKeeping = keepSeeks(video)
+    const releaseLatency = trackPlaybackLatency(video)
+    const stopKeeping = keepSeeks(video, src.includes('.m3u8') && playbackEngine() !== 'previous')
+    video.addEventListener('ff-paused-seek', retargetResume)
     video.addEventListener('loadedmetadata', onLoadedMetadata)
     video.addEventListener('timeupdate', onTimeUpdate)
     video.addEventListener('play', onPlay)
@@ -484,6 +535,8 @@ export function useVideoPlayer(
     video.addEventListener('error', onError)
     video.addEventListener('progress', onProgress)
 
+    const transferred = takeMedia(video)
+    let unsubscribe: (() => void) | undefined
     const isHlsSource = src.includes('.m3u8')
     const engine = playbackEngine()
     nativeRef.current = null
@@ -499,20 +552,34 @@ export function useVideoPlayer(
     // on hls.js could show garbled green frames). Settings › Appearance has
     // the ways back: hls.js without the guard, or Safari's own everywhere.
     const native = isHlsSource && (usesNativeHls(video, steady, engine) || !Hls.isSupported())
-    if (isHlsSource && !native) {
+    if (transferred?.hls || (!transferred && isHlsSource && !native)) {
       video.dataset.engine = 'hlsjs'
-      const startAt = startAtRef.current?.() ?? null
-      const hls = new Hls({
+      const startAt = resume?.at ?? startAtRef.current?.() ?? null
+      const hls = transferred?.hls ?? new ReviewHls({
+        // FreeFrame VOD has no ad breaks. The interstitials controller
+        // otherwise replays a cancelled section after a decoder reset.
+        interstitialsController: undefined,
         enableWorker: true,
         lowLatencyMode: false,
         ...hlsStartConfig(),
+        ...(thumbnail ? {
+          startLevel: 0, maxBufferLength: 1, maxMaxBufferLength: 2,
+          maxBufferSize: 512 * 1024, backBufferLength: 0,
+        } : {}),
         ...(startAt !== null && startAt > 0 ? { startPosition: startAt } : {}),
       })
       // (Not on the previous path, kept as it was.)
-      if (engine !== 'previous') unfence = attachShotFence(video, hls, Hls.Events)
+      if (engine !== 'previous') unfence = attachShotFence(video, hls, Hls.Events, at => {
+        if (fatalHls || videoRef.current !== video || hlsRef.current !== hls) return
+        retryPlace.current = { src, at, playing: false }
+        setAttempt(n => n + 1)
+      })
       hlsRef.current = hls
-      hls.loadSource(src)
-      hls.attachMedia(video)
+      if (!transferred) {
+        hls.loadSource(src)
+        hls.attachMedia(video)
+      }
+
       if (engine !== 'previous') {
         guard = attachFrameGuard(video, {
           onBuffered: (fn) => {
@@ -523,8 +590,12 @@ export function useVideoPlayer(
         })
       }
 
-      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
-        // Safari's engine on the previous path: pick one rung and keep it.
+      const manifest = (_event: unknown, data: {levels: Level[]}) => {
+        if (thumbnail) {
+          hls.autoLevelCapping = 0
+          hls.loadLevel = 0
+        }
+        // Safari's engine (fork): pick one rung and keep it, no switching.
         if (steady && isWebKitOnly()) {
           const lvl = steadyLevel(data.levels.map((l: Level) => l.bitrate))
           if (lvl >= 0) {
@@ -544,42 +615,78 @@ export function useVideoPlayer(
         setCurrentQuality(-1) // wait for the first active rung
         setSelectedQuality(-1) // each new manifest starts in auto mode
         setIsLoading(false)
-      })
+      }
 
-      hls.on(Hls.Events.ERROR, (_event, data) => {
+      const fatal = (_event: unknown, data: {fatal:boolean; type:string; details?:string}) => {
         if (data.fatal) {
-          setError(`HLS error: ${data.type}`)
+          fatalHls = true
+          failed = true
+          const stage = /^(manifest|level)/.test(data.details ?? '') ? 'Playlist'
+            : /^frag/.test(data.details ?? '') ? 'Segment' : 'HLS'
+          setError(`${stage} error: ${data.type}`)
           setIsLoading(false)
         }
-      })
+      }
 
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+      const switched = (_event: unknown, data: {level:number}) => {
         setCurrentQuality(data.level)
-      })
+      }
 
       // Remember the measured bandwidth so the next video starts at the right
       // rung. hls.js samples on the same fragments, in a listener registered
       // before this one, so the estimate here already includes this fragment.
       // Compare panes don't save: two players share the link, so each measures
       // about half of it, and whichever saved last would win.
-      hls.on(Hls.Events.FRAG_BUFFERED, (_event, { frag }) => {
+      const sampled = (_event: unknown, { frag }: {frag:{type:string; sn:number|string; stats:{aborted:boolean}}}) => {
         if (detached) return
         if (frag.type !== 'main' || frag.sn === 'initSegment' || frag.stats.aborted) return
         saveBandwidth(hls.bandwidthEstimate)
-      })
-    } else if (native) {
+      }
+      hls.on(Hls.Events.MANIFEST_PARSED, manifest)
+      hls.on(Hls.Events.ERROR, fatal)
+      hls.on(Hls.Events.LEVEL_SWITCHED, switched)
+      hls.on(Hls.Events.FRAG_BUFFERED, sampled)
+      unsubscribe = () => {
+        hls.off(Hls.Events.MANIFEST_PARSED, manifest)
+        hls.off(Hls.Events.ERROR, fatal)
+        hls.off(Hls.Events.LEVEL_SWITCHED, switched)
+        hls.off(Hls.Events.FRAG_BUFFERED, sampled)
+      }
+      if (transferred) {
+        manifest(null, {levels:hls.levels})
+        setCurrentQuality(hls.currentLevel)
+        selectedQualityRef.current = hls.autoLevelEnabled ? -1 : hls.loadLevel
+        setSelectedQuality(selectedQualityRef.current)
+      }
+    } else if (!transferred && native) {
       video.dataset.engine = 'native'
-      disposeNative = startNative(video, src)
-    } else {
+      disposeNative = startNative(video, src, resume?.at)
+    } else if (!transferred) {
       // Direct URL (mp4, mp3, etc.)
       video.dataset.engine = 'file'
       video.src = src
     }
+    const stopRedrawing = video.dataset.engine === 'native' ? redrawSeeks(video) : null
+    trackMedia(video, {hls:hlsRef.current, url:transferred?.url ?? src})
+    if (transferred) {
+      playbackRateRef.current = video.playbackRate
+      setPlaybackRateState(video.playbackRate)
+      setDuration(video.duration)
+      setIsLoading(video.readyState < 2)
+      setIsPlaying(!video.paused)
+      onVolumeChange()
+      onTimeUpdate()
+      if (!detached) setPlayheadTime(video.currentTime)
+    }
 
     return () => {
+      unsubscribeLease()
       // The element outlives this source, so a retry armed for it must not.
       cancelPlayRetry()
+      releaseLatency?.()
+      video.removeEventListener('ff-paused-seek', retargetResume)
       stopKeeping()
+      stopRedrawing?.()
       video.removeEventListener('loadedmetadata', onLoadedMetadata)
       video.removeEventListener('timeupdate', onTimeUpdate)
       video.removeEventListener('play', onPlay)
@@ -596,12 +703,11 @@ export function useVideoPlayer(
       disposeNative?.()
       nativeRef.current = null
       switchRef.current = null
-      if (hlsRef.current) {
-        hlsRef.current.destroy()
-        hlsRef.current = null
-      }
+      unsubscribe?.()
+      if (!releaseMedia(video)) hlsRef.current?.destroy()
+      hlsRef.current = null
     }
-  }, [src, setPlayheadTime, cancelPlayRetry, detached, steady, startNative])
+  }, [src, attempt, setPlayheadTime, cancelPlayRetry, detached, thumbnail, steady, startNative, setActiveAnnotation])
 
   // ─── Controls ───────────────────────────────────────────────────────────────
 

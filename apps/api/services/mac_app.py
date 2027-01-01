@@ -43,7 +43,7 @@ def newest() -> dict | None:
         if _cache.get("at") and now - _cache["at"] < CHECK_EVERY_S:
             return _cache.get("value")
     token = (settings.mac_app_github_token or "").strip()
-    branch = settings.update_branch or "main"
+    branch = settings.mac_app_update_branch or settings.update_branch or "main"
     value = None
     try:
         arts = _gh(f"actions/artifacts?name={ARTIFACT}&per_page=30", token).get("artifacts") or []

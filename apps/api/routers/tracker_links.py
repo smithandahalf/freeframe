@@ -39,13 +39,13 @@ from ..database import get_db
 from ..middleware.auth import get_current_user
 from ..middleware.rate_limit import rate_limit
 from ..models.asset import Asset
-from ..models.editorial import EditImport, EditImportSnapshot
+from ..models.editorial import EditImport, EditImportSnapshot, MusicSource, VfxShotInfo
 from ..models.project import Project, ProjectRole
 from ..models.tracker_link import TrackerChange, TrackerCollaborator, TrackerLink
 from ..models.user import User
 from ..services.auth_service import hash_password, verify_password
 from ..services.permissions import require_project_role
-from ..services.tracker_log import Who
+from ..services.tracker_log import Who, log_change
 from . import editorial, titles
 
 router = APIRouter(tags=["tracker-links"])
@@ -260,19 +260,71 @@ def list_changes(
     project_id: uuid.UUID, area: Optional[str] = None, limit: int = 300,
     db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
 ):
-    require_project_role(db, project_id, current_user, ProjectRole.viewer)
+    membership = require_project_role(db, project_id, current_user, ProjectRole.viewer)
     q = db.query(TrackerChange).filter(TrackerChange.project_id == project_id)
     if area in ("vfx", "music", "titles"):
         q = q.filter(TrackerChange.area == area)
     rows = q.order_by(TrackerChange.created_at.desc()).limit(max(1, min(limit, 2000))).all()
+    seen = set()
+
+    def offer(row):
+        key = (row.area, row.target, row.field)
+        first = key not in seen
+        seen.add(key)
+        return (first and membership.role in (ProjectRole.owner, ProjectRole.editor)
+                and _restorable(row))
+
     return [
         {
-            "id": str(r.id), "area": r.area, "target": r.target, "field": r.field, "old": r.old, "new": r.new,
+            "can_restore": offer(r), "id": str(r.id), "area": r.area, "target": r.target, "field": r.field, "old": r.old, "new": r.new,
             "who": r.who, "guest": r.collaborator_id is not None,
             "created_at": r.created_at.isoformat() if r.created_at else None,
         }
         for r in rows
     ]
+
+
+def _restorable(row: TrackerChange) -> bool:
+    # The historical log clips values and keys. Never replay a possibly
+    # truncated value, a per-cue field, a title summary or a custom column.
+    return bool(row.target and row.created_at and row.old != row.new
+                and max(len(row.old), len(row.new)) < 5000
+                and ((row.area == "vfx" and len(row.target) <= 200 and row.field in editorial.VFX_FIELDS)
+                     or (row.area == "music" and len(row.target) < 500 and row.field in editorial.SOURCE_FIELDS)))
+
+
+@router.post("/projects/{project_id}/tracker-changes/{change_id}/undo")
+def undo_change(
+    project_id: uuid.UUID, change_id: uuid.UUID,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    """Restore one shared field as a fresh, reversible edit."""
+    require_project_role(db, project_id, current_user, ProjectRole.editor)
+    change = db.query(TrackerChange).filter(
+        TrackerChange.project_id == project_id, TrackerChange.id == change_id,
+    ).first()
+    if not change:
+        raise HTTPException(status_code=404, detail="Change not found")
+    if not _restorable(change):
+        raise HTTPException(status_code=422, detail="This entry is for reference only")
+    model, key = ((VfxShotInfo, VfxShotInfo.shot_id) if change.area == "vfx"
+                  else (MusicSource, MusicSource.source_name))
+    row = db.query(model).filter(
+        model.project_id == project_id, key == change.target,
+    ).populate_existing().with_for_update().first()
+    # Guard against A → B → A, including ambiguous timestamp ties.
+    newer = db.query(TrackerChange.id).filter(
+        TrackerChange.project_id == project_id, TrackerChange.area == change.area,
+        TrackerChange.target == change.target, TrackerChange.field == change.field,
+        TrackerChange.id != change.id, TrackerChange.created_at >= change.created_at,
+    ).first()
+    if newer or row is None or getattr(row, change.field) != change.new:
+        raise HTTPException(status_code=409, detail="This field has changed. Refresh history before undoing.")
+    setattr(row, change.field, change.old)
+    log_change(db, project_id, change.area, change.target, change.field,
+               change.new, change.old, Who.member(current_user))
+    db.commit()
+    return {"restored": True}
 
 
 # ── On the link ─────────────────────────────────────────────────────────────
