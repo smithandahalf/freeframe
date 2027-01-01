@@ -31,10 +31,10 @@ echo "Preview candidate $revision"
 prod=freeframe-web-1
 proxy=freeframe-traefik-1
 signature() {
-  d inspect -f '{{.Id}} {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$prod" freeframe-api-1 "$proxy" freeframe-workspace-private-1 freeframe-character-backup
+  d inspect -f '{{.Id}} {{.State.Running}} {{with index .State "Health"}}{{.Status}}{{else}}no-healthcheck{{end}}' "$prod" freeframe-api-1 "$proxy" freeframe-workspace-private-1 freeframe-character-backup
 }
 before=$(signature)
-[[ $(echo "$before" | grep -c ' true') == 5 && "$before" != *unhealthy* && "$before" != *starting* ]] || fail 'Check production health before building.'
+[[ $(echo "$before" | grep -Ec '^[^ ]+ true (healthy|no-healthcheck)$') == 5 ]] || fail 'Check production health before building.'
 net=$(d inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$proxy")
 [[ -n "$net" && "$net" != *$'\n'* ]] || fail 'Expected one proxy network.'
 for container in "$prod" freeframe-workspace-private-1 freeframe-api-1; do

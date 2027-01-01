@@ -17,7 +17,11 @@ docker() {
   ps) if [[ $2 == -aq ]]; then echo oldtrial; fi;;
   inspect)
    case "$3" in
-    *State.Health*) printf '%s true healthy\n' web api proxy private backup;;
+    *'.State.Health'*) exit 35;;
+    *'with index .State "Health"'*)
+      printf 'web %s %s\n' "${running:-true}" "${health:-healthy}"
+      printf '%s true healthy\n' api private
+      printf '%s true no-healthcheck\n' proxy backup;;
     *NetworkSettings*) echo shared;;
     *studio-compat*) echo 'Path(`/workspace-preview/api/character-scan`)';;
     *parallel-workspace*) echo yes;;
@@ -43,6 +47,18 @@ docker() {
 failnew=no
 : >"$file"
 trial check
+for state in unhealthy starting unknown stopped; do
+  health=$state
+  running=true
+  if [[ $state == stopped ]]; then running=false; health=no-healthcheck; fi
+  set +e
+  trial start fixture
+  rc=$?
+  set -e
+  [[ $rc == 1 ]]
+done
+unset running health
+if grep -q '^build ' "$file"; then exit 1; fi
 trial start fixture
 trial stop
 export failnew=yes
